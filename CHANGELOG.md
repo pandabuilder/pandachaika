@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-11-28
+
+### Fixed
+
+- **RAR/7z archive conversion permission errors**: `convert_rar_to_zip()` now skips directory entries and streams file entries directly into a temporary zip before atomically replacing the target, avoiding `PermissionError` (`[Errno 13]`) when `.rar` archives carry Windows read-only folder attributes (`0o555` on POSIX) or restrictive Unix permissions and preventing leaked temporary directories on failure. `convert_7z_to_zip()` was hardened similarly to skip directories, normalize extracted permissions before zipping/cleanup, write atomically, and always clean up temporary files.
+- **Download transfer retry backoff and failure limit**: `DownloadProgressChecker` transfers now back off exponentially on failure (`5m`, `10m`, `20m`, `40m`, capped at `1h`), persist attempt counts and error messages on `DownloadEvent`, and mark the download as failed (recycling the empty archive) after 5 consecutive failed attempts instead of retrying indefinitely every 5 minutes.
+
 ## [1.7.2] - 2026-11-27
 
 ### Added

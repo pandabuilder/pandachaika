@@ -52,8 +52,13 @@ class DownloadProgressChecker(BaseScheduler):
     TORRENT_METHODS = ["torrent", "torrent_api"]
     HATH_METHODS = ["hath"]
     ARCHIVE_METHODS = ["archive", "archive_js", "gallerydl"]
-    # Wait before retrying a transfer that errored (connection problems) or found nothing yet.
+    # Base delay before retrying a transfer that errored (connection problems) or found nothing yet.
+    # Subsequent attempts back off exponentially up to TRANSFER_MAX_RETRY_DELAY, and after
+    # TRANSFER_MAX_ATTEMPTS consecutive failures the download is marked as failed.
     TRANSFER_RETRY_DELAY = timedelta(minutes=5)
+    TRANSFER_RETRY_BACKOFF = 2
+    TRANSFER_MAX_RETRY_DELAY = timedelta(hours=1)
+    TRANSFER_MAX_ATTEMPTS = 5
 
     def __init__(self, settings: Settings, web_queue=None, timer=1, pk=None, parallel_transfers: int | None = None):
         super().__init__(settings, web_queue, timer, pk)
@@ -65,6 +70,7 @@ class DownloadProgressChecker(BaseScheduler):
         # Event pk -> PostDownloader doing its transfer. Also used to report the files being transferred.
         self._transfers: dict[int, PostDownloader] = {}
         self._retry_after: dict[int, datetime] = {}
+        self._retry_counts: dict[int, int] = {}
 
     @staticmethod
     def timer_to_seconds(timer: float) -> float:
@@ -425,42 +431,45 @@ class DownloadProgressChecker(BaseScheduler):
                 DownloadEvent.objects.select_related("archive", "archive__gallery", "gallery").filter(pk=event_pk).first()
             )
             if not download_event or download_event.completed or not download_event.archive:
+                self._clear_retry_state(event_pk)
                 return
             archive = download_event.archive
             try:
                 result = post_downloader.transfer_archive(archive)
             except Exception as e:
-                logger.error(
-                    f"Transfer for download {download_event.name} (archive {archive.pk}) failed, "
-                    f"retrying in {self.TRANSFER_RETRY_DELAY}: {e}"
-                )
-                self._retry_later(event_pk)
+                self._record_transfer_failure(download_event, str(e), log_level=logging.ERROR)
                 return
 
             download_event.refresh_from_db()
             if download_event.completed:
                 # process_downloaded_archive already settled it.
+                self._clear_retry_state(event_pk)
                 return
 
             if result == TransferResult.PROCESSED:
+                self._clear_retry_state(event_pk)
                 archive.refresh_from_db(fields=["crc32"])
                 if archive.crc32:
+                    download_event.error_message = ""
                     download_event.finish_download()
                 else:
                     download_event.set_as_failed("Downloaded file failed validation")
                 download_event.save()
             elif result == TransferResult.NOT_FOUND and reason == TransferReason.REMOVED_FROM_CLIENT:
+                self._clear_retry_state(event_pk)
                 self._fail_removed_torrent(download_event)
             else:
                 kind = download_kind(download_event.method) or download_event.method
-                logger.warning(
-                    f"Download {download_event.name} is finished, but its files were not found complete "
-                    f"in the {kind} download folder ({result}), retrying in {self.TRANSFER_RETRY_DELAY}."
+                self._record_transfer_failure(
+                    download_event,
+                    f"files were not found complete in the {kind} download folder ({result})",
+                    log_level=logging.WARNING,
                 )
-                self._retry_later(event_pk)
         except Exception as e:
-            logger.error(f"Error transferring download event {event_pk}: {e}")
-            self._retry_later(event_pk)
+            attempt, delay = self._retry_later(event_pk)
+            logger.error(
+                f"Error transferring download event {event_pk} (attempt {attempt}), retrying in {delay}: {e}"
+            )
         finally:
             with self._lock:
                 self._transfers.pop(event_pk, None)
@@ -481,9 +490,59 @@ class DownloadProgressChecker(BaseScheduler):
         )
         download_event.save()
 
-    def _retry_later(self, event_pk: int) -> None:
+    def _next_retry_delay(self, attempt: int) -> timedelta:
+        delay = self.TRANSFER_RETRY_DELAY * (self.TRANSFER_RETRY_BACKOFF ** max(0, attempt - 1))
+        return min(delay, self.TRANSFER_MAX_RETRY_DELAY)
+
+    def _clear_retry_state(self, event_pk: int) -> None:
         with self._lock:
-            self._retry_after[event_pk] = django_tz.now() + self.TRANSFER_RETRY_DELAY
+            self._retry_after.pop(event_pk, None)
+            self._retry_counts.pop(event_pk, None)
+
+    def _retry_later(self, event_pk: int, attempt: int | None = None) -> tuple[int, timedelta]:
+        with self._lock:
+            if attempt is None:
+                attempt = self._retry_counts.get(event_pk, 0) + 1
+            delay = self._next_retry_delay(attempt)
+            self._retry_counts[event_pk] = attempt
+            self._retry_after[event_pk] = django_tz.now() + delay
+            return attempt, delay
+
+    def _record_transfer_failure(
+        self, download_event: DownloadEvent, error_message: str, *, log_level: int = logging.ERROR
+    ) -> None:
+        download_event.refresh_from_db()
+        if download_event.completed:
+            self._clear_retry_state(download_event.pk)
+            return
+
+        max_attempts = max(1, int(self.TRANSFER_MAX_ATTEMPTS))
+        with self._lock:
+            prev_attempts = max(self._retry_counts.get(download_event.pk, 0), download_event.attempts or 0)
+            attempt = prev_attempts + 1
+
+        download_event.attempts = attempt
+        download_event.max_attempts = max_attempts
+
+        if attempt >= max_attempts:
+            self._clear_retry_state(download_event.pk)
+            final_error = f"Transfer failed after {attempt} attempts: {error_message}"
+            logger.error(
+                f"Transfer for download {download_event.name} (archive {download_event.archive_id}) "
+                f"failed after {attempt} attempts, marking as failed: {error_message}"
+            )
+            download_event.set_as_failed(final_error)
+            download_event.save()
+            return
+
+        _, delay = self._retry_later(download_event.pk, attempt=attempt)
+        download_event.error_message = error_message
+        download_event.save(update_fields=["attempts", "max_attempts", "error_message"])
+        logger.log(
+            log_level,
+            f"Transfer for download {download_event.name} (archive {download_event.archive_id}) "
+            f"failed (attempt {attempt}/{max_attempts}), retrying in {delay}: {error_message}",
+        )
 
     def current_download(self) -> list[CurrentDownload]:
         if self.is_running_locally():

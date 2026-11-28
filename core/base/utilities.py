@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import threading
 import time
 import typing
@@ -16,7 +17,7 @@ from difflib import SequenceMatcher
 from functools import wraps
 from collections.abc import Sequence, Iterator, Iterable
 from itertools import tee, islice, chain
-from tempfile import mkdtemp
+from tempfile import mkdtemp, mkstemp
 from typing import Any
 
 from ratelimit import limits, RateLimitException
@@ -352,58 +353,138 @@ def get_zip_filesize(filepath: str) -> int:
     return total_size
 
 
+def _make_tree_accessible(root: str) -> None:
+    """Ensure owner read/write (and execute on dirs) for everything under ``root``.
+
+    Archives created on Windows or Unix can carry read-only/restrictive modes on
+    folders or files (e.g. DOS read-only bit or 0o555/0o000), which would otherwise
+    block reading extracted files or removing the temp directory on POSIX.
+    """
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in dirnames:
+            path = os.path.join(dirpath, name)
+            try:
+                mode = stat.S_IMODE(os.lstat(path).st_mode)
+                if (mode & 0o700) != 0o700:
+                    os.chmod(path, mode | 0o700)
+            except OSError:
+                pass
+        for name in filenames:
+            path = os.path.join(dirpath, name)
+            try:
+                st = os.lstat(path)
+                if not stat.S_ISLNK(st.st_mode):
+                    mode = stat.S_IMODE(st.st_mode)
+                    if (mode & 0o600) != 0o600:
+                        os.chmod(path, mode | 0o600)
+            except OSError:
+                pass
+
+
+def _target_file_mode(filepath: str) -> int:
+    try:
+        return (stat.S_IMODE(os.stat(filepath).st_mode) | 0o600) & ~0o111
+    except OSError:
+        return 0o644
+
+
 def convert_rar_to_zip(filepath: str, temp_path: str | None = None) -> int:
     try:
-        file_name = os.path.splitext(filepath)[0]
-        temp_rar_file = file_name + ".rar"
-        os.rename(filepath, temp_rar_file)
-        my_rar = rarfile.RarFile(temp_rar_file, "r")
-
+        my_rar = rarfile.RarFile(filepath, "r")
     except (rarfile.BadRarFile, rarfile.NotRarFile):
         return -1
 
-    new_zipfile = zipfile.ZipFile(filepath, "w")
-    dirpath = mkdtemp(dir=temp_path)
+    dest_dir = os.path.dirname(os.path.abspath(filepath))
+    target_mode = _target_file_mode(filepath)
+    fd, temp_zip_path = mkstemp(dir=dest_dir, prefix=".convert_", suffix=".zip")
+    os.close(fd)
 
-    filtered_files = list(filter(discard_zipfile_extra_files, sorted(my_rar.namelist())))
-    for filename in filtered_files:
-        extracted_filename = my_rar.extract(filename, path=dirpath)
-        new_zipfile.write(extracted_filename, arcname=os.path.basename(extracted_filename))
+    try:
+        with my_rar:
+            infos = [
+                info
+                for info in sorted(my_rar.infolist(), key=lambda x: x.filename)
+                if info.is_file() and discard_zipfile_extra_files(info.filename)
+            ]
+            # Stream entries straight into the new zip instead of extracting to disk:
+            # rarfile.extract() applies stored directory/file permissions (such as Windows'
+            # read-only folder attribute -> 0o555 on POSIX) immediately, which causes
+            # EACCES when extracting files inside that folder or reading 0o000 files.
+            with zipfile.ZipFile(temp_zip_path, "w") as new_zipfile:
+                for info in infos:
+                    arcname = os.path.basename(info.filename.replace("\\", "/"))
+                    if not arcname:
+                        continue
+                    force_zip64 = info.file_size >= zipfile.ZIP64_LIMIT
+                    with my_rar.open(info, "r") as src, new_zipfile.open(
+                        arcname, "w", force_zip64=force_zip64
+                    ) as dst:
+                        shutil.copyfileobj(src, dst)
 
-    my_rar.close()
-    new_zipfile.close()
-
-    os.remove(temp_rar_file)
-    shutil.rmtree(dirpath, ignore_errors=True)
-    return 0
+        try:
+            os.chmod(temp_zip_path, target_mode)
+        except OSError:
+            pass
+        os.replace(temp_zip_path, filepath)
+        return 0
+    except Exception:
+        if os.path.exists(temp_zip_path):
+            try:
+                os.remove(temp_zip_path)
+            except OSError:
+                pass
+        raise
 
 
 def convert_7z_to_zip(filepath: str, temp_path: str | None = None) -> int:
     try:
-        file_name = os.path.splitext(filepath)[0]
-        temp_7z_file = file_name + ".t7z"
-        os.rename(filepath, temp_7z_file)
-        my_7z = py7zr.SevenZipFile(temp_7z_file, "r")
-
+        my_7z = py7zr.SevenZipFile(filepath, "r")
     except py7zr.Bad7zFile:
         return -1
 
-    new_zipfile = zipfile.ZipFile(filepath, "w")
+    dest_dir = os.path.dirname(os.path.abspath(filepath))
+    target_mode = _target_file_mode(filepath)
     dirpath = mkdtemp(dir=temp_path)
+    fd, temp_zip_path = mkstemp(dir=dest_dir, prefix=".convert_", suffix=".zip")
+    os.close(fd)
 
-    filtered_files = list(filter(discard_zipfile_extra_files, sorted(my_7z.getnames())))
+    try:
+        with my_7z:
+            filtered_files = [
+                info.filename
+                for info in sorted(my_7z.list(), key=lambda x: x.filename)
+                if not info.is_directory and discard_zipfile_extra_files(info.filename)
+            ]
+            if filtered_files:
+                my_7z.extract(targets=filtered_files, path=dirpath)
+                _make_tree_accessible(dirpath)
 
-    my_7z.extract(targets=filtered_files, path=dirpath)
+        with zipfile.ZipFile(temp_zip_path, "w") as new_zipfile:
+            for filename in filtered_files:
+                normalized = filename.replace("\\", "/")
+                arcname = os.path.basename(normalized)
+                if not arcname:
+                    continue
+                extracted_path = os.path.join(dirpath, normalized)
+                if os.path.isfile(extracted_path):
+                    new_zipfile.write(extracted_path, arcname=arcname)
 
-    for filename in filtered_files:
-        new_zipfile.write(os.path.join(dirpath, filename.replace("\\", "/")), arcname=os.path.basename(filename))
-
-    my_7z.close()
-    new_zipfile.close()
-
-    os.remove(temp_7z_file)
-    shutil.rmtree(dirpath, ignore_errors=True)
-    return 0
+        try:
+            os.chmod(temp_zip_path, target_mode)
+        except OSError:
+            pass
+        os.replace(temp_zip_path, filepath)
+        return 0
+    except Exception:
+        if os.path.exists(temp_zip_path):
+            try:
+                os.remove(temp_zip_path)
+            except OSError:
+                pass
+        raise
+    finally:
+        _make_tree_accessible(dirpath)
+        shutil.rmtree(dirpath, ignore_errors=True)
 
 
 def check_and_convert_to_zip(filepath: str, temp_path: str | None = None) -> tuple[str, int]:
