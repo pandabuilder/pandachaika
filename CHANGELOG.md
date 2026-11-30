@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`as_deleted` option in the remote API `webcrawler` operation**: Adds new galleries as deleted, fetching only their metadata, so later crawls skip them. It's the API version of "Add as deleted" in the Add URLs form, and needs the same `viewer.add_deleted_gallery` permission (`403` without it). It can't be combined with `downloader` or `parentLink`.
+
+### Fixed
+
+- **"Add as deleted" in the Add URLs form not marking galleries as deleted**: Since crawls moved to the worker processes, only non-current panda galleries were marked as deleted, and the rest were added as normal galleries. New galleries are now created directly as deleted, without matching them against wanted galleries or queueing related ones (except parent and first galleries with "process parents first", which are also added as deleted). Galleries already in the database are not changed, even when they're submitted or `redownload` is enabled. These additions are logged as `ADD_DELETED_GALLERY` again.
+
 ## [1.7.3] - 2026-11-28
 
 ### Fixed

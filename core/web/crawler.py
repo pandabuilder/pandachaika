@@ -485,7 +485,7 @@ class WebCrawler(object):
         if args.update_mode or current_settings.update_metadata_mode:
             wanted_filters: QuerySet | None = None
             current_settings.update_metadata_mode = True
-        elif args.no_wanted_check:
+        elif args.no_wanted_check or current_settings.add_as_deleted:
             wanted_filters = None
         elif args.restrict_wanted_galleries:
             wanted_filters = WantedGallery.objects.filter(pk__in=args.restrict_wanted_galleries)
@@ -595,6 +595,8 @@ class WebCrawler(object):
         if current_settings.update_metadata_mode:
             wanted_filters: QuerySet | None = None
             current_settings.update_metadata_mode = True
+        elif current_settings.add_as_deleted:
+            wanted_filters = None
         else:
             wanted_filters = WantedGallery.objects.eligible_to_search()
 

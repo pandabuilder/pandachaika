@@ -1054,6 +1054,73 @@ class JsonParserWebcrawlerTest(TestCase):
             self.assertIn("--ignore-global-filters", call_kwargs["args"])
             self.assertTrue(call_kwargs["override_options"].ignore_global_filters)
 
+    def _allow_add_deleted(self):
+        from django.contrib.auth.models import Permission
+        self.api_user.user_permissions.add(
+            Permission.objects.get(codename="add_deleted_gallery", content_type__app_label="viewer")
+        )
+
+    def test_as_deleted_needs_permission_and_queues_nothing(self):
+        from unittest.mock import patch
+        for body in (
+            {"operation": "webcrawler", "args": {"link": "https://example.com/1", "as_deleted": True}},
+            {"operation": "webcrawler", "args": ["https://example.com/1"], "as_deleted": True},
+        ):
+            with patch("workers.client.enqueue") as mock_enqueue:
+                response = self._post_json_parser(body)
+                self.assertEqual(response.status_code, 403)
+                mock_enqueue.assert_not_called()
+
+    def test_as_deleted_rejects_downloader_and_parent_link(self):
+        from unittest.mock import patch
+        self._allow_add_deleted()
+        for extra in (
+            {"downloader": "panda_archive"},
+            {"parentLink": "https://e-hentai.org/g/888882/ptok2/", "action": "replaceFound"},
+        ):
+            with patch("workers.client.enqueue") as mock_enqueue:
+                response = self._post_json_parser(
+                    {"operation": "webcrawler", "args": {"link": "https://example.com/1", "as_deleted": True, **extra}}
+                )
+                self.assertEqual(response.status_code, 400)
+                mock_enqueue.assert_not_called()
+
+    def test_as_deleted_queues_metadata_only_crawl(self):
+        from unittest.mock import patch
+        self._allow_add_deleted()
+        Gallery.objects.create(title="Existing gallery", gid="999995", provider="panda")
+        links = ["https://e-hentai.org/g/999995/abc1/", "https://e-hentai.org/g/999996/abc2/"]
+        for body in (
+            {"operation": "webcrawler", "args": {"links": links, "as_deleted": True, "reason": "nope"}},
+            {"operation": "webcrawler", "args": {"links": links, "as-deleted": "true", "reason": "nope"}},
+            {"operation": "webcrawler", "args": {"links": links, "reason": "nope"}, "as_deleted": True},
+        ):
+            with patch("workers.client.enqueue", return_value=MagicMock(pk=1)) as mock_enqueue:
+                response = self._post_json_parser(body)
+            self.assertEqual(response.status_code, 200)
+            data = json.loads(response.content)
+            self.assertEqual(
+                data["message"], "Adding as deleted: 2 links (1 already in the database, won't be changed)"
+            )
+            self.assertEqual(data["result"], "2")
+            call_kwargs = mock_enqueue.call_args.kwargs
+            self.assertEqual(call_kwargs["args"], [*links, "-reason", "nope"])
+            self.assertEqual(call_kwargs["event_action"], "ADD_DELETED_GALLERY")
+            options = call_kwargs["override_options"]
+            self.assertTrue(options.add_as_deleted)
+            self.assertTrue(options.stop_nested)
+            self.assertFalse([k for k, v in options.downloaders.items() if v >= 0 and not k.endswith("info")])
+
+    def test_as_deleted_false_crawls_normally(self):
+        from unittest.mock import patch
+        for value in (False, "false", "0", None):
+            with patch("workers.client.enqueue", return_value=MagicMock(pk=1)) as mock_enqueue:
+                response = self._post_json_parser(
+                    {"operation": "webcrawler", "args": {"link": "https://example.com/1", "as_deleted": value}}
+                )
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(mock_enqueue.call_args.kwargs["override_options"].add_as_deleted)
+
 
 class OperationalFixesTest(TestCase):
     @classmethod

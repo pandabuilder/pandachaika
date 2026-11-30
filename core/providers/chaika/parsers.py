@@ -505,6 +505,13 @@ class Parser(BaseParser):
                     )
                 )
 
+                if self.settings.add_as_deleted:
+                    gallery.status = Gallery.StatusChoices.DELETED
+                    gallery.public = False
+                    gallery.dl_type = "info"
+                    if self.settings.gallery_reason:
+                        gallery.reason = self.settings.gallery_reason
+
                 # We predownload the thumbnail for not wanted to avoid adding
                 # too much code to parsers to deal with an existing Gallery
                 if not wanted_only:
@@ -526,7 +533,12 @@ class Parser(BaseParser):
 
                         gallery_obj.save()
                     else:
-                        Gallery.objects.update_or_create_from_values(gallery)
+                        gallery_obj = Gallery.objects.update_or_create_from_values(gallery)
+
+                    if self.settings.add_as_deleted:
+                        # Already created with all its metadata, there's nothing left for the downloaders to do.
+                        self.notify_gallery(gallery_obj, gallery.link, "success")
+                        continue
 
                 if wanted_only:
                     gallery_data_list.append(gallery)

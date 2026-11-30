@@ -513,6 +513,31 @@ class WebCrawlerViewTests(TestCase):
         self.assertTrue(kwargs["override_options"].ignore_global_filters)
 
     @patch("workers.client.enqueue")
+    def test_user_crawler_add_as_deleted(self, mock_enqueue):
+        from django.contrib.auth.models import Permission
+        self.non_staff_user.user_permissions.add(Permission.objects.get(codename="crawler_adder"))
+        self.client.login(username="normal_user", password="testpassword")
+        data = {"urls": "https://e-hentai.org/g/123/abc", "as-deleted": "1"}
+
+        self.client.post(reverse("viewer:user-crawler"), data=data, HTTP_REFERER="/upload/")
+        kwargs = mock_enqueue.call_args.kwargs
+        self.assertFalse(kwargs["override_options"].add_as_deleted)
+        self.assertEqual(kwargs["event_action"], "ADD")
+
+        self.non_staff_user.user_permissions.add(Permission.objects.get(codename="add_deleted_gallery"))
+        self.client.post(reverse("viewer:user-crawler"), data=data, HTTP_REFERER="/upload/")
+        kwargs = mock_enqueue.call_args.kwargs
+        self.assertTrue(kwargs["override_options"].add_as_deleted)
+        self.assertFalse(kwargs["override_options"].providers["panda"].auto_process_parent)
+        self.assertEqual(kwargs["event_action"], "ADD_DELETED_GALLERY")
+
+        data["process-parents-first"] = "1"
+        self.client.post(reverse("viewer:user-crawler"), data=data, HTTP_REFERER="/upload/")
+        panda_settings = mock_enqueue.call_args.kwargs["override_options"].providers["panda"]
+        self.assertTrue(panda_settings.auto_process_parent)
+        self.assertFalse(panda_settings.auto_process_newer)
+
+    @patch("workers.client.enqueue")
     def test_user_crawler_drops_entries_that_are_crawler_options(self, mock_enqueue):
         from django.contrib.auth.models import Permission
         perm = Permission.objects.get(codename="crawler_adder")

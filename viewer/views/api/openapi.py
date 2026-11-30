@@ -273,10 +273,15 @@ def _remote_paths() -> dict[str, Any]:
                                     "operation": {"type": "string", "enum": list(REMOTE_OPERATIONS)},
                                     "args": {
                                         "description": "webcrawler: {links, link, downloader, reason, parentLink, "
-                                        "action} or a list of links. match_archive: {archive, match_filter}. "
+                                        "action, as_deleted} or a list of links (as_deleted needs "
+                                        "viewer.add_deleted_gallery). match_archive: {archive, match_filter}. "
                                         "match_archive_internally: {archive, provider, clear}."
                                     },
                                     "ignore_global_filters": {"type": "boolean"},
+                                    "as_deleted": {
+                                        "type": "boolean",
+                                        "description": "webcrawler: same as as_deleted in args.",
+                                    },
                                 },
                             }
                         }

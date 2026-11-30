@@ -271,6 +271,8 @@ class Settings:
         # INTERNAL USE
         self.gallery_reason: str | None = None
         self.stop_nested = False
+        # Only create the (new) galleries from the given links, as deleted, see set_add_as_deleted().
+        self.add_as_deleted: bool = False
         self.link_child: str | None = None
         self.link_newer: str | None = None
         # Monitored link phases: only store the new links as pending / only process the stored ones.
@@ -578,6 +580,21 @@ class Settings:
             else:
                 self.downloaders[downloader] = -1
         self.replace_metadata = False
+
+    def set_add_as_deleted(self) -> None:
+        """Add the crawled galleries as deleted (metadata only), so that later crawls skip them.
+
+        Only for the links being crawled: galleries already in the database are left as they are, and related
+        galleries aren't queued, since they would inherit these settings (e.g. the current version of an outdated
+        gallery would also be added as deleted).
+        """
+        self.add_as_deleted = True
+        self.allow_type_downloaders_only("info")
+        self.stop_nested = True
+        for provider_settings in self.providers.values():
+            for option in ("auto_process_newer", "auto_process_first", "auto_process_parent"):
+                if hasattr(provider_settings, option):
+                    setattr(provider_settings, option, False)
 
     def parse_custom_downloaders(self, custom_dl_config: Any) -> None:
         self.custom_downloaders = {}

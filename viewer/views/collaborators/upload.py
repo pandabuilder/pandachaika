@@ -438,18 +438,15 @@ def user_crawler(request: AuthenticatedHttpRequest) -> HttpResponse:
             # Force limit string length (reason field max_length)
             current_settings.archive_source = source[:50]
 
-        add_as_deleted = "as-deleted" in p and p["as-deleted"] == "1"
+        add_as_deleted = p.get("as-deleted") == "1" and request.user.has_perm("viewer.add_deleted_gallery")
 
         skip_non_current = "skip-non-current" in p and p["skip-non-current"] == "1"
         process_parents_first = "process-parents-first" in p and p["process-parents-first"] == "1"
 
-        if add_as_deleted and request.user.has_perm("viewer.add_deleted_gallery"):
-            # Use this to download using info
-            current_settings.allow_type_downloaders_only("info")
-            current_settings.event_action = "ADD_DELETED_GALLERY"
-            current_settings.non_current_links_as_deleted = True
-        else:
-            current_settings.event_action = "ADD_GALLERY"
+        event_action = "ADD"
+        if add_as_deleted:
+            current_settings.set_add_as_deleted()
+            event_action = "ADD_DELETED_GALLERY"
 
         current_settings.archive_user = request.user
         current_settings.archive_origin = Archive.ORIGIN_ADD_URL
@@ -470,8 +467,7 @@ def user_crawler(request: AuthenticatedHttpRequest) -> HttpResponse:
             current_settings.ignore_global_filters = True
             extra_args.append("--ignore-global-filters")
 
-        current_settings.archive_user = request.user
-        current_settings.event_action = "ADD"
+        current_settings.event_action = event_action
 
         client.enqueue(
             args=urls + extra_args,
@@ -479,7 +475,7 @@ def user_crawler(request: AuthenticatedHttpRequest) -> HttpResponse:
             override_options=current_settings,
             user=request.user,
             reason=user_reason,
-            event_action="ADD",
+            event_action=event_action,
         )
 
         messages.success(

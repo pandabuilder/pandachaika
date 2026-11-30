@@ -10,12 +10,13 @@ from typing import Any
 
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.http import HttpRequest, HttpResponse
+from django.http import HttpRequest, HttpResponse, QueryDict
 from django.urls import reverse
 
 from core.base.setup import Settings
 from core.base.utilities import split_crawler_options, timestamp_or_zero
-from viewer.models import Archive, UserArchivePrefs
+from viewer.models import Archive, Gallery, UserArchivePrefs
+from viewer.views.api.common import parse_bool_from_data_or_body
 from viewer.views.api.errors import ApiError, json_response
 from viewer.views.api.filters import filter_galleries_no_request
 from viewer.views.api.handlers.tasks import task_reference
@@ -53,6 +54,19 @@ def _find_existing_archives_count(parsers: list[Any], links: list[str]) -> int:
     for link in links:
         if _find_archive_for_link(parsers, link):
             count += 1
+    return count
+
+
+def _find_existing_galleries_count(parsers: list[Any], links: list[str]) -> int:
+    count = 0
+    for link in links:
+        for parser in parsers:
+            if not parser.id_from_url_implemented() or not parser.filter_accepted_urls((link,)):
+                continue
+            gid = parser.id_from_url(link)
+            if gid and Gallery.objects.filter(gid=gid, provider=parser.name).exists():
+                count += 1
+            break
     return count
 
 
@@ -104,6 +118,52 @@ def _webcrawler_links(args: dict[str, Any]) -> list[str]:
     return links
 
 
+def _is_add_as_deleted(data: dict[str, Any], args: dict[str, Any]) -> bool:
+    # Also accepted next to "args", like ignore_global_filters: ignoring it there would download the links instead.
+    return any(
+        parse_bool_from_data_or_body(QueryDict(), source, "as_deleted", "as-deleted")[0] for source in (args, data)
+    )
+
+
+def _add_links_as_deleted(
+    request: HttpRequest, args: dict[str, Any], links: list[str], ignore_global_filters: bool, user: User
+) -> HttpResponse:
+    if not user.has_perm("viewer.add_deleted_gallery"):
+        raise ApiError.forbidden("Adding galleries as deleted needs the viewer.add_deleted_gallery permission.")
+    if args.get("downloader") or args.get("parentLink"):
+        raise ApiError.bad_request("as_deleted can't be used with downloader or parentLink.")
+
+    current_settings = Settings(load_from_config=crawler_settings.config)
+    current_settings.set_add_as_deleted()
+    current_settings.archive_user = user
+    current_settings.archive_origin = Archive.ORIGIN_ADD_URL
+    current_settings.event_action = "ADD_DELETED_GALLERY"
+    extra_args = []
+    reason = args.get("reason")
+    if reason:
+        extra_args.extend(["-reason", reason])
+        current_settings.archive_reason = reason
+    if ignore_global_filters:
+        current_settings.ignore_global_filters = True
+        extra_args.append("--ignore-global-filters")
+
+    parsers = current_settings.provider_context.get_parsers(current_settings)
+    existing_galleries = _find_existing_galleries_count(parsers, links)
+    message = "Adding as deleted: " + (links[0] if len(links) == 1 else f"{len(links)} links")
+    if existing_galleries:
+        message += f" ({existing_galleries} already in the database, won't be changed)"
+
+    task = client.enqueue(
+        args=links + extra_args,
+        task_type="web_crawler",
+        override_options=current_settings,
+        user=user,
+        reason=reason,
+        event_action="ADD_DELETED_GALLERY",
+    )
+    return _with_task(request, {"message": message, "result": str(len(links))}, task)
+
+
 def _operation_webcrawler(request: HttpRequest, data: dict[str, Any], args: Any, user: User) -> HttpResponse:
     if not isinstance(args, (dict, list, tuple)):
         raise ApiError.bad_request("Wrong format")
@@ -122,6 +182,9 @@ def _operation_webcrawler(request: HttpRequest, data: dict[str, Any], args: Any,
         or data.get("ignore_global_filters")
         or data.get("ignore-global-filters")
     )
+    if _is_add_as_deleted(data, args):
+        return _add_links_as_deleted(request, args, links, ignore_global_filters, user)
+
     response: dict[str, Any] = {}
     task: TaskQueue | None = None
 

@@ -246,6 +246,13 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
             return False, "Gallery link {ext_link} has not been added, processing.".format(
                 ext_link=link,
             )
+        if self.settings.add_as_deleted:
+            message = "Gallery {title}, {ext_link} already added: {link}, skipping (setting: add_as_deleted).".format(
+                ext_link=gallery.get_link(),
+                link=gallery.get_absolute_url(),
+                title=gallery.title,
+            )
+            return True, message
         if gallery.is_submitted():
             message = "Gallery {title}, {ext_link} marked as submitted: {link}, reprocessing.".format(
                 ext_link=gallery.get_link(),
@@ -1061,8 +1068,24 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
             else:
                 logger.info("Link: {}".format(gallery.link))
 
+        if self.settings.add_as_deleted:
+            # Created with this status, instead of marked afterwards, so that it's never seen as a normal gallery.
+            gallery.status = Gallery.StatusChoices.DELETED
+            gallery.public = False
+            to_use_downloaders = self.settings.provider_context.get_downloaders(
+                self.settings, self.general_utils, filter_provider=self.name, filter_type="info", force=True
+            )
+            if not to_use_downloaders:
+                logger.error(
+                    "Link: {} can't be added as deleted, provider {} has no info downloader.".format(
+                        gallery.link, self.name
+                    )
+                )
+                self.notify_gallery(None, gallery.link, "failed")
+                return
+            logger.info("Link: {} will be added as deleted.".format(gallery.link))
         # If there's a WG match, and we are processing submitted galleries, revert the downloaders to default.
-        if (
+        elif (
             len(gallery_wanted_lists[gallery.gid]) > 0
             and len(self.downloaders) == 1
             and self.downloaders[0][0].type == "submit"

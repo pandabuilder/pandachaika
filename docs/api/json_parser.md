@@ -116,6 +116,7 @@ Queues one or more gallery URLs as a background worker task (`task_type="web_cra
 | `ignore_global_filters` / `ignore-global-filters` | `bool` | No | Bypasses crawler global filter rules and appends `--ignore-global-filters`. Can also be placed at the root level of the JSON body. |
 | `parentLink` | `str` | No | URL of an existing parent gallery. Triggers confirmation or replacement workflow. |
 | `action` | `str` | No | Action to take when `parentLink` is matched: `"confirmDeletion"`, `"replaceFound"`, or `"queueFound"`. |
+| `as_deleted` / `as-deleted` | `bool` | No | Adds the galleries as deleted, without downloading them, see [Add as Deleted](#d-add-as-deleted-as_deleted). Can also be placed at the root level of the JSON body. Needs the `viewer.add_deleted_gallery` permission. |
 
 ---
 
@@ -214,7 +215,46 @@ When `downloader` is specified in `args`, only the requested downloader is initi
 
 ---
 
-#### D. Error: No Links Provided
+#### D. Add as Deleted (`as_deleted`)
+Same as "Add as deleted" in the Add URLs form: only the metadata is fetched, and the galleries are created with the
+deleted status, so later crawls (monitored links, wanted galleries, etc.) skip them.
+
+```json
+{
+  "operation": "webcrawler",
+  "args": {
+    "links": [
+      "https://e-hentai.org/g/100001/token1/",
+      "https://e-hentai.org/g/100002/token2/"
+    ],
+    "as_deleted": true,
+    "reason": "Not interested"
+  }
+}
+```
+
+**Response:**
+```json
+{
+  "message": "Adding as deleted: 2 links (1 already in the database, won't be changed)",
+  "result": "2",
+  "task_id": 58,
+  "status_url": "/api/v1/?task=58"
+}
+```
+
+- Galleries already in the database are not changed. To mark those, use the gallery status update:
+  `PUT /api/v1/?gid=<gid>` with `status=deleted`.
+- `result` is the number of links queued, including the ones already in the database. The galleries are created by
+  background tasks, not when the response is sent.
+- Wanted galleries are not matched, and related galleries (newer, parent, first, contained) are not queued.
+- Global filters still apply: a link they discard is not added, unless `ignore_global_filters` is also set.
+- Without the `viewer.add_deleted_gallery` permission, the response is `403` (`forbidden`) and nothing is queued. Used
+  together with `downloader` or `parentLink`, it's `400` (`bad_request`).
+
+---
+
+#### E. Error: No Links Provided
 `400 Bad Request`:
 ```json
 {
