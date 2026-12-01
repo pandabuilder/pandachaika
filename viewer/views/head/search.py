@@ -13,6 +13,7 @@ from django.http import Http404, HttpRequest, HttpResponse, HttpResponseBadReque
 from django.http.request import QueryDict
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.functional import SimpleLazyObject
 
 from core.base.types import DataDict
 from viewer.forms import ArchiveSearchForm, ArchiveSearchSimpleForm, DivErrorList
@@ -22,6 +23,7 @@ from viewer.models import (
     ArchiveTag,
     Gallery,
     Image,
+    SavedFilterPreset,
     Tag,
     UserArchivePrefs,
     WantedGallery,
@@ -81,14 +83,33 @@ def search(request: HttpRequest, mode: str = "none", tag: str | None = None) -> 
         if entry in cleared_queries:
             del cleared_queries[entry]
 
-    get = request.GET
+    get: QueryDict = request.GET
 
     json_request = "json" in get
 
     if "rss" in get:
-        return redirect("viewer:archive-rss")
+        rss_url = reverse("viewer:archive-rss")
+        qs = cleared_queries.urlencode()
+        return redirect(f"{rss_url}?{qs}" if qs else rss_url)
 
     setattr(request, "GET", cleared_queries)
+
+    from viewer.services.filter_presets import get_usable_preset, merge_preset_into_querydict, visible_presets
+
+    active_preset = (
+        None
+        if "clear" in get
+        else get_usable_preset(
+            get.get("preset"),
+            request.user,
+            SavedFilterPreset.Target.ARCHIVE,
+            allow_public_for_anonymous=True,
+        )
+    )
+    effective_get = merge_preset_into_querydict(get, active_preset) if active_preset else get
+    if active_preset:
+        get = effective_get
+        setattr(request, "GET", effective_get)
 
     display_prms: dict[str, Any] = {}
 
@@ -104,6 +125,8 @@ def search(request: HttpRequest, mode: str = "none", tag: str | None = None) -> 
     for k in archive_filter_keys:
         if k not in display_prms:
             display_prms[k] = ""
+    display_prms.setdefault("archive-group", "")
+    display_prms.setdefault("group-order", "")
 
     if "only_favorites" not in get:
         display_prms["only_favorites"] = 0
@@ -224,6 +247,13 @@ def search(request: HttpRequest, mode: str = "none", tag: str | None = None) -> 
         )
     )
 
+    search_presets = SimpleLazyObject(
+        lambda: visible_presets(
+            request.user,
+            SavedFilterPreset.Target.ARCHIVE,
+            allow_public_for_anonymous=True,
+        )
+    )
     d = {
         "results": results_page,
         "extra_options": view_options,
@@ -231,6 +261,8 @@ def search(request: HttpRequest, mode: str = "none", tag: str | None = None) -> 
         "display_prms": display_prms,
         "form": form,
         "form_simple": form_simple,
+        "active_preset": active_preset,
+        "search_presets": search_presets,
     }
     html_response = render(request, "viewer/archive_search.html", d)
     if not request.user.is_authenticated and explicit_view_change:
@@ -315,6 +347,22 @@ def filter_archives(
         results = results.filter(gallery__uploader__icontains=request_filters["uploader"])
     if request_filters["category"]:
         results = results.filter(gallery__category__icontains=request_filters["category"])
+    if request_filters["provider"]:
+        results = results.filter(gallery__provider__icontains=request_filters["provider"])
+    if authenticated and request_filters["extracted"]:
+        results = results.filter(extracted=True)
+
+    relative_params = {
+        "posted_within_days": request_filters["posted_within_days"],
+        "posted_older_than_days": request_filters["posted_older_than_days"],
+    }
+    if authenticated:
+        relative_params["created_within_days"] = request_filters["created_within_days"]
+        relative_params["created_older_than_days"] = request_filters["created_older_than_days"]
+    if any(relative_params.values()):
+        from viewer.services.archive_selection import apply_relative_date_filters
+
+        results = apply_relative_date_filters(results, relative_params)
 
     if request_filters["tags"]:
         results = apply_tag_filters(
@@ -338,11 +386,40 @@ def filter_archives(
 
     if "archive-group" in request_filters and request_filters["archive-group"]:
         try:
-            archive_group_instance = ArchiveGroup.objects.get(title_slug=request_filters["archive-group"])
+            archive_group_instance = ArchiveGroup.objects.select_related("filter_preset").get(
+                title_slug=request_filters["archive-group"]
+            )
             if archive_group_instance.public or authenticated:
-                results = results.filter(archive_groups=archive_group_instance)
-                if "group-order" in request_filters and request_filters["group-order"]:
-                    results = results.order_by("archivegroupentry")
+                if archive_group_instance.is_dynamic:
+                    from viewer.services.archive_groups import resolve_group_archives
+
+                    dynamic_qs = resolve_group_archives(
+                        archive_group_instance,
+                        authenticated=authenticated,
+                        user=request.user if authenticated else None,
+                    )
+                    results = results.filter(pk__in=dynamic_qs.values("pk"))
+                    if "group-order" in request_filters and request_filters["group-order"]:
+                        eff_params = archive_group_instance.effective_filter_params
+                        dyn_sort = eff_params.get("sort", "")
+                        dyn_asc_desc = eff_params.get("asc_desc", "desc")
+                        allowed_sort = archive_order_fields if authenticated else archive_public_order_fields
+                        if dyn_sort in allowed_sort:
+                            dyn_order = dyn_sort
+                            if dyn_order in ("rating", "posted", "category"):
+                                dyn_order = "gallery__" + dyn_order
+                            elif dyn_order == "file_size":
+                                dyn_order = "filesize"
+                            elif dyn_order == "file_count":
+                                dyn_order = "filecount"
+                            if dyn_asc_desc == "desc":
+                                results = results.order_by(F(dyn_order).desc(nulls_last=True))
+                            else:
+                                results = results.order_by(F(dyn_order).asc(nulls_last=True))
+                else:
+                    results = results.filter(archive_groups=archive_group_instance)
+                    if "group-order" in request_filters and request_filters["group-order"]:
+                        results = results.order_by("archivegroupentry")
         except ArchiveGroup.DoesNotExist:
             pass
 

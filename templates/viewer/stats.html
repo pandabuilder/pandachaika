@@ -80,6 +80,17 @@
                 </div>
                 <div class="card-body">
                     <form id="filter-gallery-form">
+                        {% if gallery_presets %}
+                        <div class="mb-3">
+                            <label class="form-label small fw-bold" for="stats-preset-select">Smart View</label>
+                            <select class="form-select form-select-sm" id="stats-preset-select" name="preset" onchange="applyFilters()">
+                                <option value="">— None —</option>
+                                {% for p in gallery_presets %}
+                                    <option value="{{ p.slug }}" title="{{ p.filter_description }}">{{ p.name }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        {% endif %}
                         {% include 'viewer/include/gallery_search/advanced_panel.html' with hide_show_options=1 hide_sort_options=1 %}
                         <div id="filterActionButtons" class="d-grid gap-2 mt-3">
                             <button type="button" class="btn btn-primary" onclick="applyFilters()">Apply

@@ -51,10 +51,20 @@ def wanted_gallery_found_handler(sender: typing.Any, **kwargs: typing.Any) -> No
     if archive:
         for wanted_gallery in wanted_gallery_list:
             if wanted_gallery.add_to_archive_group:
-                archive_group_entry = ArchiveGroupEntry(
+                if wanted_gallery.add_to_archive_group.is_dynamic:
+                    logger.warning(
+                        "WantedGallery #%s points to dynamic ArchiveGroup #%s; skipping manual entry creation.",
+                        wanted_gallery.pk,
+                        wanted_gallery.add_to_archive_group_id,
+                    )
+                    continue
+                if not ArchiveGroupEntry.objects.filter(
                     archive=archive, archive_group=wanted_gallery.add_to_archive_group
-                )
-                archive_group_entry.save()
+                ).exists():
+                    archive_group_entry = ArchiveGroupEntry(
+                        archive=archive, archive_group=wanted_gallery.add_to_archive_group
+                    )
+                    archive_group_entry.save()
 
     notify_wanted_filters = [
         "({}, {})".format((x.title or "not set"), (x.reason or "not set"))

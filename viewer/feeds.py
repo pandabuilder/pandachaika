@@ -1,29 +1,46 @@
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Any
 
-from datetime import datetime
 from django.contrib.syndication.views import Feed
 from django.core.paginator import Paginator
-from django.db.models import F
+from django.db.models import F, QuerySet
 from django.http import HttpRequest
 
-from viewer.models import Archive
-from viewer.views.head import filter_archives_simple, archive_filter_keys
+from viewer.models import Archive, SavedFilterPreset, UserArchivePrefs
+from viewer.services.archive_selection import apply_relative_date_filters
+from viewer.services.filter_presets import get_usable_preset, merge_preset_into_querydict
+from viewer.views.head import archive_filter_keys, filter_archives_simple
 
 
 class LatestArchivesFeed(Feed):
-    title = "Latest submitted archives"
     link = "/"
     description = "Latest added archives to the Backup."
 
     def get_object(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpRequest:
         return request
 
+    def title(self, request: HttpRequest) -> str:
+        preset = get_usable_preset(
+            request.GET.get("preset"),
+            request.user,
+            SavedFilterPreset.Target.ARCHIVE,
+            allow_public_for_anonymous=True,
+        )
+        if preset is not None:
+            return f"Latest submitted archives — {preset.name}"
+        return "Latest submitted archives"
+
     def items(self, request: HttpRequest) -> Iterable[Archive]:
+        active_preset = get_usable_preset(
+            request.GET.get("preset"),
+            request.user,
+            SavedFilterPreset.Target.ARCHIVE,
+            allow_public_for_anonymous=True,
+        )
+        args = merge_preset_into_querydict(request.GET, active_preset) if active_preset else request.GET.copy()
 
-        args = request.GET.copy()
-
-        params = {
+        params: dict[str, Any] = {
             "sort": "create_date",
             "asc_desc": "desc",
         }
@@ -36,9 +53,26 @@ class LatestArchivesFeed(Feed):
             if k not in params:
                 params[k] = ""
 
-        results = filter_archives_simple(params, authenticated=request.user.is_authenticated)
+        authenticated = request.user.is_authenticated
+        results: QuerySet[Archive] = filter_archives_simple(params, authenticated=authenticated)
 
-        if not request.user.is_authenticated:
+        relative_params = {
+            "posted_within_days": params.get("posted_within_days", ""),
+            "posted_older_than_days": params.get("posted_older_than_days", ""),
+        }
+        if authenticated:
+            relative_params["created_within_days"] = params.get("created_within_days", "")
+            relative_params["created_older_than_days"] = params.get("created_older_than_days", "")
+        if any(relative_params.values()):
+            results = apply_relative_date_filters(results, relative_params)
+
+        if authenticated and params.get("only_favorites") and isinstance(request.user.id, int):
+            user_arch_ids = UserArchivePrefs.objects.filter(user=request.user.id, favorite_group__gt=0).values_list(
+                "archive"
+            )
+            results = results.filter(id__in=user_arch_ids)
+
+        if not authenticated:
             results = results.filter(public=True).order_by(F("public_date").desc(nulls_last=True))
 
         results = results.prefetch_related("tags")

@@ -1,0 +1,4 @@
+{% comment %}Tools of the gallery page that every user has.{% endcomment %}
+<a class="btn btn-sm dt-btn" href="{% url 'viewer:api' %}?gallery={{ gallery.pk }}"><i class="fas fa-fw fa-code"></i>JSON</a>
+<a class="btn btn-sm dt-btn" href="{% url 'viewer:gallery-change-log' gallery.pk %}"><i class="fas fa-fw fa-history"></i>Change log</a>
+{% include "viewer/include/detail_cover_tool.html" with thumbnail=gallery.thumbnail %}

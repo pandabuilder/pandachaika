@@ -28,6 +28,7 @@ from viewer.views import (
     auto_wanted,
     auto_updater,
     wanted_funnel,
+    filter_presets,
 )
 
 from viewer.views.api import legacy as api_legacy
@@ -289,6 +290,8 @@ urlpatterns += [
     path("web-queue/<str:operation>/<str:arguments>/", admin.queue_operations, name="queue-operations"),
     re_path(r"^web-queue/(?P<operation>[\w-]+)/(?P<arguments>[\w-]+)$", admin.queue_operations),
     path("web-crawler/", admin.crawler, name="crawler"),
+    path("api/web-crawler/status/", admin.crawler_status_api, name="api-web-crawler-status"),
+    path("api/web-crawler/action/", admin.crawler_action_api, name="api-web-crawler-action"),
     path("folder-crawler/", admin.foldercrawler, name="folder-crawler"),
     path("tools-api/<str:tool>/<str:tool_arg>/", admin_api.tools, name="tools-api-id-arg"),
     path("tools-api/<str:tool>/", admin_api.tools, name="tools-api"),
@@ -300,6 +303,8 @@ urlpatterns += [
     path("api/tasks/<int:pk>/status/", workers_dashboard.task_status, name="task-status"),
     path("api/archive-picker/", archive_picker.archive_picker_api, name="api-archive-picker"),
     path("api/gallery-picker/", gallery_picker.gallery_picker_api, name="api-gallery-picker"),
+    path("api/filter-presets/", filter_presets.filter_presets_api, name="api-filter-presets"),
+    path("api/filter-presets/<int:pk>/", filter_presets.filter_preset_detail_api, name="api-filter-preset-detail"),
     path(
         "api/archive-file-check/<int:pk>/",
         file_check.archive_file_check_status_api,
@@ -330,6 +335,8 @@ urlpatterns += [
         name="col-create-wanted-galleries-from-command",
     ),
     path("user-crawler/", collaborators.user_crawler, name="user-crawler"),
+    path("api/user-crawler/status/", collaborators.user_crawler_status_api, name="api-user-crawler-status"),
+    path("api/user-crawler/action/", collaborators.user_crawler_action_api, name="api-user-crawler-action"),
     path("download-history/", collaborators.download_history, name="download-history"),
     path("download-monitor/", collaborators.download_history, name="download-monitor"),
     path("downloads/", collaborators.download_history, name="downloads"),
@@ -368,6 +375,22 @@ urlpatterns += [
 # Archive groups.
 urlpatterns += [
     path("archive-groups/", archive_groups.archive_groups_explorer, name="archive-groups"),
+    path("api/archive-groups/", archive_groups.archive_groups_api_list, name="api-archive-groups"),
+    path(
+        "api/archive-groups/preview-filter/",
+        archive_groups.archive_groups_preview_filter_api,
+        name="api-archive-groups-preview-filter",
+    ),
+    path(
+        "api/archive-groups/<int:pk>/convert-to-static/",
+        archive_groups.archive_group_convert_to_static_api,
+        name="api-archive-group-convert-to-static",
+    ),
+    path(
+        "api/archive-groups/<int:pk>/batch-add/",
+        archive_groups.archive_group_batch_add_api,
+        name="api-archive-group-batch-add",
+    ),
     path("archive-group/<slug:slug>/", archive_groups.archive_group_details, name="archive-group"),
     path("archive-group/<int:pk>/", archive_groups.archive_group_details, name="archive-group"),
     path("archive-group-edit/<int:pk>/", archive_groups.archive_group_edit, name="archive-group-edit"),

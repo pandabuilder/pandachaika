@@ -1,0 +1,7 @@
+{% comment %}Cover next to the details, hidden until it's turned on (js/detail_pages.js): thumbnail, title.{% endcomment %}
+<div class="dm-card" id="inline-cover-container">
+  <div class="dm-card-header"><i class="fas fa-image text-info me-1"></i>Cover</div>
+  <div class="p-3 text-center">
+    <img src="{{ thumbnail.url }}" alt="{{ title }}" class="img-preview" data-image-url="{{ thumbnail.url }}">
+  </div>
+</div>

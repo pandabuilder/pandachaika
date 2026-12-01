@@ -403,7 +403,11 @@ def release_series_archive_group(request: HttpRequest, pk: int) -> JsonResponse:
     data: dict[str, typing.Any] = {
         "series": series.name,
         "archives": [a.as_dict() for a in archives],
-        "groups": list(ArchiveGroup.objects.order_by("title").values("id", "title")),
+        "groups": list(
+            ArchiveGroup.objects.filter(group_type=ArchiveGroup.GroupType.STATIC)
+            .order_by("title")
+            .values("id", "title")
+        ),
         "suggested": rsg.suggested_groups([a.pk for a in archives]),
         "can_create": request.user.has_perm("viewer.add_archivegroup"),
         "can_change": request.user.has_perm("viewer.change_archivegroup"),

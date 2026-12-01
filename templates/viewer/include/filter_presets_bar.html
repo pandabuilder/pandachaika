@@ -1,0 +1,394 @@
+{% load static %}
+<div class="dm-card mb-3" id="smart-views-bar"
+     data-fp-api-url="{% url 'viewer:api-filter-presets' %}"
+     data-fp-target="{{ preset_target }}"
+     data-fp-form-id="{{ preset_form_id|default:'filter-form' }}"
+     data-fp-base-url="{{ preset_base_url }}"
+     data-fp-active-id="{% if active_preset %}{{ active_preset.pk }}{% endif %}">
+  <div class="px-3 py-2 d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <span class="dm-lbl"><i class="fas fa-bookmark text-info me-1"></i>Smart Views</span>
+      {% for p in preset_items %}
+        <a href="{{ preset_base_url }}?preset={{ p.slug }}"
+           class="btn btn-sm {% if active_preset and active_preset.pk == p.id %}btn-info text-dark fw-semibold{% else %}btn-outline-secondary{% endif %}"
+           style="--bs-btn-padding-y: 0.15rem; --bs-btn-padding-x: 0.55rem; --bs-btn-font-size: 0.8rem;"
+           title="{% if p.description %}{{ p.description }} — {% endif %}{{ p.filter_description }}">
+          {{ p.name }}
+          {% if p.is_public %}<i class="fas fa-globe ms-1 small" title="Public (search & RSS)"></i>{% elif p.is_shared %}<i class="fas fa-users ms-1 small" title="Shared"></i>{% endif %}
+          {% if p.pin_to_report %}<i class="fas fa-chart-bar ms-1 small" title="Pinned to Admin Report"></i>{% endif %}
+        </a>
+      {% empty %}
+        <span class="small dm-dim">No saved views yet.</span>
+      {% endfor %}
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      {% if active_preset and preset_target == "archive" and perms.viewer.add_archivegroup %}
+        <a href="{% url 'viewer:archive-groups' %}?create_dynamic=1&preset={{ active_preset.slug }}"
+           class="btn btn-outline-info btn-sm"
+           style="--bs-btn-padding-y: 0.15rem; --bs-btn-padding-x: 0.5rem; --bs-btn-font-size: 0.78rem;"
+           title="Create a Dynamic Archive Group linked to this Smart View">
+          <i class="fas fa-bolt me-1"></i>Dynamic Group
+        </a>
+      {% endif %}
+      {% if active_preset and preset_target == "archive" and user.is_staff %}
+        <a href="{% url 'viewer:archive-file-check' %}?preset={{ active_preset.slug }}"
+           class="btn btn-outline-info btn-sm"
+           style="--bs-btn-padding-y: 0.15rem; --bs-btn-padding-x: 0.5rem; --bs-btn-font-size: 0.78rem;"
+           title="Run an Archive File Check on this Smart View">
+          <i class="fas fa-file-medical me-1"></i>Check files
+        </a>
+      {% endif %}
+      {% if can_create_presets %}
+        <button type="button" class="btn btn-outline-light btn-sm" id="fp-open-save-btn"
+                style="--bs-btn-padding-y: 0.15rem; --bs-btn-padding-x: 0.55rem; --bs-btn-font-size: 0.78rem;"
+                data-bs-toggle="modal" data-bs-target="#fp-save-modal">
+          <i class="fas fa-plus me-1"></i>Save current filter
+        </button>
+      {% endif %}
+      {% if preset_items %}
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="fp-open-manage-btn"
+                style="--bs-btn-padding-y: 0.15rem; --bs-btn-padding-x: 0.55rem; --bs-btn-font-size: 0.78rem;"
+                data-bs-toggle="modal" data-bs-target="#fp-manage-modal">
+          <i class="fas fa-cog me-1"></i>Manage
+        </button>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{{ preset_items|json_script:"fp-presets-data" }}
+
+{% if can_create_presets %}
+<div class="modal fade dm-modal" id="fp-save-modal" tabindex="-1" aria-labelledby="fp-save-modal-label" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content" style="background: var(--pg-bg-card); color: var(--pg-text-primary); border: 1px solid var(--pg-border);">
+      <div class="modal-header" style="background: var(--pg-bg-card-header); border-bottom-color: var(--pg-border);">
+        <h5 class="modal-title h6 mb-0" id="fp-save-modal-label"><i class="fas fa-bookmark text-info me-2"></i>Save Smart View</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form id="fp-save-form">
+        <div class="modal-body">
+          <div id="fp-save-error" class="alert alert-danger py-2 small d-none"></div>
+          <input type="hidden" id="fp-edit-id" value="">
+          <div class="mb-2">
+            <label class="form-label dm-lbl" for="fp-name">Name</label>
+            <input type="text" class="form-control form-control-sm" id="fp-name" maxlength="120" required
+                   placeholder="e.g. Recycled with files on disk">
+          </div>
+          <div class="mb-2">
+            <label class="form-label dm-lbl" for="fp-description">Description <span class="dm-dim">(optional)</span></label>
+            <textarea class="form-control form-control-sm" id="fp-description" rows="2" maxlength="1000"
+                      placeholder="What this Smart View is used for"></textarea>
+          </div>
+          <div class="mb-2">
+            <div class="dm-lbl mb-1">Captured filter parameters</div>
+            <div id="fp-captured-preview" class="small p-2 rounded font-monospace"
+                 style="background: var(--pg-bg-darkest); border: 1px solid var(--pg-border-subtle); color: var(--pg-text-secondary); max-height: 7rem; overflow-y: auto;"></div>
+          </div>
+          {% if can_share_presets %}
+            <div class="form-check mb-1">
+              <input class="form-check-input" type="checkbox" id="fp-is-shared">
+              <label class="form-check-label small" for="fp-is-shared">
+                Share with other permitted users
+              </label>
+            </div>
+          {% endif %}
+          {% if user.is_staff and preset_target == "archive" %}
+            <div class="form-check mb-1">
+              <input class="form-check-input" type="checkbox" id="fp-is-public">
+              <label class="form-check-label small" for="fp-is-public">
+                Public <span class="dm-dim">(usable on public Search &amp; RSS; public-safe filters only)</span>
+              </label>
+            </div>
+            <div class="form-check mb-1">
+              <input class="form-check-input" type="checkbox" id="fp-pin-to-report">
+              <label class="form-check-label small" for="fp-pin-to-report">
+                Pin live count to Admin Report watchlist
+              </label>
+            </div>
+          {% endif %}
+        </div>
+        <div class="modal-footer" style="border-top-color: var(--pg-border);">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          {% if active_preset and can_edit_active_preset %}
+            <button type="button" class="btn btn-outline-info btn-sm" id="fp-update-active-btn">
+              <i class="fas fa-sync-alt me-1"></i>Update "{{ active_preset.name }}"
+            </button>
+          {% endif %}
+          <button type="submit" class="btn btn-info btn-sm" id="fp-save-submit-btn">
+            <i class="fas fa-save me-1"></i>Save preset
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% if preset_items %}
+<div class="modal fade dm-modal" id="fp-manage-modal" tabindex="-1" aria-labelledby="fp-manage-modal-label" aria-hidden="true">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content" style="background: var(--pg-bg-card); color: var(--pg-text-primary); border: 1px solid var(--pg-border);">
+      <div class="modal-header" style="background: var(--pg-bg-card-header); border-bottom-color: var(--pg-border);">
+        <h5 class="modal-title h6 mb-0" id="fp-manage-modal-label"><i class="fas fa-cog text-info me-2"></i>Manage Smart Views</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body p-0">
+        <div id="fp-manage-error" class="alert alert-danger m-3 py-2 small d-none"></div>
+        <div class="table-responsive">
+          <table class="table table-dm table-sm mb-0">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Filter</th>
+                <th>Visibility</th>
+                <th class="text-end">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for p in preset_items %}
+                <tr data-fp-row="{{ p.id }}">
+                  <td>
+                    <a href="{{ preset_base_url }}?preset={{ p.slug }}" class="fw-semibold">{{ p.name }}</a>
+                    {% if p.description %}<div class="small dm-dim">{{ p.description }}</div>{% endif %}
+                    <div class="small dm-dim"><code>{{ p.slug }}</code>{% if p.owner %} · {{ p.owner }}{% endif %}</div>
+                  </td>
+                  <td class="small dm-muted">{{ p.filter_description }}</td>
+                  <td class="small text-nowrap">
+                    {% if p.is_public %}<span class="badge bg-success">Public</span>{% elif p.is_shared %}<span class="badge bg-info text-dark">Shared</span>{% else %}<span class="badge bg-secondary">Personal</span>{% endif %}
+                    {% if p.pin_to_report %}<span class="badge bg-warning text-dark">Report</span>{% endif %}
+                  </td>
+                  <td class="text-end text-nowrap">
+                    {% if preset_target == "archive" %}
+                      <a href="{{ p.search_url }}" class="btn btn-outline-secondary btn-sm py-0 px-1" title="Open in Archive Search"><i class="fas fa-search"></i></a>
+                      <a href="{{ p.rss_url }}" class="btn btn-outline-secondary btn-sm py-0 px-1" title="Open RSS Feed"><i class="fas fa-rss"></i></a>
+                      {% if perms.viewer.add_archivegroup %}
+                        <a href="{% url 'viewer:archive-groups' %}?create_dynamic=1&preset={{ p.slug }}" class="btn btn-outline-info btn-sm py-0 px-1" title="Create Dynamic Archive Group from this Smart View"><i class="fas fa-bolt"></i></a>
+                      {% endif %}
+                      {% if user.is_staff %}
+                        <a href="{% url 'viewer:archive-file-check' %}?preset={{ p.slug }}" class="btn btn-outline-info btn-sm py-0 px-1" title="Run File Check"><i class="fas fa-file-medical"></i></a>
+                      {% endif %}
+                    {% endif %}
+                    {% if p.can_edit %}
+                      <button type="button" class="btn btn-outline-light btn-sm py-0 px-1 fp-edit-btn" data-fp-id="{{ p.id }}" title="Edit metadata"><i class="fas fa-pen"></i></button>
+                      <button type="button" class="btn btn-outline-danger btn-sm py-0 px-1 fp-delete-btn" data-fp-id="{{ p.id }}" data-fp-name="{{ p.name }}" title="Delete"><i class="fas fa-trash-alt"></i></button>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<script>
+(function () {
+  const bar = document.getElementById('smart-views-bar');
+  if (!bar) return;
+
+  const apiUrl = bar.dataset.fpApiUrl;
+  const target = bar.dataset.fpTarget;
+  const formId = bar.dataset.fpFormId;
+  const baseUrl = bar.dataset.fpBaseUrl;
+  const activeId = bar.dataset.fpActiveId ? parseInt(bar.dataset.fpActiveId, 10) : null;
+  const dataEl = document.getElementById('fp-presets-data');
+  const presets = dataEl ? JSON.parse(dataEl.textContent) : [];
+  const presetsById = Object.fromEntries(presets.map(p => [p.id, p]));
+
+  function getCsrfToken() {
+    const input = document.querySelector('input[name="csrfmiddlewaretoken"]');
+    if (input && input.value) return input.value;
+    const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
+  }
+
+  function collectFormParams() {
+    const form = document.getElementById(formId);
+    const params = {};
+    if (!form) return params;
+    const ignore = new Set(['apply', 'clear', 'page', 'size', 'limit', 'preset', 'csrfmiddlewaretoken']);
+    const formData = new FormData(form);
+    for (const [key, rawValue] of formData.entries()) {
+      if (ignore.has(key)) continue;
+      const value = String(rawValue).trim();
+      if (!value) continue;
+      if (key === 'gallery__status' && value === '0') continue;
+      params[key] = value;
+    }
+    return params;
+  }
+
+  function renderPreview(el, params) {
+    if (!el) return;
+    const entries = Object.entries(params);
+    if (!entries.length) {
+      el.textContent = 'No active filters detected in the form.';
+      return;
+    }
+    el.textContent = entries.map(([k, v]) => `${k}=${v}`).join(' · ');
+  }
+
+  const saveModalEl = document.getElementById('fp-save-modal');
+  const saveForm = document.getElementById('fp-save-form');
+  const saveError = document.getElementById('fp-save-error');
+  const editIdInput = document.getElementById('fp-edit-id');
+  const nameInput = document.getElementById('fp-name');
+  const descInput = document.getElementById('fp-description');
+  const sharedInput = document.getElementById('fp-is-shared');
+  const publicInput = document.getElementById('fp-is-public');
+  const reportInput = document.getElementById('fp-pin-to-report');
+  const previewEl = document.getElementById('fp-captured-preview');
+  const saveTitleEl = document.getElementById('fp-save-modal-label');
+  const updateActiveBtn = document.getElementById('fp-update-active-btn');
+  let capturedParams = {};
+
+  function showError(el, msg) {
+    if (!el) return;
+    if (msg) {
+      el.textContent = msg;
+      el.classList.remove('d-none');
+    } else {
+      el.textContent = '';
+      el.classList.add('d-none');
+    }
+  }
+
+  function openSaveForNew() {
+    editIdInput.value = '';
+    nameInput.value = '';
+    descInput.value = '';
+    if (sharedInput) sharedInput.checked = false;
+    if (publicInput) publicInput.checked = false;
+    if (reportInput) reportInput.checked = false;
+    if (saveTitleEl) saveTitleEl.innerHTML = '<i class="fas fa-bookmark text-info me-2"></i>Save Smart View';
+    if (updateActiveBtn) updateActiveBtn.classList.remove('d-none');
+    capturedParams = collectFormParams();
+    renderPreview(previewEl, capturedParams);
+    showError(saveError, '');
+  }
+
+  const openSaveBtn = document.getElementById('fp-open-save-btn');
+  if (openSaveBtn) {
+    openSaveBtn.addEventListener('click', openSaveForNew);
+  }
+
+  async function sendPreset(url, method, payload) {
+    const res = await fetch(url, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': getCsrfToken(),
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `Request failed (${res.status})`);
+    }
+    return data;
+  }
+
+  if (saveForm) {
+    saveForm.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      showError(saveError, '');
+      const editId = editIdInput.value;
+      const payload = {
+        target,
+        name: nameInput.value.trim(),
+        description: descInput.value.trim(),
+        filter_params: capturedParams,
+        is_shared: sharedInput ? sharedInput.checked : false,
+        is_public: publicInput ? publicInput.checked : false,
+        pin_to_report: reportInput ? reportInput.checked : false,
+      };
+      try {
+        const url = editId ? `${apiUrl}${editId}/` : apiUrl;
+        const method = editId ? 'PATCH' : 'POST';
+        const data = await sendPreset(url, method, payload);
+        const slug = data.preset && data.preset.slug;
+        window.location.href = slug ? `${baseUrl}?preset=${encodeURIComponent(slug)}` : window.location.href;
+      } catch (err) {
+        showError(saveError, err.message);
+      }
+    });
+  }
+
+  if (updateActiveBtn && activeId && presetsById[activeId]) {
+    updateActiveBtn.addEventListener('click', async function () {
+      showError(saveError, '');
+      const existing = presetsById[activeId];
+      const payload = {
+        name: nameInput.value.trim() || existing.name,
+        description: descInput.value.trim() || existing.description,
+        filter_params: capturedParams,
+      };
+      try {
+        const data = await sendPreset(`${apiUrl}${activeId}/`, 'PATCH', payload);
+        const slug = data.preset && data.preset.slug;
+        window.location.href = slug ? `${baseUrl}?preset=${encodeURIComponent(slug)}` : window.location.href;
+      } catch (err) {
+        showError(saveError, err.message);
+      }
+    });
+  }
+
+  const manageModalEl = document.getElementById('fp-manage-modal');
+  const manageError = document.getElementById('fp-manage-error');
+
+  document.querySelectorAll('.fp-edit-btn').forEach(btn => {
+    btn.addEventListener('click', function () {
+      const p = presetsById[parseInt(btn.dataset.fpId, 10)];
+      if (!p || !saveModalEl) return;
+      editIdInput.value = String(p.id);
+      nameInput.value = p.name;
+      descInput.value = p.description || '';
+      if (sharedInput) sharedInput.checked = Boolean(p.is_shared);
+      if (publicInput) publicInput.checked = Boolean(p.is_public);
+      if (reportInput) reportInput.checked = Boolean(p.pin_to_report);
+      if (saveTitleEl) saveTitleEl.innerHTML = '<i class="fas fa-pen text-info me-2"></i>Edit Smart View';
+      if (updateActiveBtn) updateActiveBtn.classList.add('d-none');
+      capturedParams = p.filter_params || {};
+      renderPreview(previewEl, capturedParams);
+      showError(saveError, '');
+      if (manageModalEl && window.bootstrap) {
+        const manageInst = bootstrap.Modal.getInstance(manageModalEl);
+        if (manageInst) manageInst.hide();
+        new bootstrap.Modal(saveModalEl).show();
+      }
+    });
+  });
+
+  document.querySelectorAll('.fp-delete-btn').forEach(btn => {
+    btn.addEventListener('click', async function () {
+      const id = btn.dataset.fpId;
+      const name = btn.dataset.fpName || 'this preset';
+      if (!confirm(`Delete Smart View "${name}"?`)) return;
+      showError(manageError, '');
+      try {
+        const res = await fetch(`${apiUrl}${id}/`, {
+          method: 'DELETE',
+          headers: {
+            'X-CSRFToken': getCsrfToken(),
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `Delete failed (${res.status})`);
+        if (activeId && String(activeId) === String(id)) {
+          window.location.href = baseUrl;
+        } else {
+          window.location.reload();
+        }
+      } catch (err) {
+        showError(manageError, err.message);
+      }
+    });
+  });
+})();
+</script>

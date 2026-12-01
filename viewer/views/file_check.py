@@ -15,7 +15,7 @@ from django.shortcuts import render
 from django.urls import reverse
 
 from core.base.setup import Settings
-from viewer.models import Archive, ArchiveFileCheck, ArchiveFileCheckIssue
+from viewer.models import Archive, ArchiveFileCheck, ArchiveFileCheckIssue, SavedFilterPreset
 from viewer.services.archive_file_check import (
     MAX_ARCHIVE_IDS,
     create_file_check,
@@ -23,6 +23,13 @@ from viewer.services.archive_file_check import (
     parse_archive_ids,
 )
 from viewer.services.archive_selection import can_use_archive_picker, clean_filter
+from viewer.services.filter_presets import (
+    can_use_preset,
+    describe_preset_filter,
+    filter_params_for_background_job,
+    get_usable_preset,
+    visible_presets,
+)
 from workers import client
 
 crawler_settings = settings.CRAWLER_SETTINGS
@@ -43,11 +50,11 @@ def _redirect_to(check: ArchiveFileCheck | None, extra: dict[str, str] | None = 
 
 def _get_check(value: str | None) -> ArchiveFileCheck | None:
     if value and value.isdigit():
-        check = ArchiveFileCheck.objects.select_related("task", "user").filter(pk=int(value)).first()
+        check = ArchiveFileCheck.objects.select_related("task", "user", "filter_preset").filter(pk=int(value)).first()
         if check is None:
             raise Http404("Archive file check not found.")
         return check
-    return ArchiveFileCheck.objects.select_related("task", "user").first()
+    return ArchiveFileCheck.objects.select_related("task", "user", "filter_preset").first()
 
 
 def _issue_filters(params: typing.Mapping[str, str]) -> dict[str, str]:
@@ -125,8 +132,17 @@ def _start_check(request: HttpRequest) -> HttpResponse:
     archive_ids: list[int] = []
     folders: list[str] = []
     filter_params: dict[str, str] = {}
+    filter_preset: SavedFilterPreset | None = None
     try:
-        if scope == ArchiveFileCheck.Scope.ARCHIVES:
+        if scope == "preset":
+            preset = get_usable_preset(p.get("preset_id"), request.user, SavedFilterPreset.Target.ARCHIVE)
+            if preset is None:
+                raise ValueError("Select a valid saved filter preset.")
+            raw_filter = filter_params_for_background_job(preset)
+            filter_params = clean_filter(raw_filter, request.user)
+            scope = ArchiveFileCheck.Scope.FILTER
+            filter_preset = preset
+        elif scope == ArchiveFileCheck.Scope.ARCHIVES:
             scope, archive_ids, filter_params = _parse_archive_selection(request)
         elif scope == ArchiveFileCheck.Scope.FOLDERS:
             raw = [line for line in p.get("folders", "").splitlines() if line.strip()]
@@ -144,6 +160,7 @@ def _start_check(request: HttpRequest) -> HttpResponse:
         archive_ids=archive_ids,
         folders=folders,
         filter_params=filter_params,
+        filter_preset=filter_preset,
         check_crc32=p.get("check_crc32") in ("1", "on", "true"),
         test_zip=p.get("test_zip") in ("1", "on", "true"),
         include_binned=p.get("include_binned") in ("1", "on", "true"),
@@ -151,11 +168,16 @@ def _start_check(request: HttpRequest) -> HttpResponse:
 
 
 def _rerun_check(request: HttpRequest, check: ArchiveFileCheck) -> HttpResponse:
-    """Queue a new check with the same scope and options. A filter is applied again, by the current user."""
+    """Queue a new check with the same scope and options. A filter or preset is applied again, by the current user."""
     filter_params: dict[str, str] = {}
+    filter_preset: SavedFilterPreset | None = None
     if check.scope == ArchiveFileCheck.Scope.FILTER:
         try:
-            filter_params = clean_filter(check.filter_params or {}, request.user)
+            if check.filter_preset is not None and can_use_preset(check.filter_preset, request.user):
+                filter_preset = check.filter_preset
+                filter_params = clean_filter(filter_params_for_background_job(filter_preset), request.user)
+            else:
+                filter_params = clean_filter(check.filter_params or {}, request.user)
         except ValueError as e:
             messages.error(request, f"Could not start the check: {e}", extra_tags="danger")
             return _redirect_to(check)
@@ -165,6 +187,7 @@ def _rerun_check(request: HttpRequest, check: ArchiveFileCheck) -> HttpResponse:
         archive_ids=list(check.archive_ids or []),
         folders=list(check.folders or []),
         filter_params=filter_params,
+        filter_preset=filter_preset,
         check_crc32=check.check_crc32,
         test_zip=check.test_zip,
         include_binned=check.include_binned,
@@ -346,13 +369,24 @@ def archive_file_check(request: HttpRequest) -> HttpResponse:
     if request.GET.get("partial") == "issues":
         return render(request, "viewer/include/archive_file_check_issues.html", d)
 
-    recent_checks = list(ArchiveFileCheck.objects.select_related("task", "user")[:RECENT_CHECKS])
+    recent_checks = list(ArchiveFileCheck.objects.select_related("task", "user", "filter_preset")[:RECENT_CHECKS])
     for recent in recent_checks:
         recent.sync_with_task()
 
     collection = Archive.objects.filter(file_deleted=False, binned=False).aggregate(
         count=Count("id"), size=Sum("filesize")
     )
+    archive_presets = [
+        {
+            "id": preset.pk,
+            "name": preset.name,
+            "slug": preset.slug,
+            "description": preset.description,
+            "filter_description": describe_preset_filter(preset.target, filter_params_for_background_job(preset)),
+        }
+        for preset in visible_presets(request.user, SavedFilterPreset.Target.ARCHIVE)
+    ]
+    prefill_preset = get_usable_preset(request.GET.get("preset"), request.user, SavedFilterPreset.Target.ARCHIVE)
     d.update(
         {
             "recent_checks": recent_checks,
@@ -361,6 +395,8 @@ def archive_file_check(request: HttpRequest) -> HttpResponse:
             "media_root": settings.MEDIA_ROOT,
             "worker_running": client.is_worker_running(),
             "prefill_archive_ids": _prefill_archive_ids(request.GET.get("archives", "")),
+            "archive_presets": archive_presets,
+            "prefill_preset": prefill_preset,
             "queued_ahead": (
                 client.queue_size("archive_file_check") if check is not None and check.status == "queued" else 0
             ),
@@ -371,7 +407,7 @@ def archive_file_check(request: HttpRequest) -> HttpResponse:
 
 @staff_member_required(login_url="viewer:login")
 def archive_file_check_status_api(request: HttpRequest, pk: int) -> JsonResponse:
-    check = ArchiveFileCheck.objects.select_related("task", "user").filter(pk=pk).first()
+    check = ArchiveFileCheck.objects.select_related("task", "user", "filter_preset").filter(pk=pk).first()
     if check is None:
         return JsonResponse({"error": "Not found"}, status=404)
     check.sync_with_task()

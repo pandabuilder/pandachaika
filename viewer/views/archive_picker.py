@@ -7,12 +7,18 @@ from django.http import HttpRequest, JsonResponse
 from django.urls import reverse
 
 from core.base.utilities import timestamp_or_null
-from viewer.models import Archive
+from viewer.models import Archive, SavedFilterPreset
 from viewer.services.archive_selection import (
     allowed_filter_keys,
     can_use_archive_picker,
     clean_filter,
     filter_archives,
+)
+from viewer.services.filter_presets import (
+    get_usable_preset,
+    merge_preset_into_querydict,
+    preset_to_json,
+    visible_presets,
 )
 from viewer.utils.requests import double_check_auth
 
@@ -88,6 +94,8 @@ def archive_picker_api(request: HttpRequest) -> JsonResponse:
         "autocomplete": {
             key: reverse(url_name) for key, url_name in AUTOCOMPLETE_URL_NAMES.items() if key in allowed_filters
         },
+        "presets": [preset_to_json(p, user) for p in visible_presets(user, SavedFilterPreset.Target.ARCHIVE)],
+        "presets_api_url": reverse("viewer:api-filter-presets"),
     }
 
     ids_param = request.GET.get("ids")
@@ -106,12 +114,16 @@ def archive_picker_api(request: HttpRequest) -> JsonResponse:
             }
         )
 
+    active_preset = get_usable_preset(request.GET.get("preset"), user, SavedFilterPreset.Target.ARCHIVE)
+    effective_get = merge_preset_into_querydict(request.GET, active_preset)
+
     try:
-        cleaned = clean_filter(request.GET, user)
+        cleaned = clean_filter(effective_get, user)
     except ValueError as e:
         return JsonResponse({"error": str(e)}, status=400)
 
-    results = filter_archives(cleaned, can_view_recycled=True).select_related("gallery")
+    favorites_uid = user.pk if user is not None and getattr(user, "is_authenticated", False) else None
+    results = filter_archives(cleaned, can_view_recycled=True, favorites_user_id=favorites_uid).select_related("gallery")
     size = _parse_int(request.GET.get("size"), 20)
     if size not in PAGE_SIZES:
         size = 20
@@ -124,6 +136,7 @@ def archive_picker_api(request: HttpRequest) -> JsonResponse:
     return JsonResponse(
         {
             **meta,
+            "active_preset": preset_to_json(active_preset, user) if active_preset else None,
             "filter": cleaned,
             "results": [_archive_to_json(request, archive, is_staff) for archive in page],
             "count": paginator.count,

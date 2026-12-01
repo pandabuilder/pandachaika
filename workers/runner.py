@@ -824,11 +824,15 @@ class WorkerRunner:
                         user=job.user,
                         force_local=True,
                     )
-                if batch_id:
-                    from workers.crawl_batch import CrawlBatchCollector
+                from workers.crawl_batch import CrawlBatchCollector
 
-                    batch_collector = CrawlBatchCollector(batch_id, task_pk=job.pk)
-                    current_settings.crawl_batch_collector = batch_collector
+                if batch_id:
+                    batch_collector = CrawlBatchCollector(batch_id, task_pk=job.pk, suppress_summary_logs=True)
+                else:
+                    batch_collector = CrawlBatchCollector(
+                        f"task-{job.pk}", task_pk=job.pk, suppress_summary_logs=False
+                    )
+                current_settings.crawl_batch_collector = batch_collector
                 crawler = WebCrawler(current_settings)
                 crawler.start_crawling(job.args)
             elif job.task_type in ("gallery_creator", "gallery_worker", "create_galleries"):

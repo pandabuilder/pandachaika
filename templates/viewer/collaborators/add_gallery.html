@@ -1,457 +1,446 @@
 {% extends "viewer/base.html" %}
-{% block title %}Add new Gallery | {{ block.super }}{% endblock %}
+{% load static viewer_extras %}
+{% block title %}Upload Gallery | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
 
-{% load static %}
+{% block extra_head %}
+  {% load compress %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+    <link href="{% static 'css/vendor/jal/style.css' %}" type="text/css" media="all" rel="stylesheet" />
+  {% endcompress %}
+  <style>
+    .ug-pre {
+      background: var(--pg-bg-darkest);
+      border: 1px solid var(--pg-border-subtle);
+      color: #90caf9;
+      border-radius: 6px;
+      padding: 0.75rem;
+      max-height: 220px;
+      overflow-y: auto;
+      font-size: 0.78rem;
+      color-scheme: dark;
+    }
+    .ug-section-title {
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: #7dd3fc;
+      border-bottom: 1px solid var(--pg-border-subtle);
+      padding-bottom: 0.35rem;
+      margin-bottom: 0.75rem;
+    }
+    .ug-thumb-preview {
+      max-height: 120px;
+      max-width: 100%;
+      border-radius: 4px;
+      border: 1px solid var(--pg-border);
+      background: var(--pg-bg-darkest);
+      object-fit: contain;
+    }
+    .ug-flag-box {
+      background: var(--pg-bg-inset);
+      border: 1px solid var(--pg-border-subtle);
+      border-radius: 6px;
+      padding: 0.55rem 0.75rem;
+    }
+    .ug-mapping-row {
+      background: var(--pg-bg-inset);
+      border: 1px solid var(--pg-border-subtle);
+      border-radius: 6px;
+      padding: 0.5rem 0.65rem;
+    }
+  </style>
+{% endblock %}
 
 {% block content %}
-  {% if messages %}
-    {% for message in messages %}
-      <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
-    {% endfor %}
-  {% endif %}
-  
-  <div class="page-header">
-    <h2>Add new Gallery</h2>
-    <p class="lead">Add a new Gallery (Metadata). It will be added as a private Gallery. Differs from "Add URLs" since all data is entered manually</p>
-    <p class="lead">If no thumbnail is provided, it will be fetched by the server</p>
-  </div>
-  
-  <!-- JSON Upload and Field Mapping Section -->
-  <div class="card mb-4 page-line">
-    <div class="card-header">
-      <h4>Import from JSON</h4>
-    </div>
-    <div class="card-body">
-      <form id="json-upload-form" class="mb-3">
-        <div class="mb-3">
-          <label for="json-file" class="form-label">Upload JSON File</label>
-          <input type="file" class="form-control" id="json-file" accept=".json">
-        </div>
-        <button type="button" id="process-json" class="btn btn-primary">Process JSON</button>
-      </form>
-      
-      <div id="json-preview" class="mb-3" style="display: none;">
-        <h5>JSON Preview</h5>
-        <pre id="json-content" class="bg-light p-3 rounded" style="max-height: 200px; overflow-y: auto;"></pre>
-      </div>
-      
-      <div id="field-mapping" style="display: none;">
-        <h5>Field Mapping</h5>
-        <p class="text-muted">JSON fields are automatically mapped to form fields when names match. You can modify these mappings or add new ones.</p>
-        
-        <div id="mapping-container">
-          <!-- Mapping rows will be added here -->
-        </div>
-        
-        <button type="button" id="add-mapping" class="btn btn-outline-primary mt-3">Add Another Mapping</button>
-        <button type="button" id="apply-mapping" class="btn btn-success mt-3 ms-2">Apply Mapping</button>
-        <button type="button" id="clear-fields" class="btn btn-danger mt-3 ms-2">Clear All Fields</button>
-      </div>
-    </div>
-  </div>
-  
-  {% if perms.viewer.add_gallery %}
-  {% include 'viewer/include/gallery_add.html' %}
-  {% endif %}
+<div class="container-fluid py-3" style="max-width: 1200px;">
+  {% include "viewer/include/dm_messages.html" %}
 
+  <!-- Page Header -->
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h3 mb-1"><i class="fas fa-plus-square text-info me-2"></i>Add New Gallery</h2>
+      <p class="mb-0 small">
+        Manually create a private Gallery metadata record (or import from JSON). If no thumbnail is uploaded, it will be fetched from the thumbnail URL.
+      </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      {% if perms.viewer.manage_gallery %}
+        <a href="{% url 'viewer:manage-galleries' %}" class="btn btn-outline-info btn-sm">
+          <i class="fas fa-book me-1"></i>Manage Galleries
+        </a>
+      {% endif %}
+      {% if perms.viewer.upload_with_metadata_archive %}
+        <a href="{% url 'viewer:upload-archive' %}" class="btn btn-outline-secondary btn-sm">
+          <i class="fas fa-file-upload me-1"></i>Upload Archive
+        </a>
+      {% endif %}
+      {% if perms.viewer.crawler_adder %}
+        <a href="{% url 'viewer:user-crawler' %}" class="btn btn-outline-secondary btn-sm">
+          <i class="fas fa-link me-1"></i>User Crawler
+        </a>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- JSON Upload / Paste and Field Mapping Section -->
+  <div class="dm-card">
+    <div class="dm-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <a class="dm-collapse-toggle text-decoration-none d-flex align-items-center gap-2"
+         data-bs-toggle="collapse" href="#json-import-body" role="button" aria-expanded="false" aria-controls="json-import-body">
+        <i class="fas fa-chevron-down small"></i>
+        <span><i class="fas fa-file-code text-info me-2"></i>Import Metadata from JSON</span>
+      </a>
+      <span class="small dm-muted">Upload a <code class="dm-code">.json</code> file or paste JSON to auto-map fields</span>
+    </div>
+
+    <div class="collapse" id="json-import-body">
+      <div class="p-3">
+        <div id="json-upload-form" class="row g-3 align-items-end mb-3">
+          <div class="col-md-5">
+            <label for="json-file" class="form-label dm-lbl">Upload JSON File</label>
+            <input type="file" class="form-control form-control-sm" id="json-file" accept=".json,application/json">
+          </div>
+          <div class="col-md-5">
+            <label for="json-raw-input" class="form-label dm-lbl">Or Paste JSON Object</label>
+            <textarea id="json-raw-input" class="form-control form-control-sm font-monospace" rows="2"
+                      placeholder='{"title": "...", "gid": "12345", "provider": "panda", "tags": ["artist:name"]}'></textarea>
+          </div>
+          <div class="col-md-2 d-grid">
+            <button type="button" id="process-json" class="btn btn-info btn-sm">
+              <i class="fas fa-magic me-1"></i>Parse JSON
+            </button>
+          </div>
+        </div>
+
+        <div id="json-status-msg" class="alert py-2 small d-none mb-3" role="alert"></div>
+
+        <div id="json-preview" class="mb-3" style="display: none;">
+          <div class="dm-lbl mb-1">JSON Preview</div>
+          <pre id="json-content" class="ug-pre mb-0"></pre>
+        </div>
+
+        <div id="field-mapping" style="display: none;">
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <div>
+              <div class="dm-lbl mb-0">Field Mapping</div>
+              <div class="small dm-muted">Matching JSON keys are auto-selected. Adjust mappings or convert keys into scoped tags.</div>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+              <button type="button" id="add-mapping" class="btn btn-outline-info btn-sm">
+                <i class="fas fa-plus me-1"></i>Add Mapping
+              </button>
+              <button type="button" id="apply-mapping" class="btn btn-success btn-sm">
+                <i class="fas fa-check me-1"></i>Apply Mapping
+              </button>
+              <button type="button" id="clear-fields" class="btn btn-outline-danger btn-sm">
+                <i class="fas fa-eraser me-1"></i>Clear Form Fields
+              </button>
+            </div>
+          </div>
+
+          <div id="mapping-container" class="d-flex flex-column gap-2"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {% if perms.viewer.add_gallery %}
+    {% include "viewer/include/gallery_add.html" %}
+  {% else %}
+    <div class="dm-card">
+      <div class="dm-empty">
+        <i class="fas fa-lock"></i>You do not have permission to add galleries.
+      </div>
+    </div>
+  {% endif %}
+</div>
 {% endblock %}
+
 {% block afterJQ %}
   {{ edit_form.media }}
   {% load compress %}
-  {% compress css %}
-    <link href="{% static 'css/vendor/jal/style.css' %}" type="text/css" media="all" rel="stylesheet" />
-  {% endcompress %}
   {% compress js %}
+    <script src="{% static 'js/dm-pages.js' %}"></script>
     <script src="{% static 'js/vendor/jal.js' %}"></script>
-    <script>
-      document.addEventListener('DOMContentLoaded', function() {
-        // Available form field IDs
-        const availableFields = [
-          { id: 'id_gid', label: 'Gallery ID' },
-          { id: 'id_provider', label: 'Provider' },
-          { id: 'id_token', label: 'Token' },
-          { id: 'id_title', label: 'Title' },
-          { id: 'id_title_jpn', label: 'Japanese Title' },
-          { id: 'id_tags', label: 'Tags' },
-          { id: 'id_category', label: 'Category' },
-          { id: 'id_uploader', label: 'Uploader' },
-          { id: 'id_comment', label: 'Comment' },
-          { id: 'id_posted', label: 'Posted Date' },
-          { id: 'id_filecount', label: 'File Count' },
-          { id: 'id_filesize', label: 'File Size' },
-          { id: 'id_expunged', label: 'Expunged' },
-          { id: 'id_disowned', label: 'Disowned' },
-          { id: 'id_hidden', label: 'Hidden' },
-          { id: 'id_fjord', label: 'Fjord' },
-          { id: 'id_reason', label: 'Reason' },
-          { id: 'id_thumbnail_url', label: 'Thumbnail URL' },
-          { id: 'id_url', label: 'URL' }
-        ];
-        
-        let jsonData = null;
-        let jsonFields = [];
-        let mappingCount = 0;
-        
-        // Process JSON button click handler
-        document.getElementById('process-json').addEventListener('click', function() {
-          const fileInput = document.getElementById('json-file');
-          const file = fileInput.files[0];
-          
-          if (!file) {
-            alert('Please select a JSON file first.');
-            return;
-          }
-          
-          const reader = new FileReader();
-          reader.onload = function(e) {
-            try {
-              jsonData = JSON.parse(e.target.result);
-              displayJsonPreview(jsonData);
-              extractJsonFields(jsonData);
-              document.getElementById('field-mapping').style.display = 'block';
-              
-              // Clear existing mappings
-              document.getElementById('mapping-container').innerHTML = '';
-              
-              // Create default mappings for each JSON field
-              createDefaultMappings();
-            } catch (error) {
-              alert('Error parsing JSON: ' + error.message);
-            }
-          };
-          reader.readAsText(file);
-        });
-        
-        // Display JSON preview
-        function displayJsonPreview(data) {
-          const jsonPreview = document.getElementById('json-preview');
-          const jsonContent = document.getElementById('json-content');
-          jsonContent.textContent = JSON.stringify(data, null, 2);
-          jsonPreview.style.display = 'block';
-        }
-        
-        // Extract fields from JSON
-        function extractJsonFields(data) {
-          jsonFields = [];
-          
-          // Handle different JSON structures
-          if (Array.isArray(data)) {
-            // If it's an array, use the first item
-            if (data.length > 0) {
-              extractFieldsFromObject(data[0]);
-            }
-          } else if (typeof data === 'object') {
-            extractFieldsFromObject(data);
-          }
-          
-          // Sort fields alphabetically
+  {% endcompress %}
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      const availableFields = [
+        { id: 'id_gid', label: 'Gallery ID' },
+        { id: 'id_provider', label: 'Provider' },
+        { id: 'id_token', label: 'Token' },
+        { id: 'id_title', label: 'Title' },
+        { id: 'id_title_jpn', label: 'Japanese Title' },
+        { id: 'id_tags', label: 'Tags' },
+        { id: 'id_category', label: 'Category' },
+        { id: 'id_uploader', label: 'Uploader' },
+        { id: 'id_comment', label: 'Comment' },
+        { id: 'id_posted', label: 'Posted Date' },
+        { id: 'id_filecount', label: 'File Count' },
+        { id: 'id_filesize', label: 'File Size' },
+        { id: 'id_expunged', label: 'Expunged' },
+        { id: 'id_disowned', label: 'Disowned' },
+        { id: 'id_hidden', label: 'Hidden' },
+        { id: 'id_fjord', label: 'Fjord' },
+        { id: 'id_reason', label: 'Reason' },
+        { id: 'id_thumbnail_url', label: 'Thumbnail URL' },
+        { id: 'id_url', label: 'URL' },
+      ];
+
+      let jsonData = null;
+      let jsonFields = [];
+      let mappingCount = 0;
+
+      const statusBox = document.getElementById('json-status-msg');
+      function showJsonStatus(kind, msg) {
+        if (!statusBox) return;
+        statusBox.className = 'alert py-2 small mb-3 ' + (kind === 'error' ? 'alert-danger' : 'alert-success');
+        statusBox.textContent = msg;
+      }
+
+      function handleParsedJson(parsed) {
+        jsonData = parsed;
+        const jsonPreview = document.getElementById('json-preview');
+        const jsonContent = document.getElementById('json-content');
+        jsonContent.textContent = JSON.stringify(parsed, null, 2);
+        jsonPreview.style.display = 'block';
+
+        jsonFields = [];
+        const sourceObj = Array.isArray(parsed) ? (parsed[0] || null) : parsed;
+        if (sourceObj && typeof sourceObj === 'object') {
+          Object.keys(sourceObj).forEach(function (k) { jsonFields.push(k); });
           jsonFields.sort();
         }
-        
-        // Extract fields from an object
-        function extractFieldsFromObject(obj) {
-          for (const key in obj) {
-            if (obj.hasOwnProperty(key)) {
-              jsonFields.push(key);
-            }
+
+        document.getElementById('field-mapping').style.display = 'block';
+        document.getElementById('mapping-container').innerHTML = '';
+        createDefaultMappings();
+        showJsonStatus('success', 'Parsed JSON with ' + jsonFields.length + ' field(s). Review mappings and click Apply Mapping.');
+      }
+
+      const processBtn = document.getElementById('process-json');
+      if (processBtn) {
+        processBtn.addEventListener('click', function () {
+          const fileInput = document.getElementById('json-file');
+          const rawInput = document.getElementById('json-raw-input');
+          const file = fileInput && fileInput.files && fileInput.files[0];
+
+          if (file) {
+            const reader = new FileReader();
+            reader.onload = function (e) {
+              try {
+                handleParsedJson(JSON.parse(e.target.result));
+              } catch (error) {
+                showJsonStatus('error', 'Error parsing JSON file: ' + error.message);
+              }
+            };
+            reader.readAsText(file);
+            return;
           }
-        }
-        
-        // Create default mappings for each JSON field
-        function createDefaultMappings() {
-          jsonFields.forEach(jsonField => {
-            // Find matching form field (case-insensitive)
-            const matchingField = availableFields.find(field => {
-              // Remove 'id_' prefix and compare
-              const fieldName = field.id.replace('id_', '').toLowerCase();
-              return fieldName === jsonField.toLowerCase();
-            });
-            
-            // Create mapping row with default selection
-            addMappingRow(jsonField, matchingField ? matchingField.id : '');
-          });
-        }
-        
-        // Add mapping row button click handler
-        document.getElementById('add-mapping').addEventListener('click', function() {
-          addMappingRow();
+
+          if (rawInput && rawInput.value.trim()) {
+            try {
+              handleParsedJson(JSON.parse(rawInput.value.trim()));
+            } catch (error) {
+              showJsonStatus('error', 'Error parsing pasted JSON: ' + error.message);
+            }
+            return;
+          }
+
+          showJsonStatus('error', 'Select a JSON file or paste JSON first.');
         });
-        
-        // Add a new mapping row
-        function addMappingRow(defaultJsonField = '', defaultTargetField = '') {
-          const mappingContainer = document.getElementById('mapping-container');
-          const rowId = `mapping-row-${mappingCount++}`;
-          
-          const row = document.createElement('div');
-          row.className = 'row mb-2 mapping-row';
-          row.id = rowId;
-          
-          // JSON field select
-          const jsonFieldCol = document.createElement('div');
-          jsonFieldCol.className = 'col-md-5';
-          
-          const jsonFieldLabel = document.createElement('label');
-          jsonFieldLabel.className = 'form-label';
-          jsonFieldLabel.htmlFor = `json-field-${rowId}`;
-          jsonFieldLabel.textContent = 'JSON Field';
-          
-          const jsonFieldSelect = document.createElement('select');
-          jsonFieldSelect.className = 'form-select json-field-select';
-          jsonFieldSelect.id = `json-field-${rowId}`;
-          
-          // Add empty option
-          const emptyOption = document.createElement('option');
-          emptyOption.value = '';
-          emptyOption.textContent = '-- Select JSON Field --';
-          jsonFieldSelect.appendChild(emptyOption);
-          
-          // Add JSON fields as options
-          jsonFields.forEach(jsonField => {
-            const option = document.createElement('option');
-            option.value = jsonField;
-            option.textContent = jsonField;
-            
-            // Set default selection if provided
-            if (jsonField === defaultJsonField) {
-              option.selected = true;
-            }
-            
-            jsonFieldSelect.appendChild(option);
+      }
+
+      function createDefaultMappings() {
+        jsonFields.forEach(function (jsonField) {
+          const matchingField = availableFields.find(function (field) {
+            return field.id.replace('id_', '').toLowerCase() === jsonField.toLowerCase();
           });
-          
-          jsonFieldCol.appendChild(jsonFieldLabel);
-          jsonFieldCol.appendChild(jsonFieldSelect);
-          
-          // Target field select
-          const targetFieldCol = document.createElement('div');
-          targetFieldCol.className = 'col-md-5';
-          
-          const targetFieldLabel = document.createElement('label');
-          targetFieldLabel.className = 'form-label';
-          targetFieldLabel.htmlFor = `target-field-${rowId}`;
-          targetFieldLabel.textContent = 'Target Form Field';
-          
-          const targetFieldSelect = document.createElement('select');
-          targetFieldSelect.className = 'form-select target-field-select';
-          targetFieldSelect.id = `target-field-${rowId}`;
-          
-          // Add empty option
-          const targetEmptyOption = document.createElement('option');
-          targetEmptyOption.value = '';
-          targetEmptyOption.textContent = '-- Ignore this field --';
-          targetFieldSelect.appendChild(targetEmptyOption);
-          
-          // Add special option for tag conversion
-          const convertToTagOption = document.createElement('option');
-          convertToTagOption.value = 'convert_to_tag';
-          convertToTagOption.textContent = 'Convert to Tag';
-          targetFieldSelect.appendChild(convertToTagOption);
-          
-          // Add form fields as options
-          availableFields.forEach(field => {
-            const option = document.createElement('option');
-            option.value = field.id;
-            option.textContent = field.label;
-            
-            // Set default selection if provided
-            if (field.id === defaultTargetField) {
-              option.selected = true;
-            }
-            
-            targetFieldSelect.appendChild(option);
-          });
-          
-          targetFieldCol.appendChild(targetFieldLabel);
-          targetFieldCol.appendChild(targetFieldSelect);
-          
-          // Remove button
-          const removeCol = document.createElement('div');
-          removeCol.className = 'col-md-2 d-flex align-items-end';
-          
-          const removeButton = document.createElement('button');
-          removeButton.type = 'button';
-          removeButton.className = 'btn btn-outline-danger remove-mapping';
-          removeButton.innerHTML = '<i class="bi bi-trash"></i> Remove';
-          removeButton.addEventListener('click', function() {
-            row.remove();
-          });
-          
-          removeCol.appendChild(removeButton);
-          
-          // Add all columns to the row
-          row.appendChild(jsonFieldCol);
-          row.appendChild(targetFieldCol);
-          row.appendChild(removeCol);
-          
-          // Add row to container
-          mappingContainer.appendChild(row);
-        }
-        
-        // Apply mapping button click handler
-        document.getElementById('apply-mapping').addEventListener('click', function() {
+          addMappingRow(jsonField, matchingField ? matchingField.id : '');
+        });
+      }
+
+      const addMappingBtn = document.getElementById('add-mapping');
+      if (addMappingBtn) {
+        addMappingBtn.addEventListener('click', function () { addMappingRow(); });
+      }
+
+      function addMappingRow(defaultJsonField, defaultTargetField) {
+        const mappingContainer = document.getElementById('mapping-container');
+        const rowId = 'mapping-row-' + (mappingCount++);
+
+        const row = document.createElement('div');
+        row.className = 'row g-2 align-items-end mapping-row ug-mapping-row mx-0';
+        row.id = rowId;
+
+        const jsonFieldCol = document.createElement('div');
+        jsonFieldCol.className = 'col-md-5';
+        const jsonFieldLabel = document.createElement('label');
+        jsonFieldLabel.className = 'form-label dm-lbl';
+        jsonFieldLabel.htmlFor = 'json-field-' + rowId;
+        jsonFieldLabel.textContent = 'JSON Field';
+        const jsonFieldSelect = document.createElement('select');
+        jsonFieldSelect.className = 'form-select form-select-sm json-field-select';
+        jsonFieldSelect.id = 'json-field-' + rowId;
+        const emptyOpt = document.createElement('option');
+        emptyOpt.value = '';
+        emptyOpt.textContent = '-- Select JSON Field --';
+        jsonFieldSelect.appendChild(emptyOpt);
+        jsonFields.forEach(function (jf) {
+          const opt = document.createElement('option');
+          opt.value = jf;
+          opt.textContent = jf;
+          if (jf === defaultJsonField) opt.selected = true;
+          jsonFieldSelect.appendChild(opt);
+        });
+        jsonFieldCol.appendChild(jsonFieldLabel);
+        jsonFieldCol.appendChild(jsonFieldSelect);
+
+        const targetFieldCol = document.createElement('div');
+        targetFieldCol.className = 'col-md-5';
+        const targetFieldLabel = document.createElement('label');
+        targetFieldLabel.className = 'form-label dm-lbl';
+        targetFieldLabel.htmlFor = 'target-field-' + rowId;
+        targetFieldLabel.textContent = 'Target Form Field';
+        const targetFieldSelect = document.createElement('select');
+        targetFieldSelect.className = 'form-select form-select-sm target-field-select';
+        targetFieldSelect.id = 'target-field-' + rowId;
+        const tEmpty = document.createElement('option');
+        tEmpty.value = '';
+        tEmpty.textContent = '-- Ignore this field --';
+        targetFieldSelect.appendChild(tEmpty);
+        const tTag = document.createElement('option');
+        tTag.value = 'convert_to_tag';
+        tTag.textContent = 'Convert to Tag (key:value)';
+        targetFieldSelect.appendChild(tTag);
+        availableFields.forEach(function (field) {
+          const opt = document.createElement('option');
+          opt.value = field.id;
+          opt.textContent = field.label;
+          if (field.id === defaultTargetField) opt.selected = true;
+          targetFieldSelect.appendChild(opt);
+        });
+        targetFieldCol.appendChild(targetFieldLabel);
+        targetFieldCol.appendChild(targetFieldSelect);
+
+        const removeCol = document.createElement('div');
+        removeCol.className = 'col-md-2 d-grid';
+        const removeButton = document.createElement('button');
+        removeButton.type = 'button';
+        removeButton.className = 'btn btn-outline-danger btn-sm remove-mapping';
+        removeButton.innerHTML = '<i class="fas fa-trash me-1"></i>Remove';
+        removeButton.addEventListener('click', function () { row.remove(); });
+        removeCol.appendChild(removeButton);
+
+        row.appendChild(jsonFieldCol);
+        row.appendChild(targetFieldCol);
+        row.appendChild(removeCol);
+        mappingContainer.appendChild(row);
+      }
+
+      const applyBtn = document.getElementById('apply-mapping');
+      if (applyBtn) {
+        applyBtn.addEventListener('click', function () {
           const mappings = {};
-          
-          // Collect all mappings
-          document.querySelectorAll('.mapping-row').forEach(row => {
-            const jsonField = row.querySelector('.json-field-select').value;
-            const targetField = row.querySelector('.target-field-select').value;
-            
-            if (jsonField && targetField) {
-              if (!mappings[targetField]) {
-                mappings[targetField] = [];
-              }
-              mappings[targetField].push(jsonField);
+          document.querySelectorAll('.mapping-row').forEach(function (row) {
+            const jf = row.querySelector('.json-field-select').value;
+            const tf = row.querySelector('.target-field-select').value;
+            if (jf && tf) {
+              if (!mappings[tf]) mappings[tf] = [];
+              mappings[tf].push(jf);
             }
           });
-          
-          // Apply mappings to form
-          applyMappingsToForm(mappings);
+          const count = applyMappingsToForm(mappings);
+          showJsonStatus('success', 'Applied ' + count + ' field mapping(s) to the gallery form.');
         });
-        
-        // Clear all fields button click handler
-        document.getElementById('clear-fields').addEventListener('click', function() {
-          if (confirm('Are you sure you want to clear all form fields? This action cannot be undone.')) {
-            clearAllFormFields();
-          }
-        });
-        
-        // Clear all form fields
-        function clearAllFormFields() {
-          // Clear all input fields
-          availableFields.forEach(field => {
-            const formField = document.getElementById(field.id);
-            if (!formField) return;
-            
-            // Handle different field types
-            if (formField.type === 'checkbox') {
-              formField.checked = false;
-            } else {
-              formField.value = '';
-            }
-            
-            // Trigger change event to update any dependent fields
-            const event = new Event('change', { bubbles: true });
-            formField.dispatchEvent(event);
-          });
-        }
-        
-        // Apply mappings to form
-        function applyMappingsToForm(mappings) {
-          for (const [formFieldId, jsonFields] of Object.entries(mappings)) {
-            // Special handling for "convert_to_tag" option
-            if (formFieldId === 'convert_to_tag') {
-              // Get the tags input field
-              const tagsField = document.getElementById('id_tags');
-              if (!tagsField) continue;
-              
-              // Get current tags value
-              let currentTags = tagsField.value.trim();
-              
-              // Process each JSON field
-              jsonFields.forEach(jsonField => {
-                let value = '';
-                if (Array.isArray(jsonData)) {
-                  value = jsonData[0][jsonField];
-                } else {
-                  value = jsonData[jsonField];
-                }
-                
-                // Handle arrays by joining with commas
-                if (Array.isArray(value)) {
-                  value = value.join(', ');
-                }
-                
-                // Skip empty values
-                if (!value) return;
-                
-                // Process the value: lowercase and replace spaces with underscores
-                const processedValue = value.toLowerCase().replace(/\s+/g, '_');
-                
-                // Process the field name: lowercase and replace spaces with underscores
-                const processedField = jsonField.toLowerCase().replace(/\s+/g, '_');
-                
-                // Create the tag in format "field:value"
-                const newTag = `${processedField}:${processedValue}`;
-                
-                // Add to current tags if not empty
-                if (currentTags) {
-                  currentTags += ', ' + newTag;
-                } else {
-                  currentTags = newTag;
-                }
-              });
-              
-              // Update the tags field
-              tagsField.value = currentTags;
-              
-              // Trigger change event
-              const event = new Event('change', { bubbles: true });
-              tagsField.dispatchEvent(event);
-              
-              continue;
-            }
-            
-            const formField = document.getElementById(formFieldId);
-            if (!formField) continue;
-            
-            // Get values from JSON for all mapped fields
-            const values = jsonFields.map(jsonField => {
-              let value = '';
-              if (Array.isArray(jsonData)) {
-                value = jsonData[0][jsonField];
-              } else {
-                value = jsonData[jsonField];
-              }
-              
-              // Handle arrays by joining with commas
-              if (Array.isArray(value)) {
-                return value.join(', ');
-              }
-              
-              return value;
+      }
+
+      const clearBtn = document.getElementById('clear-fields');
+      if (clearBtn) {
+        clearBtn.addEventListener('click', function () {
+          if (confirm('Clear all gallery form fields?')) {
+            availableFields.forEach(function (field) {
+              const el = document.getElementById(field.id);
+              if (!el) return;
+              if (el.type === 'checkbox') el.checked = false;
+              else el.value = '';
+              el.dispatchEvent(new Event('change', { bubbles: true }));
             });
-            
-            // Join multiple values with commas
-            let finalValue = values.join(', ');
-            
-            // Special handling for tags field
-            if (formFieldId === 'id_tags') {
-              // Get current tags value
-              let currentTags = formField.value.trim();
-              
-              // Split by commas and process each tag
-              const tags = finalValue.split(',').map(tag => tag.trim()).filter(tag => tag);
-              
-              // Process each tag: lowercase and replace spaces with underscores
-              const processedTags = tags.map(tag => {
-                return tag.toLowerCase().replace(/\s+/g, '_');
-              });
-              
-              // Join processed tags with commas
-              const newTags = processedTags.join(', ');
-              
-              // Append to current tags if not empty
-              if (currentTags) {
-                finalValue = currentTags + ', ' + newTags;
-              } else {
-                finalValue = newTags;
-              }
-            }
-            
-            // Handle different field types
-            if (formField.type === 'checkbox') {
-              formField.checked = Boolean(finalValue);
-            } else {
-              formField.value = finalValue;
-            }
-            
-            // Trigger change event to update any dependent fields
-            const event = new Event('change', { bubbles: true });
-            formField.dispatchEvent(event);
           }
+        });
+      }
+
+      function applyMappingsToForm(mappings) {
+        let applied = 0;
+        const src = Array.isArray(jsonData) ? jsonData[0] : jsonData;
+        if (!src) return 0;
+
+        Object.entries(mappings).forEach(function ([formFieldId, jFields]) {
+          if (formFieldId === 'convert_to_tag') {
+            const tagsField = document.getElementById('id_tags');
+            if (!tagsField) return;
+            let currentTags = tagsField.value.trim();
+            jFields.forEach(function (jf) {
+              let value = src[jf];
+              if (Array.isArray(value)) value = value.join(', ');
+              if (!value) return;
+              const newTag = jf.toLowerCase().replace(/\s+/g, '_') + ':' + String(value).toLowerCase().replace(/\s+/g, '_');
+              currentTags = currentTags ? (currentTags + ', ' + newTag) : newTag;
+            });
+            tagsField.value = currentTags;
+            tagsField.dispatchEvent(new Event('change', { bubbles: true }));
+            applied++;
+            return;
+          }
+
+          const formField = document.getElementById(formFieldId);
+          if (!formField) return;
+
+          const values = jFields.map(function (jf) {
+            const val = src[jf];
+            return Array.isArray(val) ? val.join(', ') : (val == null ? '' : String(val));
+          });
+          let finalValue = values.join(', ');
+
+          if (formFieldId === 'id_tags') {
+            const currentTags = formField.value.trim();
+            const processed = finalValue.split(',').map(function (t) { return t.trim().toLowerCase().replace(/\s+/g, '_'); }).filter(Boolean).join(', ');
+            finalValue = currentTags ? (currentTags + ', ' + processed) : processed;
+          }
+
+          if (formField.type === 'checkbox') {
+            formField.checked = Boolean(finalValue && finalValue !== 'false' && finalValue !== '0');
+          } else {
+            formField.value = finalValue;
+          }
+          formField.dispatchEvent(new Event('change', { bubbles: true }));
+          applied++;
+        });
+        return applied;
+      }
+
+      // Live thumbnail URL preview
+      const thumbUrlInput = document.getElementById('id_thumbnail_url');
+      const thumbPreviewWrap = document.getElementById('ug-thumb-preview-wrap');
+      const thumbPreviewImg = document.getElementById('ug-thumb-preview-img');
+      function updateThumbPreview() {
+        if (!thumbUrlInput || !thumbPreviewWrap || !thumbPreviewImg) return;
+        const val = thumbUrlInput.value.trim();
+        if (val && /^https?:\/\//i.test(val)) {
+          thumbPreviewImg.src = val;
+          thumbPreviewWrap.classList.remove('d-none');
+        } else {
+          thumbPreviewWrap.classList.add('d-none');
         }
-      });
-    </script>
-  {% endcompress %}
+      }
+      if (thumbUrlInput) {
+        thumbUrlInput.addEventListener('change', updateThumbPreview);
+        thumbUrlInput.addEventListener('input', updateThumbPreview);
+        updateThumbPreview();
+      }
+    });
+  </script>
 {% endblock %}

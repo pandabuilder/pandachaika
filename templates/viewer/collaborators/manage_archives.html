@@ -79,6 +79,10 @@
     </div>
   </div>
 
+  <!-- Smart Views -->
+  {% url 'viewer:manage-archives' as manage_archives_url %}
+  {% include "viewer/include/filter_presets_bar.html" with preset_target="archive" preset_base_url=manage_archives_url preset_form_id="filter-form" %}
+
   <!-- Filters -->
   <form action="{% url 'viewer:manage-archives' %}" method="GET" class="dm-card" id="filter-form">
     {% if request.GET.size %}<input type="hidden" name="size" value="{{ size }}">{% endif %}
@@ -97,22 +101,22 @@
         <div class="col-6 col-lg-2">
           <label class="form-label dm-lbl" for="sort">Sort</label>
           <select id="sort" name="sort" class="form-select form-select-sm">
-            <option value="create_date"{% if request.GET.sort == "create_date" or not request.GET.sort %} selected{% endif %}>Create date</option>
-            <option value="posted"{% if request.GET.sort == "posted" %} selected{% endif %}>Posted date</option>
-            <option value="public_date"{% if request.GET.sort == "public_date" %} selected{% endif %}>Public date</option>
-            <option value="last_modified"{% if request.GET.sort == "last_modified" %} selected{% endif %}>Last modified</option>
-            <option value="title"{% if request.GET.sort == "title" %} selected{% endif %}>Title</option>
-            <option value="title_jpn"{% if request.GET.sort == "title_jpn" %} selected{% endif %}>Title JPN</option>
-            <option value="rating"{% if request.GET.sort == "rating" %} selected{% endif %}>Rating</option>
-            <option value="filecount"{% if request.GET.sort == "filecount" %} selected{% endif %}>Images</option>
-            <option value="filesize"{% if request.GET.sort == "filesize" %} selected{% endif %}>Size</option>
+            <option value="create_date"{% if fg.sort == "create_date" or not fg.sort %} selected{% endif %}>Create date</option>
+            <option value="posted"{% if fg.sort == "posted" %} selected{% endif %}>Posted date</option>
+            <option value="public_date"{% if fg.sort == "public_date" %} selected{% endif %}>Public date</option>
+            <option value="last_modified"{% if fg.sort == "last_modified" %} selected{% endif %}>Last modified</option>
+            <option value="title"{% if fg.sort == "title" %} selected{% endif %}>Title</option>
+            <option value="title_jpn"{% if fg.sort == "title_jpn" %} selected{% endif %}>Title JPN</option>
+            <option value="rating"{% if fg.sort == "rating" %} selected{% endif %}>Rating</option>
+            <option value="filecount"{% if fg.sort == "filecount" %} selected{% endif %}>Images</option>
+            <option value="filesize"{% if fg.sort == "filesize" %} selected{% endif %}>Size</option>
           </select>
         </div>
         <div class="col-6 col-lg-1">
           <label class="form-label dm-lbl" for="asc_desc">Order</label>
           <select id="asc_desc" name="asc_desc" class="form-select form-select-sm" aria-label="Sort order">
-            <option value="desc"{% if request.GET.asc_desc == "desc" or not request.GET.asc_desc %} selected{% endif %}>Desc</option>
-            <option value="asc"{% if request.GET.asc_desc == "asc" %} selected{% endif %}>Asc</option>
+            <option value="desc"{% if fg.asc_desc == "desc" or not fg.asc_desc %} selected{% endif %}>Desc</option>
+            <option value="asc"{% if fg.asc_desc == "asc" %} selected{% endif %}>Asc</option>
           </select>
         </div>
         <div class="col-lg-2 d-flex flex-wrap gap-2">
@@ -128,28 +132,28 @@
       <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
         <span class="dm-lbl">Flags</span>
         <div class="dm-toggles">
-          <input id="f-non-public" class="btn-check" type="checkbox" name="non_public" value="1" autocomplete="off"{% if request.GET.non_public == '1' %} checked{% endif %}>
+          <input id="f-non-public" class="btn-check" type="checkbox" name="non_public" value="1" autocomplete="off"{% if fg.non_public == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-non-public">Private</label>
-          <input id="f-public" class="btn-check" type="checkbox" name="public" value="1" autocomplete="off"{% if request.GET.public == '1' %} checked{% endif %}>
+          <input id="f-public" class="btn-check" type="checkbox" name="public" value="1" autocomplete="off"{% if fg.public == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-public">Public</label>
-          <input id="f-hidden" class="btn-check" type="checkbox" name="hidden" value="1" autocomplete="off"{% if request.GET.hidden == '1' %} checked{% endif %}>
+          <input id="f-hidden" class="btn-check" type="checkbox" name="hidden" value="1" autocomplete="off"{% if fg.hidden == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-hidden" title="The archive's gallery is hidden">Hidden gallery</label>
-          <input id="f-expunged" class="btn-check" type="checkbox" name="expunged" value="1" autocomplete="off"{% if request.GET.expunged == '1' %} checked{% endif %}>
+          <input id="f-expunged" class="btn-check" type="checkbox" name="expunged" value="1" autocomplete="off"{% if fg.expunged == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-expunged" title="The archive's gallery is expunged">Expunged gallery</label>
-          <input id="f-downloading" class="btn-check" type="checkbox" name="downloading" value="1" autocomplete="off"{% if request.GET.downloading == '1' %} checked{% endif %}>
+          <input id="f-downloading" class="btn-check" type="checkbox" name="downloading" value="1" autocomplete="off"{% if fg.downloading == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-downloading" title="No CRC32 yet">Downloading</label>
-          <input id="f-extracted" class="btn-check" type="checkbox" name="extracted" value="1" autocomplete="off"{% if request.GET.extracted == '1' %} checked{% endif %}>
+          <input id="f-extracted" class="btn-check" type="checkbox" name="extracted" value="1" autocomplete="off"{% if fg.extracted == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-extracted">Extracted</label>
-          <input id="f-favorites" class="btn-check" type="checkbox" name="only_favorites" value="1" autocomplete="off"{% if request.GET.only_favorites == '1' %} checked{% endif %}>
+          <input id="f-favorites" class="btn-check" type="checkbox" name="only_favorites" value="1" autocomplete="off"{% if fg.only_favorites == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-favorites">My favorites</label>
           {% if perms.viewer.view_marks %}
-            <input id="f-marked" class="btn-check" type="checkbox" name="marked" value="1" autocomplete="off"{% if request.GET.marked == '1' %} checked{% endif %}>
+            <input id="f-marked" class="btn-check" type="checkbox" name="marked" value="1" autocomplete="off"{% if fg.marked == '1' %} checked{% endif %}>
             <label class="btn btn-outline-secondary" for="f-marked">Marked</label>
           {% endif %}
           {% if can_view_recycled %}
-            <input id="f-recycled" class="btn-check" type="checkbox" name="recycled" value="1" autocomplete="off"{% if request.GET.recycled == '1' %} checked{% endif %}>
+            <input id="f-recycled" class="btn-check" type="checkbox" name="recycled" value="1" autocomplete="off"{% if fg.recycled == '1' %} checked{% endif %}>
             <label class="btn btn-outline-secondary" for="f-recycled" title="Only archives in the Recycle Bin (unchecked: they're not shown)">Recycled</label>
-            <input id="f-file-deleted" class="btn-check" type="checkbox" name="file_deleted" value="1" autocomplete="off"{% if request.GET.file_deleted == '1' %} checked{% endif %}>
+            <input id="f-file-deleted" class="btn-check" type="checkbox" name="file_deleted" value="1" autocomplete="off"{% if fg.file_deleted == '1' %} checked{% endif %}>
             <label class="btn btn-outline-secondary" for="f-file-deleted" title="Only archives whose file has been deleted">File deleted</label>
           {% endif %}
         </div>
@@ -157,17 +161,17 @@
       <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
         <span class="dm-lbl">Checks</span>
         <div class="dm-toggles">
-          <input id="f-no-custom-tags" class="btn-check" type="checkbox" name="no-custom-tags" value="1" autocomplete="off"{% if "no-custom-tags" in request.GET %} checked{% endif %}>
+          <input id="f-no-custom-tags" class="btn-check" type="checkbox" name="no-custom-tags" value="1" autocomplete="off"{% if "no-custom-tags" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-no-custom-tags">No custom tags</label>
-          <input id="f-with-custom-tags" class="btn-check" type="checkbox" name="with-custom-tags" value="1" autocomplete="off"{% if "with-custom-tags" in request.GET %} checked{% endif %}>
+          <input id="f-with-custom-tags" class="btn-check" type="checkbox" name="with-custom-tags" value="1" autocomplete="off"{% if "with-custom-tags" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-with-custom-tags">Has custom tags</label>
-          <input id="f-scopeless" class="btn-check" type="checkbox" name="with-scopeless-tags" value="1" autocomplete="off"{% if "with-scopeless-tags" in request.GET %} checked{% endif %}>
+          <input id="f-scopeless" class="btn-check" type="checkbox" name="with-scopeless-tags" value="1" autocomplete="off"{% if "with-scopeless-tags" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-scopeless">Has scopeless tags</label>
-          <input id="f-diff-filesize" class="btn-check" type="checkbox" name="diff-filesize" value="1" autocomplete="off"{% if "diff-filesize" in request.GET %} checked{% endif %}>
+          <input id="f-diff-filesize" class="btn-check" type="checkbox" name="diff-filesize" value="1" autocomplete="off"{% if "diff-filesize" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-diff-filesize" title="The archive size differs from its gallery's">Different size than gallery</label>
-          <input id="f-other-archives" class="btn-check" type="checkbox" name="gallery-other-archives" value="1" autocomplete="off"{% if "gallery-other-archives" in request.GET %} checked{% endif %}>
+          <input id="f-other-archives" class="btn-check" type="checkbox" name="gallery-other-archives" value="1" autocomplete="off"{% if "gallery-other-archives" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-other-archives" title="The gallery has another archive outside the Recycle Bin">Gallery has other archives</label>
-          <input id="f-in-queue" class="btn-check" type="checkbox" name="gallery-in-queue" value="1" autocomplete="off"{% if "gallery-in-queue" in request.GET %} checked{% endif %}>
+          <input id="f-in-queue" class="btn-check" type="checkbox" name="gallery-in-queue" value="1" autocomplete="off"{% if "gallery-in-queue" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-in-queue" title="The gallery was submitted to the submit queue">Gallery in submit queue</label>
         </div>
       </div>
@@ -177,7 +181,7 @@
         <div class="row g-2 mt-2 pt-2 border-top" style="border-color: var(--pg-border-subtle) !important;">
           <div class="col-sm-6 col-lg-3">
             <label class="form-label dm-lbl" for="f-filename">Filename</label>
-            <input id="f-filename" class="form-control form-control-sm" name="filename" placeholder="Part of the file path" value="{{ request.GET.filename }}">
+            <input id="f-filename" class="form-control form-control-sm" name="filename" placeholder="Part of the file path" value="{{ fg.filename }}">
           </div>
           <div class="col-sm-6 col-lg-2">
             <label class="form-label dm-lbl" for="{{ search_form.source_type.id_for_label }}">Source</label>
@@ -215,6 +219,14 @@
             <label class="form-label dm-lbl" for="{{ search_form.created_to.id_for_label }}">Created to</label>
             {{ search_form.created_to }}
           </div>
+          <div class="col-6 col-lg-2">
+            <label class="form-label dm-lbl" for="f-created-within-days">Added in last (days)</label>
+            <input id="f-created-within-days" type="number" min="1" step="any" class="form-control form-control-sm" name="created_within_days" placeholder="e.g. 7" value="{{ fg.created_within_days }}">
+          </div>
+          <div class="col-6 col-lg-2">
+            <label class="form-label dm-lbl" for="f-created-older-days">Added older than (days)</label>
+            <input id="f-created-older-days" type="number" min="1" step="any" class="form-control form-control-sm" name="created_older_than_days" placeholder="e.g. 30" value="{{ fg.created_older_than_days }}">
+          </div>
           <div class="col-sm-6 col-lg-2">
             <label class="form-label dm-lbl" for="{{ search_form.extra_files.id_for_label }}">Extra files</label>
             {{ search_form.extra_files }}
@@ -230,7 +242,7 @@
             {% endfor %}
             <div class="col-12">
               <div class="form-check">
-                <input id="f-and-marks" class="form-check-input" type="checkbox" name="and-mark-conditions" value="1"{% if "and-mark-conditions" in request.GET %} checked{% endif %}>
+                <input id="f-and-marks" class="form-check-input" type="checkbox" name="and-mark-conditions" value="1"{% if "and-mark-conditions" in fg %} checked{% endif %}>
                 <label class="form-check-label small" for="f-and-marks">All mark conditions on the same mark (AND)</label>
               </div>
             </div>

@@ -321,7 +321,7 @@ class ArchiveManagerListingTests(TestCase):
         self.client.force_login(make_user("manager", "manage_archive"))
         data = json.loads(self.client.get(url, {"json": "1", "archive_group": str(group.pk)}).content)
         self.assertEqual([r["id"] for r in data["results"]], [grouped.pk])
-        self.assertEqual(data["groups"], [{"id": group.pk, "title": "Group"}])
+        self.assertEqual(data["groups"], [{"id": group.pk, "title": "Group", "group_type": "static"}])
         self.assertEqual(data["autocomplete"]["tags"], reverse("tag-json-autocomplete"))
         self.assertEqual(data["autocomplete"]["reason"], reverse("reason-json-autocomplete"))
 

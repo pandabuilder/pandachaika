@@ -41,11 +41,17 @@ def _empty_provider_stats() -> dict[str, Any]:
 
 
 class CrawlBatchCollector:
-    """Thread-safe per-task collector for crawler summary counters within a split batch."""
+    """Thread-safe per-task collector for crawler summary counters within a split batch or single task."""
 
-    def __init__(self, batch_id: str, task_pk: int | None = None) -> None:
+    def __init__(
+        self,
+        batch_id: str,
+        task_pk: int | None = None,
+        suppress_summary_logs: bool = True,
+    ) -> None:
         self.batch_id = batch_id
         self._task_pk = task_pk
+        self.suppress_summary_logs = suppress_summary_logs
         self._lock = threading.Lock()
         self._providers: dict[str, dict[str, Any]] = {}
 

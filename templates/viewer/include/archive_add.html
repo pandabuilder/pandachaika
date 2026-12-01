@@ -1,29 +1,231 @@
-<form id="archive-upload" hx-encoding='multipart/form-data' hx-post='' hx-target="#messages-slot">
+<form id="archive-upload" hx-encoding="multipart/form-data" hx-post="" hx-target="#messages-slot" method="POST" enctype="multipart/form-data">
   {% csrf_token %}
-  <div id="add-change-archive-form" class="page-line">
-    <table class="table">
-      {{ edit_form }}
-    </table>
-        <div class="page-line">
-            <div class="progress">
-                <div id="progress-upload-archive" class="progress-bar progress-bar-striped progress-bar-animated" role="progressbar" style="width: 0%" aria-valuenow="25" aria-valuemin="0" aria-valuemax="100"></div>
-            </div>
+  <div id="add-change-archive-form" class="dm-card">
+    <div class="dm-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <span><i class="fas fa-box-open text-info me-2"></i>Archive File &amp; Metadata</span>
+      <span class="small dm-muted">Uploaded as a private archive</span>
+    </div>
+
+    <div class="p-3">
+      {% if edit_form.non_field_errors %}
+        <div class="alert alert-danger py-2 small mb-3">{{ edit_form.non_field_errors }}</div>
+      {% endif %}
+
+      <!-- Archive File Dropzone -->
+      <div class="mb-3">
+        <label class="form-label dm-lbl" for="{{ edit_form.zipped.id_for_label }}">{{ edit_form.zipped.label }}</label>
+        <div class="ua-dropzone" id="ua-dropzone">
+          <i class="fas fa-cloud-upload-alt fa-2x text-info mb-2 d-block"></i>
+          <div class="small fw-semibold mb-2" id="ua-file-label">Drop an archive file here or choose a file below</div>
+          <div style="max-width: 28rem; margin: 0 auto;">
+            {{ edit_form.zipped }}
+          </div>
+          {% if edit_form.zipped.help_text %}
+            <div class="form-text mt-2">{{ edit_form.zipped.help_text }}</div>
+          {% endif %}
+          {% if edit_form.zipped.errors %}
+            <div class="text-danger small mt-1">{{ edit_form.zipped.errors }}</div>
+          {% endif %}
         </div>
-    <button type="submit" name="submit-archive" value="Submit" class="btn btn-light me-sm-1">Submit</button>
+      </div>
+
+      <!-- Metadata Fields Grid -->
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label class="form-label dm-lbl" for="{{ edit_form.title.id_for_label }}">{{ edit_form.title.label }}</label>
+          {{ edit_form.title }}
+          {% if edit_form.title.help_text %}<div class="form-text">{{ edit_form.title.help_text }}</div>{% endif %}
+          {% if edit_form.title.errors %}<div class="text-danger small mt-1">{{ edit_form.title.errors }}</div>{% endif %}
+        </div>
+        <div class="col-md-6">
+          <label class="form-label dm-lbl" for="{{ edit_form.title_jpn.id_for_label }}">{{ edit_form.title_jpn.label }}</label>
+          {{ edit_form.title_jpn }}
+          {% if edit_form.title_jpn.help_text %}<div class="form-text">{{ edit_form.title_jpn.help_text }}</div>{% endif %}
+          {% if edit_form.title_jpn.errors %}<div class="text-danger small mt-1">{{ edit_form.title_jpn.errors }}</div>{% endif %}
+        </div>
+
+        <div class="col-md-12">
+          <label class="form-label dm-lbl" for="{{ edit_form.gallery.id_for_label }}">{{ edit_form.gallery.label }}</label>
+          {{ edit_form.gallery }}
+          {% if edit_form.gallery.help_text %}<div class="form-text">{{ edit_form.gallery.help_text }}</div>{% endif %}
+          {% if edit_form.gallery.errors %}<div class="text-danger small mt-1">{{ edit_form.gallery.errors }}</div>{% endif %}
+        </div>
+
+        <div class="col-md-6">
+          <label class="form-label dm-lbl" for="{{ edit_form.source_type.id_for_label }}">{{ edit_form.source_type.label }}</label>
+          {{ edit_form.source_type }}
+          {% if edit_form.source_type.help_text %}<div class="form-text">{{ edit_form.source_type.help_text }}</div>{% endif %}
+          {% if edit_form.source_type.errors %}<div class="text-danger small mt-1">{{ edit_form.source_type.errors }}</div>{% endif %}
+        </div>
+        <div class="col-md-6">
+          <label class="form-label dm-lbl" for="{{ edit_form.reason.id_for_label }}">{{ edit_form.reason.label }}</label>
+          {{ edit_form.reason }}
+          {% if edit_form.reason.help_text %}<div class="form-text">{{ edit_form.reason.help_text }}</div>{% endif %}
+          {% if edit_form.reason.errors %}<div class="text-danger small mt-1">{{ edit_form.reason.errors }}</div>{% endif %}
+        </div>
+
+        <div class="col-12">
+          <label class="form-label dm-lbl" for="{{ edit_form.details.id_for_label }}">{{ edit_form.details.label }}</label>
+          {{ edit_form.details }}
+          {% if edit_form.details.help_text %}<div class="form-text">{{ edit_form.details.help_text }}</div>{% endif %}
+          {% if edit_form.details.errors %}<div class="text-danger small mt-1">{{ edit_form.details.errors }}</div>{% endif %}
+        </div>
+      </div>
+
+      <!-- Upload Progress -->
+      <div class="mt-3 d-none" id="ua-progress-wrap">
+        <div class="d-flex justify-content-between small dm-muted mb-1">
+          <span id="ua-progress-status">Uploading…</span>
+          <span id="ua-progress-bytes"></span>
+        </div>
+        <div class="progress ua-progress">
+          <div id="progress-upload-archive" class="progress-bar progress-bar-striped progress-bar-animated bg-info"
+               role="progressbar" style="width: 0%" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">0%</div>
+        </div>
+      </div>
+
+      <!-- Actions -->
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3 pt-3 border-top" style="border-color: var(--pg-border-subtle) !important;">
+        <button type="reset" class="btn btn-outline-secondary btn-sm" id="ua-reset-btn">
+          <i class="fas fa-undo me-1"></i>Reset
+        </button>
+        <button type="submit" name="submit-archive" value="Submit" class="btn btn-info btn-sm fw-semibold" id="ua-submit-btn">
+          <i class="fas fa-upload me-1"></i>Upload Archive
+        </button>
+      </div>
+    </div>
   </div>
 </form>
+
 <script>
-    htmx.on('#archive-upload', 'htmx:xhr:progress', function(evt) {
-      const next_value = evt.detail.loaded/evt.detail.total * 100;
-      const progressBar = htmx.find('#progress-upload-archive');
-      progressBar.style.width = next_value + "%";
-      progressBar.innerHTML = parseInt(next_value) + "%";
-      progressBar.setAttribute('aria-valuenow', next_value);
+(function () {
+  const form = document.getElementById('archive-upload');
+  const fileInput = document.getElementById('{{ edit_form.zipped.id_for_label }}');
+  const dropzone = document.getElementById('ua-dropzone');
+  const fileLabel = document.getElementById('ua-file-label');
+  const progressWrap = document.getElementById('ua-progress-wrap');
+  const progressBar = document.getElementById('progress-upload-archive');
+  const progressStatus = document.getElementById('ua-progress-status');
+  const progressBytes = document.getElementById('ua-progress-bytes');
+  const submitBtn = document.getElementById('ua-submit-btn');
+
+  function formatSize(bytes) {
+    if (!bytes) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB'];
+    let i = 0;
+    let val = bytes;
+    while (val >= 1024 && i < units.length - 1) { val /= 1024; i++; }
+    return val.toFixed(i === 0 ? 0 : 1) + ' ' + units[i];
+  }
+
+  function updateFileLabel() {
+    if (!fileInput || !fileLabel) return;
+    const f = fileInput.files && fileInput.files[0];
+    if (f) {
+      fileLabel.textContent = f.name + ' (' + formatSize(f.size) + ')';
+      fileLabel.classList.add('text-info');
+    } else {
+      fileLabel.textContent = 'Drop an archive file here or choose a file below';
+      fileLabel.classList.remove('text-info');
+    }
+  }
+
+  if (fileInput) {
+    fileInput.addEventListener('change', updateFileLabel);
+  }
+  if (form) {
+    form.addEventListener('reset', function () {
+      setTimeout(function () {
+        updateFileLabel();
+        if (progressWrap) progressWrap.classList.add('d-none');
+      }, 0);
     });
-    htmx.on('#archive-upload', 'htmx:xhr:abort', function(evt) {
-      const progressBar = htmx.find('#progress-upload-archive');
-      progressBar.style.width = "0%";
-      progressBar.innerHTML = "0%";
-      progressBar.setAttribute('aria-valuenow', 0);
+  }
+
+  if (dropzone && fileInput) {
+    ['dragenter', 'dragover'].forEach(function (evName) {
+      dropzone.addEventListener(evName, function (ev) {
+        ev.preventDefault();
+        dropzone.classList.add('ua-drag-over');
+      });
     });
+    ['dragleave', 'drop'].forEach(function (evName) {
+      dropzone.addEventListener(evName, function (ev) {
+        ev.preventDefault();
+        dropzone.classList.remove('ua-drag-over');
+      });
+    });
+    dropzone.addEventListener('drop', function (ev) {
+      const files = ev.dataTransfer && ev.dataTransfer.files;
+      if (files && files.length) {
+        try {
+          const dt = new DataTransfer();
+          dt.items.add(files[0]);
+          fileInput.files = dt.files;
+          updateFileLabel();
+        } catch (e) {}
+      }
+    });
+  }
+
+  if (window.htmx) {
+    htmx.on('#archive-upload', 'htmx:beforeRequest', function () {
+      if (progressWrap) progressWrap.classList.remove('d-none');
+      if (progressBar) {
+        progressBar.style.width = '0%';
+        progressBar.textContent = '0%';
+        progressBar.setAttribute('aria-valuenow', '0');
+        progressBar.classList.remove('bg-success', 'bg-danger');
+        progressBar.classList.add('bg-info', 'progress-bar-animated');
+      }
+      if (progressStatus) progressStatus.textContent = 'Uploading archive…';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Uploading…';
+      }
+    });
+    htmx.on('#archive-upload', 'htmx:xhr:progress', function (evt) {
+      if (!evt.detail.lengthComputable || !progressBar) return;
+      const pct = Math.min(100, (evt.detail.loaded / evt.detail.total) * 100);
+      progressBar.style.width = pct + '%';
+      progressBar.textContent = Math.round(pct) + '%';
+      progressBar.setAttribute('aria-valuenow', String(Math.round(pct)));
+      if (progressBytes) {
+        progressBytes.textContent = formatSize(evt.detail.loaded) + ' / ' + formatSize(evt.detail.total);
+      }
+      if (pct >= 100 && progressStatus) {
+        progressStatus.textContent = 'Processing archive on server…';
+      }
+    });
+    htmx.on('#archive-upload', 'htmx:afterRequest', function (evt) {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = '<i class="fas fa-upload me-1"></i>Upload Archive';
+      }
+      if (progressBar) {
+        progressBar.classList.remove('progress-bar-animated');
+        if (evt.detail.successful) {
+          progressBar.classList.remove('bg-info');
+          progressBar.classList.add('bg-success');
+          if (progressStatus) progressStatus.textContent = 'Upload complete.';
+        } else {
+          progressBar.classList.remove('bg-info');
+          progressBar.classList.add('bg-danger');
+          if (progressStatus) progressStatus.textContent = 'Upload failed.';
+        }
+      }
+    });
+    htmx.on('#archive-upload', 'htmx:xhr:abort', function () {
+      if (progressBar) {
+        progressBar.style.width = '0%';
+        progressBar.textContent = '0%';
+        progressBar.setAttribute('aria-valuenow', '0');
+      }
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = '<i class="fas fa-upload me-1"></i>Upload Archive';
+      }
+    });
+  }
+})();
 </script>

@@ -1,11 +1,52 @@
-<form action="" method="POST">
-  {% csrf_token %}
-  <div id="add-change-archive-group-form" class="collapse page-line">
-      {{ edit_form }}
-    {% if archive_group_entry_formset %}
-        {{ archive_group_entry_formset.management_form }}
-        {{ archive_group_entry_formset.as_div }}
-    {% endif %}
-    <button type="submit" name="submit-archive-group" value="Submit" class="btn btn-light me-sm-1">Submit</button>
+<div class="row g-3">
+  <div class="col-md-5">
+    <label class="form-label dm-lbl" for="{{ edit_form.title.id_for_label }}">Title</label>
+    {{ edit_form.title.errors }}
+    {{ edit_form.title }}
   </div>
-</form>
+  <div class="col-sm-6 col-md-3">
+    <label class="form-label dm-lbl" for="{{ edit_form.group_type.id_for_label }}">Group Type</label>
+    {{ edit_form.group_type.errors }}
+    {{ edit_form.group_type }}
+  </div>
+  <div class="col-sm-6 col-md-2">
+    <label class="form-label dm-lbl" for="{{ edit_form.position.id_for_label }}">Position</label>
+    {{ edit_form.position.errors }}
+    {{ edit_form.position }}
+  </div>
+  <div class="col-md-2 d-flex align-items-end pb-1">
+    <div class="form-check form-switch">
+      {{ edit_form.public }}
+      <label class="form-check-label small" for="{{ edit_form.public.id_for_label }}">Public</label>
+    </div>
+  </div>
+  <div class="col-12">
+    <label class="form-label dm-lbl" for="{{ edit_form.details.id_for_label }}">Details <span class="dm-dim">(optional)</span></label>
+    {{ edit_form.details.errors }}
+    {{ edit_form.details }}
+  </div>
+
+  <!-- Default Display Settings -->
+  <div class="col-sm-6 col-md-4">
+    <label class="form-label dm-lbl" for="{{ edit_form.default_view.id_for_label }}">
+      <i class="fas fa-eye text-info me-1"></i>Default View
+    </label>
+    {{ edit_form.default_view.errors }}
+    {{ edit_form.default_view }}
+  </div>
+  <div class="col-sm-6 col-md-4">
+    <label class="form-label dm-lbl" for="{{ edit_form.default_per_page.id_for_label }}">
+      <i class="fas fa-list-ol text-info me-1"></i>Default Page Size
+    </label>
+    {{ edit_form.default_per_page.errors }}
+    {{ edit_form.default_per_page }}
+  </div>
+  <div class="col-md-4 d-flex align-items-end pb-1">
+    <div class="form-check form-switch">
+      {{ edit_form.show_thumbnails }}
+      <label class="form-check-label small" for="{{ edit_form.show_thumbnails.id_for_label }}">Show thumbnails in List / Extended</label>
+    </div>
+  </div>
+</div>
+
+{% include "viewer/include/archive_group_dynamic_builder.html" %}

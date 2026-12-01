@@ -1,0 +1,46 @@
+{% load viewer_extras %}{% comment %}
+A tool of the archive/gallery detail pages that queues a background task (js/task_actions.js): a cell of the tools grid
+(.dt-grid), which shows the buttons or, while a task is active, its status.
+  task             the active task, if any: its status replaces the buttons
+  url              where the form posts
+  icon, label      the button
+  id, title        optional attributes of the button
+  disabled         why the tool doesn't apply to this archive/gallery (shown as its title)
+  extra_label      a second button that posts extra_name=1, with extra_icon, extra_id, extra_title and extra_disabled
+  choices          (value, label) pairs for a menu next to the button, posted as choice_name
+  choice_default   value of the default choice
+  choice_header    title of the menu
+  choice_values    show the values of the choices instead of their labels
+  wide             the cell takes the two columns. Always with extra_label, and also if choices can be empty: the
+                   size of the cell can't depend on them
+{% endcomment %}
+<div class="dt-cell{% if wide or extra_label %} dt-wide{% endif %}">
+  {% if task %}
+    {% task_status task %}
+  {% else %}
+    <form method="POST" action="{{ url }}" class="task-action" hx-post="{{ url }}" hx-target="this" hx-swap="outerHTML">
+      {% csrf_token %}
+      <div class="dt-buttons{% if choices %} btn-group{% endif %}">
+        <button type="submit" class="btn btn-sm dt-btn"{% if id %} id="{{ id }}"{% endif %}{% if disabled %} disabled title="{{ disabled }}"{% elif title %} title="{{ title }}"{% endif %}><i class="fas fa-fw {{ icon }}"></i>{{ label }}</button>
+        {% if choices %}
+          <button type="button" class="btn btn-sm dt-btn dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false"{% if disabled %} disabled{% endif %}>
+            <span class="visually-hidden">{{ choice_header }}</span>
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end dt-menu">
+            <li><h6 class="dropdown-header">{{ choice_header }}</h6></li>
+            {% for value, name in choices %}
+              <li>
+                <button type="submit" name="{{ choice_name }}" value="{{ value }}" class="dropdown-item">
+                  {% if choice_values %}{{ value }}{% else %}{{ name }}{% endif %}{% if choice_default and value == choice_default %} <span class="badge bg-secondary ms-1">default</span>{% endif %}
+                </button>
+              </li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+        {% if extra_label %}
+          <button type="submit" name="{{ extra_name }}" value="1" class="btn btn-sm dt-btn"{% if extra_id %} id="{{ extra_id }}"{% endif %}{% if extra_disabled %} disabled title="{{ extra_disabled }}"{% elif extra_title %} title="{{ extra_title }}"{% endif %}><i class="fas fa-fw {{ extra_icon }}"></i>{{ extra_label }}</button>
+        {% endif %}
+      </div>
+    </form>
+  {% endif %}
+</div>

@@ -384,7 +384,10 @@ class Parser(BaseParser):
             to_update=0,
         )
 
-        summary_log = logger.debug if getattr(self.settings, "crawl_batch_collector", None) is not None else logger.info
+        collector = getattr(self.settings, "crawl_batch_collector", None)
+        summary_log = (
+            logger.debug if (collector is not None and getattr(collector, "suppress_summary_logs", True)) else logger.info
+        )
 
         if len(fetch_format_galleries) > 0:
             summary_log(

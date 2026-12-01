@@ -43,6 +43,7 @@ from viewer.models import (
     WantedImage,
     DownloadEvent,
     Category,
+    SavedFilterPreset,
     GalleryMatchGroupEntry,
     GalleryMatchGroup,
     GalleryGroupPossibleMatches,
@@ -162,8 +163,9 @@ class ArchiveGroupEntryInline(admin.TabularInline):
 
 class ArchiveGroupAdmin(admin.ModelAdmin):
     search_fields = ["title", "archives__title"]
-    list_display = ["id", "title", "position", "public", "create_date"]
-    list_filter = ["public"]
+    list_display = ["id", "title", "group_type", "filter_preset", "position", "public", "create_date"]
+    list_filter = ["group_type", "public"]
+    raw_id_fields = ("filter_preset",)
 
     inlines = (ArchiveGroupEntryInline,)
 
@@ -1144,6 +1146,13 @@ class GalleryGroupPossibleMatchesAdmin(admin.ModelAdmin):
             obj.gallery.title,
         )
 
+class SavedFilterPresetAdmin(admin.ModelAdmin):
+    list_display = ("name", "slug", "target", "owner", "is_shared", "is_public", "pin_to_report", "position", "updated_at")
+    list_filter = ("target", "is_shared", "is_public", "pin_to_report")
+    search_fields = ("name", "slug", "description")
+    readonly_fields = ("created_at", "updated_at")
+
+
 admin.site.register(Archive, ArchiveAdmin)
 admin.site.register(ArchiveGroup, ArchiveGroupAdmin)
 admin.site.register(ArchiveGroupEntry, ArchiveGroupEntryAdmin)
@@ -1163,6 +1172,7 @@ admin.site.register(TweetPost, TweetPostAdmin)
 admin.site.register(FoundGallery, FoundGalleryAdmin)
 admin.site.register(ArchiveMatches, ArchiveMatchesAdmin)
 admin.site.register(Provider, ProviderAdmin)
+admin.site.register(SavedFilterPreset, SavedFilterPresetAdmin)
 admin.site.register(EventLog, EventLogAdmin)
 admin.site.register(UserLongLivedToken, UserLongLivedTokenAdmin)
 admin.site.register(Category, CategoryAdmin)

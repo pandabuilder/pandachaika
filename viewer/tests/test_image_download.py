@@ -241,6 +241,27 @@ class ImageDownloadTests(TestCase):
             self.assertNotContains(anon_response, ">Download</th>")
             self.assertNotContains(anon_response, download_url)
             self.assertNotContains(anon_response, view_url)
+
+            # Authenticated user sees inline preview toggle, live-thumb URL, Load all tool, and zip warning
+            live_thumb_url = reverse("viewer:archive-live-image", args=[archive.pk, image.position])
+            self.assertContains(auth_response, "id-inline-toolbar")
+            self.assertContains(auth_response, "data-id-preview-toggle")
+            self.assertContains(auth_response, live_thumb_url)
+            self.assertContains(auth_response, "Load all on page")
+            self.assertContains(auth_response, "dynamically from the")
+
+            # Anonymous user should NOT see inline preview tools or live-thumb URLs
+            self.assertNotContains(anon_response, "id-inline-toolbar")
+            self.assertNotContains(anon_response, "data-id-preview-toggle")
+            self.assertNotContains(anon_response, live_thumb_url)
+
+            # Staff user should also render cleanly including the Edit Archive link
+            staff_user = User.objects.create_superuser(username="img_staff_test", password="password")
+            staff_client = Client()
+            staff_client.force_login(staff_user)
+            staff_response = staff_client.get(url)
+            self.assertEqual(staff_response.status_code, 200)
+            self.assertContains(staff_response, reverse("viewer:archive-edit", args=[archive.pk, "edit"]))
         finally:
             if os.path.exists(tmp_path):
                 os.unlink(tmp_path)

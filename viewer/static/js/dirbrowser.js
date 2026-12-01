@@ -1,258 +1,230 @@
 /**
  * Directory Browser Module
- * Provides functionality to browse directories and add paths to the command area
+ * Provides functionality to browse directories and add paths to the command area.
  */
-const DirBrowser = (function() {
-    // DOM element IDs
-    const DOM_IDS = {
-        FOLDER_LIST: 'id01',
-        CURRENT_PATH: 'id03',
-        LOADING_INDICATOR: 'id03b',
-        COMMANDS_AREA: 'commands',
-        ADD_CURRENT_TOP: 'id04',
-        ADD_CURRENT_BOTTOM: 'id05'
-    };
+const DirBrowser = (function () {
+  const DOM_IDS = {
+    FOLDER_LIST: 'id01',
+    CURRENT_PATH: 'id03',
+    LOADING_INDICATOR: 'id03b',
+    COMMANDS_AREA: 'commands',
+    ADD_CURRENT_TOP: 'id04',
+    ADD_CURRENT_BOTTOM: 'id05',
+  };
 
-    // CSS classes
-    const CSS_CLASSES = {
-        FOLDER_ROW: 'folder-row',
-        FOLDER_NAME: 'folder-name',
-        FOLDER_ACTION: 'folder-action',
-        HEADER: 'header',
-        FOLDER: 'id02d',
-        FILE: 'id02f',
-        CURRENT_FOLDER: 'current-folder',
-        ADD_BUTTON: 'btn btn-sm btn-primary'
-    };
+  const CSS_CLASSES = {
+    FOLDER_ROW: 'folder-row',
+    FOLDER_NAME: 'folder-name',
+    FOLDER_ACTION: 'folder-action',
+    HEADER: 'header',
+    FOLDER: 'id02d',
+    FILE: 'id02f',
+    CURRENT_FOLDER: 'current-folder',
+    ADD_BUTTON: 'btn btn-sm btn-outline-info py-0 px-2',
+  };
 
-    /**
-     * Initialize the directory browser
-     * @param {string} directory - The directory to browse
-     */
-    function init(directory) {
-        const url = buildApiUrl(directory);
-        const loadingNode = document.getElementById(DOM_IDS.LOADING_INDICATOR);
-        
-        // Show loading indicator
-        loadingNode.innerHTML = 'Loading...';
-        
-        // Make API request
-        fetchDirectoryData(url, loadingNode);
+  function init(directory) {
+    const url = buildApiUrl(directory);
+    const loadingNode = document.getElementById(DOM_IDS.LOADING_INDICATOR);
+    if (loadingNode) {
+      loadingNode.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Loading…';
+    }
+    fetchDirectoryData(url, loadingNode);
+  }
+
+  function buildApiUrl(directory) {
+    const trigger = document.getElementById('folder-browser');
+    const configuredBase = trigger && trigger.dataset && trigger.dataset.apiUrl;
+    let baseUrl = configuredBase;
+    if (!baseUrl) {
+      const currentUrl = window.location.href.split('?')[0];
+      const urlParts = currentUrl.split('/');
+      baseUrl = urlParts.slice(0, -2).join('/') + '/dir-browser/';
+    }
+    return directory ? `${baseUrl}?dir=${encodeURIComponent(directory)}` : baseUrl;
+  }
+
+  function fetchDirectoryData(url, loadingNode) {
+    fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (response) {
+        if (loadingNode) loadingNode.textContent = '';
+        displayFolders(response);
+      })
+      .catch(function (err) {
+        if (loadingNode) {
+          loadingNode.textContent = 'Error loading directory: ' + err.message;
+        }
+      });
+  }
+
+  function displayFolders(response) {
+    const [root, folders] = response;
+    const list = document.getElementById(DOM_IDS.FOLDER_LIST);
+    if (!list) return;
+
+    clearList(list);
+    removeById(DOM_IDS.ADD_CURRENT_TOP);
+    removeById(DOM_IDS.ADD_CURRENT_BOTTOM);
+
+    createHeader(list);
+
+    if (!folders || folders.length === 0) {
+      const emptyRow = document.createElement('div');
+      emptyRow.className = 'p-3 text-center dm-muted small';
+      emptyRow.textContent = 'This directory is empty.';
+      list.appendChild(emptyRow);
+    } else {
+      folders.forEach(function (folder, index) {
+        list.appendChild(createFolderRow(folder, root, index));
+      });
     }
 
-    /**
-     * Build the API URL for directory browsing
-     * @param {string} directory - The directory to browse
-     * @returns {string} The complete API URL
-     */
-    function buildApiUrl(directory) {
-        const currentUrl = window.location.href;
-        const urlParts = currentUrl.split('/');
-        const baseUrl = urlParts.slice(0, -2).join('/') + '/dir-browser/';
-        
-        return directory ? `${baseUrl}?dir=${directory}` : baseUrl;
+    updateCurrentPathDisplay(root, list);
+  }
+
+  function clearList(list) {
+    while (list.firstChild) {
+      list.removeChild(list.firstChild);
     }
+  }
 
-    /**
-     * Fetch directory data from the API
-     * @param {string} url - The API URL
-     * @param {HTMLElement} loadingNode - The loading indicator element
-     */
-    function fetchDirectoryData(url, loadingNode) {
-        const xhr = new XMLHttpRequest();
-        
-        xhr.onreadystatechange = function() {
-            if (xhr.readyState === 4 && xhr.status === 200) {
-                const response = JSON.parse(xhr.responseText);
-                loadingNode.innerHTML = '';
-                displayFolders(response);
-            }
-        };
-        
-        xhr.open('GET', url, true);
-        xhr.send();
-    }
+  function createHeader(list) {
+    const header = document.createElement('div');
+    header.className = `${CSS_CLASSES.FOLDER_ROW} ${CSS_CLASSES.HEADER}`;
 
-    /**
-     * Display folders and files in the UI
-     * @param {Array} response - The API response containing folder data
-     */
-    function displayFolders(response) {
-        const [root, folders] = response;
-        const list = document.getElementById(DOM_IDS.FOLDER_LIST);
-        
-        // Clear existing content
-        clearList(list);
-        removeById(DOM_IDS.ADD_CURRENT_TOP);
-        removeById(DOM_IDS.ADD_CURRENT_BOTTOM);
+    const nameCell = document.createElement('div');
+    nameCell.className = CSS_CLASSES.FOLDER_NAME;
+    nameCell.textContent = 'Name';
 
-        // Create and append header
-        createHeader(list);
-        
-        // Create and append folder/file rows
-        folders.forEach((folder, index) => {
-            const row = createFolderRow(folder, root, index);
-            list.appendChild(row);
+    const actionCell = document.createElement('div');
+    actionCell.className = CSS_CLASSES.FOLDER_ACTION;
+    actionCell.textContent = 'Action';
+
+    header.appendChild(nameCell);
+    header.appendChild(actionCell);
+    list.appendChild(header);
+  }
+
+  function createFolderRow(folder, root) {
+    const [name, isFolder] = folder;
+    const fullPath = root !== '.' ? `${root}/${name}` : name;
+
+    const row = document.createElement('div');
+    row.className = `${CSS_CLASSES.FOLDER_ROW} ${isFolder ? CSS_CLASSES.FOLDER : CSS_CLASSES.FILE}`;
+
+    const nameCell = document.createElement('div');
+    nameCell.className = CSS_CLASSES.FOLDER_NAME;
+
+    const icon = document.createElement('i');
+    icon.className = isFolder
+      ? (name === '..' ? 'fas fa-level-up-alt me-2 text-info' : 'fas fa-folder me-2 text-warning')
+      : 'fas fa-file-archive me-2 text-info';
+    nameCell.appendChild(icon);
+
+    const nameText = document.createElement('span');
+    nameText.textContent = name;
+    nameCell.appendChild(nameText);
+
+    const actionCell = document.createElement('div');
+    actionCell.className = CSS_CLASSES.FOLDER_ACTION;
+
+    if (isFolder) {
+      nameCell.addEventListener('click', function () {
+        init(fullPath);
+      });
+      if (name !== '..') {
+        const addButton = document.createElement('button');
+        addButton.type = 'button';
+        addButton.className = CSS_CLASSES.ADD_BUTTON;
+        addButton.innerHTML = '<i class="fas fa-plus me-1"></i>Add';
+        addButton.addEventListener('click', function (e) {
+          e.stopPropagation();
+          addPathToArea(fullPath);
         });
-
-        // Update current path display and add "Add current folder" buttons
-        updateCurrentPathDisplay(root, list);
+        actionCell.appendChild(addButton);
+      }
+    } else {
+      nameCell.addEventListener('click', function () {
+        addPathToArea(fullPath);
+      });
+      const addButton = document.createElement('button');
+      addButton.type = 'button';
+      addButton.className = CSS_CLASSES.ADD_BUTTON;
+      addButton.innerHTML = '<i class="fas fa-plus me-1"></i>Add';
+      addButton.addEventListener('click', function (e) {
+        e.stopPropagation();
+        addPathToArea(fullPath);
+      });
+      actionCell.appendChild(addButton);
     }
 
-    /**
-     * Clear the folder list
-     * @param {HTMLElement} list - The list element to clear
-     */
-    function clearList(list) {
-        while (list.firstChild) {
-            list.removeChild(list.firstChild);
-        }
-    }
+    row.appendChild(nameCell);
+    row.appendChild(actionCell);
+    return row;
+  }
 
-    /**
-     * Create the header row for the folder list
-     * @param {HTMLElement} list - The list element to append the header to
-     */
-    function createHeader(list) {
-        const header = document.createElement('div');
-        header.className = `${CSS_CLASSES.FOLDER_ROW} ${CSS_CLASSES.HEADER}`;
-        
-        const nameCell = document.createElement('div');
-        nameCell.className = CSS_CLASSES.FOLDER_NAME;
-        nameCell.innerHTML = 'Name';
-        
-        const actionCell = document.createElement('div');
-        actionCell.className = CSS_CLASSES.FOLDER_ACTION;
-        actionCell.innerHTML = 'Action';
-        
-        header.appendChild(nameCell);
-        header.appendChild(actionCell);
-        list.appendChild(header);
-    }
+  function updateCurrentPathDisplay(root, list) {
+    const currentPathElement = document.getElementById(DOM_IDS.CURRENT_PATH);
+    if (!currentPathElement) return;
 
-    /**
-     * Create a row for a folder or file
-     * @param {Array} folder - The folder data [name, isFolder]
-     * @param {string} root - The root path
-     * @param {number} index - The index of the folder in the list
-     * @returns {HTMLElement} The created row element
-     */
-    function createFolderRow(folder, root, index) {
-        const [name, isFolder] = folder;
-        const fullPath = root !== '.' ? `${root}/${name}` : name;
-        
-        const row = document.createElement('div');
-        row.className = `${CSS_CLASSES.FOLDER_ROW} ${isFolder ? CSS_CLASSES.FOLDER : CSS_CLASSES.FILE}`;
-        
-        const nameCell = document.createElement('div');
-        nameCell.className = CSS_CLASSES.FOLDER_NAME;
-        nameCell.innerHTML = name;
-        
-        const actionCell = document.createElement('div');
-        actionCell.className = CSS_CLASSES.FOLDER_ACTION;
-        
-        // Set up event handlers based on whether it's a folder or file
-        if (isFolder) {
-            // For folders, clicking the name navigates into the folder
-            nameCell.addEventListener('click', () => init(fullPath));
-            
-            // Add button to add the folder path (except for '..')
-            if (name !== '..') {
-                const addButton = document.createElement('button');
-                addButton.className = CSS_CLASSES.ADD_BUTTON;
-                addButton.innerHTML = 'Add';
-                addButton.addEventListener('click', (e) => {
-                    e.stopPropagation(); // Prevent triggering the folder navigation
-                    addPathToArea(fullPath);
-                });
-                actionCell.appendChild(addButton);
-            }
-        } else {
-            // For files, clicking the name adds the path
-            nameCell.addEventListener('click', () => addPathToArea(fullPath));
-            actionCell.innerHTML = '-';
-        }
-        
-        row.appendChild(nameCell);
-        row.appendChild(actionCell);
-        
-        return row;
+    if (root === '.') {
+      currentPathElement.textContent = '/';
+    } else {
+      currentPathElement.textContent = root;
+      createAddCurrentFolderButton(root, list, DOM_IDS.ADD_CURRENT_TOP, true);
+      createAddCurrentFolderButton(root, list, DOM_IDS.ADD_CURRENT_BOTTOM, false);
     }
+  }
 
-    /**
-     * Update the current path display and add "Add current folder" buttons
-     * @param {string} root - The root path
-     * @param {HTMLElement} list - The list element
-     */
-    function updateCurrentPathDisplay(root, list) {
-        const currentPathElement = document.getElementById(DOM_IDS.CURRENT_PATH);
-        
-        if (root === '.') {
-            currentPathElement.innerHTML = '';
-        } else {
-            currentPathElement.innerHTML = root;
-            
-            // Create "Add current folder" buttons
-            createAddCurrentFolderButton(root, list, DOM_IDS.ADD_CURRENT_TOP, true);
-            createAddCurrentFolderButton(root, list, DOM_IDS.ADD_CURRENT_BOTTOM, false);
-        }
+  function createAddCurrentFolderButton(root, list, id, insertBefore) {
+    const wrap = document.createElement('div');
+    wrap.id = id;
+    wrap.className = 'my-2';
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-sm btn-outline-success ' + CSS_CLASSES.CURRENT_FOLDER;
+    button.innerHTML = '<i class="fas fa-folder-plus me-1"></i>Add current folder';
+    button.addEventListener('click', function () {
+      addPathToArea(root);
+    });
+    wrap.appendChild(button);
+
+    if (insertBefore) {
+      list.parentNode.insertBefore(wrap, list);
+    } else {
+      list.parentNode.appendChild(wrap);
     }
+  }
 
-    /**
-     * Create an "Add current folder" button
-     * @param {string} root - The root path
-     * @param {HTMLElement} list - The list element
-     * @param {string} id - The ID for the button
-     * @param {boolean} insertBefore - Whether to insert before or after the list
-     */
-    function createAddCurrentFolderButton(root, list, id, insertBefore) {
-        const button = document.createElement('div');
-        button.setAttribute('id', id);
-        button.setAttribute('class', CSS_CLASSES.CURRENT_FOLDER);
-        button.addEventListener('click', () => addPathToArea(root));
-        button.innerHTML = 'Add current folder';
-        
-        if (insertBefore) {
-            list.parentNode.insertBefore(button, list);
-        } else {
-            list.parentNode.appendChild(button);
-        }
+  function addPathToArea(fullPath) {
+    const commandsArea = document.getElementById(DOM_IDS.COMMANDS_AREA);
+    if (!commandsArea) return;
+    const current = commandsArea.value || '';
+    const existingLines = current.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+    if (existingLines.indexOf(fullPath) === -1) {
+      commandsArea.value = current.trim() ? current.replace(/\s+$/, '') + '\n' + fullPath : fullPath;
+      commandsArea.dispatchEvent(new Event('input', { bubbles: true }));
     }
+    commandsArea.focus();
+  }
 
-    /**
-     * Add a path to the commands textarea
-     * @param {string} fullPath - The path to add
-     */
-    function addPathToArea(fullPath) {
-        const commandsArea = document.getElementById(DOM_IDS.COMMANDS_AREA);
-        
-        if (commandsArea.innerHTML) {
-            commandsArea.innerHTML += "\n" + fullPath;
-        } else {
-            commandsArea.innerHTML = fullPath;
-        }
+  function removeById(id) {
+    const element = document.getElementById(id);
+    if (element && element.parentNode) {
+      element.parentNode.removeChild(element);
     }
+  }
 
-    /**
-     * Remove an element by ID
-     * @param {string} id - The ID of the element to remove
-     */
-    function removeById(id) {
-        const element = document.getElementById(id);
-        if (element) {
-            element.parentNode.removeChild(element);
-        }
-    }
-
-    // Public API
-    return {
-        init: init
-    };
+  return {
+    init: init,
+  };
 })();
 
-// Initialize the directory browser when the page loads
-document.addEventListener('DOMContentLoaded', function() {
-    // Expose the dirBrowser function globally for backward compatibility
-    window.dirBrowser = DirBrowser.init;
+document.addEventListener('DOMContentLoaded', function () {
+  window.dirBrowser = DirBrowser.init;
 });
-

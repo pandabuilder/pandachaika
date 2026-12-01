@@ -143,7 +143,9 @@ def suggested_groups(archive_ids: list[int], limit: int = 5) -> list[dict[str, t
         for group_id in rows:
             counts[group_id] += 1
     best = sorted(counts, key=lambda pk: -counts[pk])[:limit]
-    titles = dict(ArchiveGroup.objects.filter(pk__in=best).values_list("pk", "title"))
+    titles = dict(
+        ArchiveGroup.objects.filter(pk__in=best, group_type=ArchiveGroup.GroupType.STATIC).values_list("pk", "title")
+    )
     return [{"id": pk, "title": titles[pk], "series_archives": counts[pk]} for pk in best if pk in titles]
 
 
@@ -199,6 +201,8 @@ def update_group(group: ArchiveGroup, series: list[SeriesArchive], chosen: set[i
     """
     if mode not in GroupMode.choices:
         raise rs.ConfigError(f"Unknown mode '{mode}'.")
+    if group.is_dynamic:
+        raise rs.ConfigError("Cannot add release series archives to a dynamic archive group.")
     change = GroupChange(group=group)
     with transaction.atomic():
         ArchiveGroup.objects.select_for_update().filter(pk=group.pk).first()

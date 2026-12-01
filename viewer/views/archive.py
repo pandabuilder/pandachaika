@@ -14,7 +14,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.paginator import Paginator, InvalidPage, EmptyPage, Page
 from django.urls import reverse
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Count, Q, Sum
 from django.http import Http404, HttpRequest, JsonResponse
 from django.http import HttpResponseRedirect, HttpResponse, FileResponse, StreamingHttpResponse, HttpResponseBase
 from django.utils.http import content_disposition_header
@@ -41,7 +41,7 @@ from viewer.models import (
     UserLongLivedToken,
 )
 from viewer.models.change_log import ARCHIVE_TRACKED_FIELDS, batched_changes
-from viewer.utils.general import get_safe_referer, safe_redirect_back
+from viewer.utils.general import get_safe_referer, page_size, safe_redirect_back
 from viewer.utils.task_actions import task_action_response
 from viewer.utils.requests import double_check_auth, authenticate_by_token
 from viewer.views.head import render_error
@@ -176,7 +176,7 @@ def archive_details(request: HttpRequest, pk: int, mode: str = "view", view_styl
     else:
         view = "cover"
 
-    d: dict[str, typing.Any] = {"archive": archive, "view": view}
+    d: dict[str, typing.Any] = {"archive": archive, "view": view, "view_modes": VALID_ARCHIVE_VIEW_MODES}
 
     num_images = 30
     if view == "full":
@@ -652,6 +652,10 @@ def archive_thumb(request: HttpRequest, pk: int) -> HttpResponse:
             return HttpResponseRedirect(static("imgs/no_cover.png"))
 
 
+IMAGE_DATA_PAGE_SIZE_OPTIONS = (100, 200, 400, 1000)
+CHANGE_LOG_PAGE_SIZE_OPTIONS = (50, 100, 200, 500)
+
+
 def image_data_list(request: HttpRequest, pk: int) -> HttpResponse:
     try:
         archive = Archive.objects.get(pk=pk)
@@ -662,7 +666,21 @@ def image_data_list(request: HttpRequest, pk: int) -> HttpResponse:
 
     images = archive.image_set.all()
 
-    paginator = Paginator(images, 400)
+    image_stats = images.aggregate(
+        total_size=Sum("image_size"),
+        extracted_count=Count("id", filter=Q(extracted=True)),
+        sha1_count=Count("id", filter=Q(sha1__isnull=False) & ~Q(sha1="")),
+    )
+    format_counts = list(
+        images.exclude(image_format__isnull=True)
+        .exclude(image_format="")
+        .values("image_format")
+        .annotate(count=Count("id"))
+        .order_by("-count", "image_format")[:6]
+    )
+
+    per_page = page_size(request.GET, default=400, maximum=1000)
+    paginator = Paginator(images, per_page)
     try:
         page = int(request.GET.get("page", "1"))
     except ValueError:
@@ -674,6 +692,7 @@ def image_data_list(request: HttpRequest, pk: int) -> HttpResponse:
         results = paginator.page(paginator.num_pages)
 
     has_contextual_props = False
+    contextual_image_count = 0
     # Contextual info is only shown to authenticated users.
     if request.user.is_authenticated and results and results.object_list:
         image_ct = ContentType.objects.get_for_model(Image)
@@ -692,8 +711,27 @@ def image_data_list(request: HttpRequest, pk: int) -> HttpResponse:
             setattr(img, "contextual_properties", img_props)
             if img_props:
                 has_contextual_props = True
+                contextual_image_count += 1
 
-    d = {"archive": archive, "results": results, "has_contextual_props": has_contextual_props}
+    unextracted_page_count = (
+        sum(1 for img in results.object_list if not img.extracted) if results and results.object_list else 0
+    )
+
+    d = {
+        "archive": archive,
+        "results": results,
+        "has_contextual_props": has_contextual_props,
+        "contextual_image_count": contextual_image_count,
+        "unextracted_page_count": unextracted_page_count,
+        "image_stats": {
+            "total_size": image_stats["total_size"] or 0,
+            "extracted_count": image_stats["extracted_count"] or 0,
+            "sha1_count": image_stats["sha1_count"] or 0,
+            "formats": format_counts,
+        },
+        "per_page": per_page,
+        "per_page_options": IMAGE_DATA_PAGE_SIZE_OPTIONS,
+    }
 
     return render(request, "viewer/archive_image_data_list.html", d)
 
@@ -707,7 +745,10 @@ def change_log(request: HttpRequest, pk: int) -> HttpResponse:
     if not archive.public and not request.user.is_authenticated:
         raise Http404("Archive does not exist")
 
-    paginator = Paginator(archive.change_log.all(), 200)
+    entries = archive.change_log.all()
+    latest_change = entries.first()
+    per_page = page_size(request.GET, default=200, maximum=500)
+    paginator = Paginator(entries, per_page)
     try:
         page = int(request.GET.get("page", "1"))
     except ValueError:
@@ -720,7 +761,15 @@ def change_log(request: HttpRequest, pk: int) -> HttpResponse:
 
     rows = [(entry, entry.field_changes()) for entry in results.object_list]
 
-    d = {"archive": archive, "results": results, "rows": rows, "tracked_fields": ARCHIVE_TRACKED_FIELDS}
+    d = {
+        "archive": archive,
+        "results": results,
+        "rows": rows,
+        "tracked_fields": ARCHIVE_TRACKED_FIELDS,
+        "latest_change": latest_change,
+        "per_page": per_page,
+        "per_page_options": CHANGE_LOG_PAGE_SIZE_OPTIONS,
+    }
 
     return render(request, "viewer/archive_change_log.html", d)
 

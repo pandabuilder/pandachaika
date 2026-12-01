@@ -176,12 +176,25 @@ ARCHIVE_GROUP_ENTRY_BODY: dict[str, Any] = {
 }
 ARCHIVE_GROUP_BODY: dict[str, Any] = {
     "type": "object",
-    "required": ["title", "details", "position", "archive_group_entries"],
+    "required": ["title"],
     "properties": {
         "title": {"type": "string"},
         "title_slug": {"type": "string", "description": "Create only."},
         "details": {"type": "string"},
         "position": {"type": "integer"},
+        "public": {"type": "boolean"},
+        "group_type": {"type": "string", "enum": ["static", "dynamic"]},
+        "filter_params": {"type": "object", "description": "Archive filter rules (dynamic groups only)."},
+        "filter_preset_id": {"type": ["integer", "null"], "description": "Linked Archive Smart View ID (dynamic groups only)."},
+        "display_options": {
+            "type": "object",
+            "description": "Default detail page display settings.",
+            "properties": {
+                "view": {"type": "string", "enum": ["grid", "list", "extended"]},
+                "per_page": {"type": "integer", "enum": [24, 48, 96]},
+                "show_thumbnails": {"type": "boolean"},
+            },
+        },
         "archive_group_entries": {"type": "array", "items": ARCHIVE_GROUP_ENTRY_BODY},
     },
 }

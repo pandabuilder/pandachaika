@@ -75,6 +75,10 @@
     </div>
   </div>
 
+  <!-- Smart Views -->
+  {% url 'viewer:manage-galleries' as manage_galleries_url %}
+  {% include "viewer/include/filter_presets_bar.html" with preset_target="gallery" preset_base_url=manage_galleries_url preset_form_id="filter-form" %}
+
   <!-- Filters -->
   <form action="{% url 'viewer:manage-galleries' %}" method="GET" class="dm-card" id="filter-form">
     <div class="p-3">
@@ -92,22 +96,22 @@
         <div class="col-6 col-lg-2">
           <label class="form-label dm-lbl" for="sort">Sort</label>
           <select id="sort" name="sort" class="form-select form-select-sm">
-            <option value="create_date"{% if request.GET.sort == "create_date" or not request.GET.sort %} selected{% endif %}>Create date</option>
-            <option value="posted"{% if request.GET.sort == "posted" %} selected{% endif %}>Posted date</option>
-            <option value="public_date"{% if request.GET.sort == "public_date" %} selected{% endif %}>Public date</option>
-            <option value="last_modified"{% if request.GET.sort == "last_modified" %} selected{% endif %}>Last modified</option>
-            <option value="title"{% if request.GET.sort == "title" %} selected{% endif %}>Title</option>
-            <option value="title_jpn"{% if request.GET.sort == "title_jpn" %} selected{% endif %}>Title JPN</option>
-            <option value="rating"{% if request.GET.sort == "rating" %} selected{% endif %}>Rating</option>
-            <option value="filecount"{% if request.GET.sort == "filecount" %} selected{% endif %}>Images</option>
-            <option value="filesize"{% if request.GET.sort == "filesize" %} selected{% endif %}>Size</option>
+            <option value="create_date"{% if fg.sort == "create_date" or not fg.sort %} selected{% endif %}>Create date</option>
+            <option value="posted"{% if fg.sort == "posted" %} selected{% endif %}>Posted date</option>
+            <option value="public_date"{% if fg.sort == "public_date" %} selected{% endif %}>Public date</option>
+            <option value="last_modified"{% if fg.sort == "last_modified" %} selected{% endif %}>Last modified</option>
+            <option value="title"{% if fg.sort == "title" %} selected{% endif %}>Title</option>
+            <option value="title_jpn"{% if fg.sort == "title_jpn" %} selected{% endif %}>Title JPN</option>
+            <option value="rating"{% if fg.sort == "rating" %} selected{% endif %}>Rating</option>
+            <option value="filecount"{% if fg.sort == "filecount" %} selected{% endif %}>Images</option>
+            <option value="filesize"{% if fg.sort == "filesize" %} selected{% endif %}>Size</option>
           </select>
         </div>
         <div class="col-6 col-lg-1">
           <label class="form-label dm-lbl" for="asc_desc">Order</label>
           <select id="asc_desc" name="asc_desc" class="form-select form-select-sm" aria-label="Sort order">
-            <option value="desc"{% if request.GET.asc_desc == "desc" or not request.GET.asc_desc %} selected{% endif %}>Desc</option>
-            <option value="asc"{% if request.GET.asc_desc == "asc" %} selected{% endif %}>Asc</option>
+            <option value="desc"{% if fg.asc_desc == "desc" or not fg.asc_desc %} selected{% endif %}>Desc</option>
+            <option value="asc"{% if fg.asc_desc == "asc" %} selected{% endif %}>Asc</option>
           </select>
         </div>
         <div class="col-lg-2 d-flex flex-wrap gap-2">
@@ -123,29 +127,29 @@
       <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
         <span class="dm-lbl">Flags</span>
         <div class="dm-toggles">
-          <input id="f-non-public" class="btn-check" type="checkbox" name="non_public" value="1" autocomplete="off"{% if request.GET.non_public == '1' %} checked{% endif %}>
+          <input id="f-non-public" class="btn-check" type="checkbox" name="non_public" value="1" autocomplete="off"{% if fg.non_public == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-non-public">Private</label>
-          <input id="f-public" class="btn-check" type="checkbox" name="public" value="1" autocomplete="off"{% if request.GET.public == '1' %} checked{% endif %}>
+          <input id="f-public" class="btn-check" type="checkbox" name="public" value="1" autocomplete="off"{% if fg.public == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-public">Public</label>
-          <input id="f-expunged" class="btn-check" type="checkbox" name="expunged" value="1" autocomplete="off"{% if request.GET.expunged == '1' %} checked{% endif %}>
+          <input id="f-expunged" class="btn-check" type="checkbox" name="expunged" value="1" autocomplete="off"{% if fg.expunged == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-expunged">Expunged</label>
-          <input id="f-disowned" class="btn-check" type="checkbox" name="disowned" value="1" autocomplete="off"{% if request.GET.disowned == '1' %} checked{% endif %}>
+          <input id="f-disowned" class="btn-check" type="checkbox" name="disowned" value="1" autocomplete="off"{% if fg.disowned == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-disowned">Disowned</label>
-          <input id="f-fjord" class="btn-check" type="checkbox" name="fjord" value="1" autocomplete="off"{% if request.GET.fjord == '1' %} checked{% endif %}>
+          <input id="f-fjord" class="btn-check" type="checkbox" name="fjord" value="1" autocomplete="off"{% if fg.fjord == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-fjord">Fjord</label>
-          <input id="f-hidden" class="btn-check" type="checkbox" name="hidden" value="1" autocomplete="off"{% if request.GET.hidden == '1' %} checked{% endif %}>
+          <input id="f-hidden" class="btn-check" type="checkbox" name="hidden" value="1" autocomplete="off"{% if fg.hidden == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-hidden">Hidden</label>
-          <input id="f-contained" class="btn-check" type="checkbox" name="contained" value="1" autocomplete="off"{% if request.GET.contained == '1' %} checked{% endif %}>
+          <input id="f-contained" class="btn-check" type="checkbox" name="contained" value="1" autocomplete="off"{% if fg.contained == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-contained">Contained</label>
-          <input id="f-not-contained" class="btn-check" type="checkbox" name="not_contained" value="1" autocomplete="off"{% if request.GET.not_contained == '1' %} checked{% endif %}>
+          <input id="f-not-contained" class="btn-check" type="checkbox" name="not_contained" value="1" autocomplete="off"{% if fg.not_contained == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-not-contained">Not contained</label>
-          <input id="f-contains" class="btn-check" type="checkbox" name="contains" value="1" autocomplete="off"{% if request.GET.contains == '1' %} checked{% endif %}>
+          <input id="f-contains" class="btn-check" type="checkbox" name="contains" value="1" autocomplete="off"{% if fg.contains == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-contains">Contains</label>
-          <input id="f-not-used-groups" class="btn-check" type="checkbox" name="not_used_including_groups" value="1" autocomplete="off"{% if request.GET.not_used_including_groups == '1' %} checked{% endif %}>
+          <input id="f-not-used-groups" class="btn-check" type="checkbox" name="not_used_including_groups" value="1" autocomplete="off"{% if fg.not_used_including_groups == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-not-used-groups">Not used incl. groups</label>
-          <input id="f-not-in-groups" class="btn-check" type="checkbox" name="is-not-in-groups" value="1" autocomplete="off"{% if "is-not-in-groups" in request.GET %} checked{% endif %}>
+          <input id="f-not-in-groups" class="btn-check" type="checkbox" name="is-not-in-groups" value="1" autocomplete="off"{% if "is-not-in-groups" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-not-in-groups">Not in match groups</label>
-          <input id="f-single-group" class="btn-check" type="checkbox" name="is-in-single-group" value="1" autocomplete="off"{% if "is-in-single-group" in request.GET %} checked{% endif %}>
+          <input id="f-single-group" class="btn-check" type="checkbox" name="is-in-single-group" value="1" autocomplete="off"{% if "is-in-single-group" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-single-group">Single match group</label>
         </div>
       </div>

@@ -1,154 +1,218 @@
 {% extends "viewer/base.html" %}
-{% block title %}{{ gallery.best_title }} | {{ block.super }}{% endblock %}
+{% load static viewer_extras %}
+{% block title %}Change Log — {{ gallery.best_title }} | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
-{% load static %}
+
+{% block extra_head %}
+  {% load compress %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+  <style>
+    .cl-date-cell { width: 12rem; white-space: nowrap; vertical-align: top !important; }
+    .cl-date-abs { font-size: 0.76rem; color: var(--pg-text-secondary); font-variant-numeric: tabular-nums; }
+    .cl-diff-table { border: 1px solid var(--pg-border-subtle); border-radius: 6px; overflow: hidden; }
+    .cl-diff-table td:first-child { font-family: monospace; font-size: 0.82rem; color: #7dd3fc; white-space: nowrap; }
+    .cl-old { background-color: rgba(220, 53, 69, 0.08) !important; word-break: break-word; }
+    .cl-new { background-color: rgba(40, 167, 69, 0.08) !important; word-break: break-word; }
+    .cl-tag-group { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; margin-top: 0.25rem; }
+    .cl-tag-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.2rem;
+      padding: 0.1rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      text-decoration: none;
+    }
+    .cl-tag-removed {
+      background: rgba(220, 53, 69, 0.15);
+      border: 1px solid rgba(220, 53, 69, 0.4);
+      color: #fca5a5;
+    }
+    .cl-tag-removed:hover { background: rgba(220, 53, 69, 0.28); color: #ffffff; }
+    .cl-tag-added {
+      background: rgba(40, 167, 69, 0.16);
+      border: 1px solid rgba(40, 167, 69, 0.42);
+      color: #7ee787;
+    }
+    .cl-tag-added:hover { background: rgba(40, 167, 69, 0.3); color: #ffffff; }
+    .cl-tracked-pills { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.25rem; }
+  </style>
+{% endblock %}
 
 {% block content %}
-  {% if messages %}
-    {% for message in messages %}
-      <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
-    {% endfor %}
-  {% endif %}
+<div class="container-fluid py-3">
+  {% include "viewer/include/dm_messages.html" %}
 
-  <div class="page-header">
-    <h2>Change Log for Gallery: <a href="{% url 'viewer:gallery' gallery.pk %}">{{ gallery.best_title }}</a></h2>
-
-    <p class="lead">Tracked {% if not user.is_authenticated %}public {% endif %}fields: {{ tracked_fields|join:", " }}, tags. Only changes are listed.</p>
+  <!-- Page Header -->
+  <div class="dm-page-header">
+    <div class="min-w-0">
+      <h2 class="h3 mb-1">
+        <i class="fas fa-history text-info me-2"></i>Gallery Change Log
+      </h2>
+      <p class="mb-0 small text-break">
+        Gallery <code class="dm-code">#{{ gallery.pk }}</code>:
+        <a href="{% url 'viewer:gallery' gallery.pk %}" class="text-info text-decoration-none fw-semibold">{{ gallery.best_title }}</a>
+        · Only changed {% if not user.is_authenticated %}public {% endif %}values are recorded.
+      </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <a href="{% url 'viewer:gallery' gallery.pk %}" class="btn btn-outline-info btn-sm">
+        <i class="fas fa-arrow-left me-1"></i>Back to Gallery
+      </a>
+    </div>
   </div>
-  {% load viewer_extras %}
-  <!-- Next/Prev page links  -->
-    {% if results.object_list and results.paginator.num_pages > 1 %}
-      <div>
-        <nav aria-label="Middle navigation">
-          <ul class="pagination justify-content-center my-0">
-            <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-                <span aria-hidden="true">&laquo;</span>
-              </a>
-            </li>
-            {% if results.has_previous %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.previous_page_number %}">Previous</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
-            {% endif %}
-            <li class="page-item">
-              <div class="mid-item">Page {{ results.number }} of {{ results.paginator.num_pages }}</div>
-            </li>
-            {% if results.has_next %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.next_page_number %}">Next</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
-            {% endif %}
-            <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last">
-                <span aria-hidden="true">&raquo;</span>
-              </a>
-            </li>
-          </ul>
-        </nav>
+
+  <!-- Summary KPI Row -->
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-3">
+      <div class="dm-stat">
+        <div class="dm-lbl">Recorded Changes</div>
+        <div class="dm-val text-info">{{ results.paginator.count|default:"0" }}</div>
+        <div class="dm-stat-sub">showing {{ rows|length }} on this page</div>
       </div>
-    {% endif %}
-      <table class="table table-bordered table-sm generic-table">
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="dm-stat">
+        <div class="dm-lbl">Latest Change</div>
+        {% if latest_change %}
+          <div class="dm-val text-light fs-5 mt-1" data-dm-reltime="{{ latest_change.changed_at|date:'c' }}">
+            {{ latest_change.changed_at|date:"Y-m-d H:i" }}
+          </div>
+          <div class="dm-stat-sub">{{ latest_change.changed_at|date:"Y-m-d H:i:s" }}</div>
+        {% else %}
+          <div class="dm-val dm-muted">—</div>
+          <div class="dm-stat-sub">no changes yet</div>
+        {% endif %}
+      </div>
+    </div>
+    <div class="col-12 col-md-6">
+      <div class="dm-stat">
+        <div class="dm-lbl">Tracked {% if not user.is_authenticated %}Public {% endif %}Fields ({{ tracked_fields|length|add:"1" }})</div>
+        <div class="cl-tracked-pills">
+          {% for field_name in tracked_fields %}
+            <span class="badge dm-badge-outline text-secondary">{{ field_name }}</span>
+          {% endfor %}
+          <span class="badge dm-badge-outline text-info">tags</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Change Log Table Card -->
+  <div class="dm-card">
+    <div class="dm-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <div class="flex-grow-1">
+        {% include "viewer/include/dm_pagination.html" with page_obj=results noun="changes" per_page_options=per_page_options per_page=per_page jump_id="top" %}
+      </div>
+      <div style="min-width: 14rem; max-width: 20rem;" class="ms-auto">
+        <input type="search" class="form-control form-control-sm"
+               placeholder="Filter field or value… (press /)"
+               aria-label="Filter change log entries"
+               data-dm-hotkey="/"
+               data-dm-filter="#change-log-table > tbody > tr.cl-entry-row"
+               data-dm-filter-empty="#cl-filter-empty">
+      </div>
+    </div>
+
+    <div class="table-responsive">
+      <table class="table table-dm table-sm" id="change-log-table">
         <thead>
-        <tr>
-          <th style="width:10%">Date</th><th>Changes</th>
-        </tr>
+          <tr>
+            <th style="width: 12rem;">Date</th>
+            <th>Changes</th>
+          </tr>
         </thead>
         <tbody>
-        {% for entry, field_changes in rows %}
-          <tr>
-            <td>
-              {{ entry.changed_at|date:"DATETIME_FORMAT" }}
-            </td>
-            <td>
-              <table class="table table-bordered table-sm generic-table mb-0">
-                <thead>
-                <tr>
-                  <th style="width:10%">Field</th><th style="width:45%">Old</th><th style="width:45%">New</th>
-                </tr>
-                </thead>
-                <tbody>
-                {% for change in field_changes %}
-                  <tr>
-                    <td>{{ change.field }}</td>
-                    <td>{{ change.old }}</td>
-                    <td>{{ change.new }}</td>
-                  </tr>
-                {% endfor %}
-                {% if entry.tags_added or entry.tags_removed %}
-                  <tr>
-                    <td>tags</td>
-                    <td>
-                      {% if entry.tags_removed %}
-                        <div class="small text-muted">Removed</div>
-                        <ul class="tags">
-                  {% for tag_list in entry.tags_removed_lists %}
-                    <li class="subtitle">
-                      {% if tag_list.0 %}{{ tag_list.0 }}:{% endif %}
-                      {% for tag in tag_list.1 %}
-                        <a href="{% url 'viewer:gallery-tag-search' 'gallery-tag' tag %}">{% if tag_list.0 %}{{ tag.name }}{% else %}{{ tag }}{% endif %}</a>
-                      {% endfor %}
-                    </li>
-                  {% endfor %}
-                </ul>
-                      {% endif %}
-                    </td>
-                    <td>
-                      {% if entry.tags_added %}
-                        <div class="small text-muted">Added</div>
-                        <ul class="tags">
-                  {% for tag_list in entry.tags_added_lists %}
-                    <li class="subtitle">
-                      {% if tag_list.0 %}{{ tag_list.0 }}:{% endif %}
-                      {% for tag in tag_list.1 %}
-                        <a href="{% url 'viewer:gallery-tag-search' 'gallery-tag' tag %}">{% if tag_list.0 %}{{ tag.name }}{% else %}{{ tag }}{% endif %}</a>
-                      {% endfor %}
-                    </li>
-                  {% endfor %}
-                </ul>
-                      {% endif %}
-                    </td>
-                  </tr>
-                {% endif %}
-                </tbody>
-              </table>
+          {% for entry, field_changes in rows %}
+            <tr class="cl-entry-row">
+              <td class="cl-date-cell">
+                <div class="fw-semibold" data-dm-reltime="{{ entry.changed_at|date:'c' }}">{{ entry.changed_at|date:"Y-m-d H:i" }}</div>
+                <div class="cl-date-abs">{{ entry.changed_at|date:"DATETIME_FORMAT" }}</div>
+              </td>
+              <td>
+                <table class="table table-dm table-sm cl-diff-table mb-0">
+                  <thead>
+                    <tr>
+                      <th style="width: 14%;">Field</th>
+                      <th style="width: 43%;">Old</th>
+                      <th style="width: 43%;">New</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for change in field_changes %}
+                      <tr>
+                        <td>{{ change.field }}</td>
+                        <td class="{% if change.old != None and change.old != '' %}cl-old{% endif %}">{{ change.old }}</td>
+                        <td class="{% if change.new != None and change.new != '' %}cl-new{% endif %}">{{ change.new }}</td>
+                      </tr>
+                    {% endfor %}
+                    {% if entry.tags_added or entry.tags_removed %}
+                      <tr>
+                        <td>tags</td>
+                        <td class="{% if entry.tags_removed %}cl-old{% endif %}">
+                          {% if entry.tags_removed %}
+                            <div class="small dm-muted"><i class="fas fa-minus-circle text-danger me-1"></i>Removed</div>
+                            <div class="cl-tag-group">
+                              {% for tag_list in entry.tags_removed_lists %}
+                                {% for tag in tag_list.1 %}
+                                  <a class="cl-tag-pill cl-tag-removed" href="{% url 'viewer:gallery-tag-search' 'gallery-tag' tag %}">{% if tag_list.0 %}{{ tag_list.0 }}:{{ tag.name }}{% else %}{{ tag }}{% endif %}</a>
+                                {% endfor %}
+                              {% endfor %}
+                            </div>
+                          {% else %}
+                            <span class="dm-dim">—</span>
+                          {% endif %}
+                        </td>
+                        <td class="{% if entry.tags_added %}cl-new{% endif %}">
+                          {% if entry.tags_added %}
+                            <div class="small dm-muted"><i class="fas fa-plus-circle text-success me-1"></i>Added</div>
+                            <div class="cl-tag-group">
+                              {% for tag_list in entry.tags_added_lists %}
+                                {% for tag in tag_list.1 %}
+                                  <a class="cl-tag-pill cl-tag-added" href="{% url 'viewer:gallery-tag-search' 'gallery-tag' tag %}">{% if tag_list.0 %}{{ tag_list.0 }}:{{ tag.name }}{% else %}{{ tag }}{% endif %}</a>
+                                {% endfor %}
+                              {% endfor %}
+                            </div>
+                          {% else %}
+                            <span class="dm-dim">—</span>
+                          {% endif %}
+                        </td>
+                      </tr>
+                    {% endif %}
+                  </tbody>
+                </table>
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="2" class="dm-empty">
+                <i class="fas fa-history"></i>No changes recorded.
+              </td>
+            </tr>
+          {% endfor %}
+          <tr id="cl-filter-empty" class="d-none">
+            <td colspan="2" class="dm-empty">
+              <i class="fas fa-search"></i>No change entries on this page match your filter.
             </td>
           </tr>
-        {% empty %}
-          <tr><td colspan="2">No changes recorded.</td></tr>
-        {% endfor %}
         </tbody>
       </table>
-  <!-- Next/Prev page links  -->
-    {% if results.object_list and results.paginator.num_pages > 1 %}
-      <div>
-        <nav aria-label="Middle navigation">
-          <ul class="pagination justify-content-center">
-            <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-                <span aria-hidden="true">&laquo;</span>
-              </a>
-            </li>
-            {% if results.has_previous %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.previous_page_number %}">Previous</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
-            {% endif %}
-            <li class="page-item">
-              <div class="mid-item">Page {{ results.number }} of {{ results.paginator.num_pages }}</div>
-            </li>
-            {% if results.has_next %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.next_page_number %}">Next</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
-            {% endif %}
-            <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last">
-                <span aria-hidden="true">&raquo;</span>
-              </a>
-            </li>
-          </ul>
-        </nav>
+    </div>
+
+    {% if results.paginator.num_pages > 1 %}
+      <div class="dm-card-header border-top border-bottom-0" style="border-radius: 0 0 8px 8px;">
+        {% include "viewer/include/dm_pagination.html" with page_obj=results noun="changes" per_page_options=per_page_options per_page=per_page jump_id="bottom" %}
       </div>
     {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block afterJQ %}
+  {% load compress %}
+  {% compress js %}
+    <script src="{% static 'js/dm-pages.js' %}"></script>
+  {% endcompress %}
 {% endblock %}

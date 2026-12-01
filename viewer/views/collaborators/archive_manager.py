@@ -36,12 +36,22 @@ from viewer.models import (
     Tag,
     ArchiveGroup,
     ArchiveTag,
-    ArchiveManageEntry
+    ArchiveManageEntry,
+    SavedFilterPreset,
 )
 from viewer.utils.requests import double_check_auth
 from viewer.services import cold_storage
 from viewer.services.archive_selection import filter_archives
 from viewer.services.elasticsearch_index import ElasticsearchIndexService
+from viewer.services.filter_presets import (
+    can_create_preset,
+    can_edit_preset,
+    can_share_preset,
+    get_usable_preset,
+    merge_preset_into_querydict,
+    preset_to_json,
+    visible_presets,
+)
 from viewer.views.api.handlers.tasks import tasks_reference
 from viewer.views.archive_picker import AUTOCOMPLETE_URL_NAMES
 from viewer.views.head import (
@@ -93,7 +103,8 @@ def manage_archives(request: HttpRequest) -> HttpResponse:
         return HttpResponse(status=403)
 
     p = request.POST
-    get = request.GET
+    active_preset = get_usable_preset(request.GET.get("preset"), actual_user, SavedFilterPreset.Target.ARCHIVE)
+    get = merge_preset_into_querydict(request.GET, active_preset)
 
     title = get.get("title", "")
     tags = get.get("tags", "")
@@ -347,7 +358,12 @@ def manage_archives(request: HttpRequest) -> HttpResponse:
                     messages.success(request, message)
         elif "add_to_group" in p and actual_user.has_perm("viewer.change_archivegroup"):
             if "archive_group" in p:
-                archive_group_ids = [int(gid) for gid in p.getlist("archive_group") if str(gid).isdigit()]
+                raw_group_ids = [int(gid) for gid in p.getlist("archive_group") if str(gid).isdigit()]
+                archive_group_ids = list(
+                    ArchiveGroup.objects.filter(
+                        pk__in=raw_group_ids, group_type=ArchiveGroup.GroupType.STATIC
+                    ).values_list("pk", flat=True)
+                )
                 archive_pks = list(archives.values_list("pk", flat=True))
                 if archive_pks and archive_group_ids:
                     task = client.enqueue(
@@ -585,9 +601,9 @@ def manage_archives(request: HttpRequest) -> HttpResponse:
     else:
         form = ArchiveSearchForm(initial={"title": title, "tags": tags})
 
-    mark_form_simple = ArchiveManageEntrySimpleForm(request.GET)
-    extra_file_form_simple = ArchiveExtraFileSimpleForm(request.GET)
-    search_form = ArchiveManageSearchSimpleForm(request.GET)
+    mark_form_simple = ArchiveManageEntrySimpleForm(get)
+    extra_file_form_simple = ArchiveExtraFileSimpleForm(get)
+    search_form = ArchiveManageSearchSimpleForm(get)
 
     raw_counts = Archive.objects.aggregate(
         n_total=Count("id", filter=Q(binned=False, file_deleted=False)),
@@ -596,6 +612,9 @@ def manage_archives(request: HttpRequest) -> HttpResponse:
         n_recycled=Count("id", filter=Q(binned=True)),
     )
     archive_counts = {key.removeprefix("n_"): value for key, value in raw_counts.items()}
+
+    archive_presets = visible_presets(actual_user, SavedFilterPreset.Target.ARCHIVE)
+    preset_items = [preset_to_json(preset, actual_user) for preset in archive_presets]
 
     d: dict[str, Any] = {
         "results": results_page,
@@ -609,6 +628,12 @@ def manage_archives(request: HttpRequest) -> HttpResponse:
         "mark_form_simple": mark_form_simple,
         "extra_file_form_simple": extra_file_form_simple,
         "search_form": search_form,
+        "fg": get,
+        "active_preset": active_preset,
+        "preset_items": preset_items,
+        "can_create_presets": can_create_preset(actual_user, SavedFilterPreset.Target.ARCHIVE),
+        "can_share_presets": can_share_preset(actual_user, SavedFilterPreset.Target.ARCHIVE),
+        "can_edit_active_preset": active_preset is not None and can_edit_preset(active_preset, actual_user),
         "manga_extractor_enabled": bool(
             getattr(crawler_settings, "manga_extractor", None) and crawler_settings.manga_extractor.enable
         ),
@@ -660,7 +685,9 @@ def archive_manager(request: HttpRequest) -> HttpResponse:
                 data = json.loads(body)
                 if isinstance(data, dict) and "results" in data:
                     # For the "Archive group" filter, and the "Add to Group" action (change_archivegroup).
-                    groups_list = list(ArchiveGroup.objects.all().order_by("title").values("id", "title"))
+                    groups_list = list(
+                        ArchiveGroup.objects.all().order_by("title").values("id", "title", "group_type")
+                    )
 
                     permissions = {
                         "publish_archive": actual_user.has_perm("viewer.publish_archive"),
@@ -685,6 +712,15 @@ def archive_manager(request: HttpRequest) -> HttpResponse:
                     data["autocomplete"] = {
                         key: reverse(url_name) for key, url_name in AUTOCOMPLETE_URL_NAMES.items()
                     }
+                    active_preset = get_usable_preset(
+                        request.GET.get("preset"), actual_user, SavedFilterPreset.Target.ARCHIVE
+                    )
+                    data["presets"] = [
+                        preset_to_json(preset, actual_user)
+                        for preset in visible_presets(actual_user, SavedFilterPreset.Target.ARCHIVE)
+                    ]
+                    data["active_preset"] = preset_to_json(active_preset, actual_user) if active_preset else None
+                    data["presets_api_url"] = reverse("viewer:api-filter-presets")
 
                 new_content = json.dumps(data, ensure_ascii=False)
                 return HttpResponse(new_content, content_type="application/json; charset=utf-8")

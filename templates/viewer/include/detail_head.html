@@ -1,0 +1,22 @@
+{% load static compress %}{% comment %}
+Styles of the archive and gallery detail pages. Goes in extra_head.
+The script applies the saved view options (js/detail_pages.js) before the first paint: the classes on <html> are the
+only state, css/detail-pages.css shows and hides everything from them.
+{% endcomment %}
+{% compress css %}
+  <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  <link href="{% static 'css/detail-pages.css' %}" type="text/css" rel="stylesheet" />
+{% endcompress %}
+<script>
+  try {
+    if (localStorage.getItem('hideRegularViewer') === 'true') {
+      document.documentElement.classList.add('hide-regular-viewer');
+    }
+    if (localStorage.getItem('inlineCoverPreview') === 'true') {
+      document.documentElement.classList.add('show-inline-cover');
+    }
+    if (localStorage.getItem('showArchiveFilePath') === 'true') {
+      document.documentElement.classList.add('show-archive-filepath');
+    }
+  } catch (e) {}
+</script>

@@ -2,957 +2,559 @@
 {% load static %}
 {% load viewer_extras %}
 
-{% block extra_head %}
-  <script>
-    try {
-      if (localStorage.getItem('hideRegularViewer') === 'true') {
-        document.documentElement.classList.add('hide-regular-viewer');
-      }
-      if (localStorage.getItem('inlineCoverPreview') === 'true') {
-        document.documentElement.classList.add('show-inline-cover');
-      }
-      if (localStorage.getItem('showArchiveFilePath') === 'true') {
-        document.documentElement.classList.add('show-archive-filepath');
-      }
-    } catch (e) {}
-  </script>
-{% endblock %}
+{% block extra_head %}{% include "viewer/include/detail_head.html" %}{% endblock %}
 
 {% block title %}{{ archive.best_title }} | {{ block.super }}{% endblock %}
 
 {% block content %}
-{% if messages %}
-  {% for message in messages %}
-    <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %} alert-dismissible fade show" role="alert">
-      {{ message }}
-      <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+<div class="container-fluid py-3 dt-page">
+  <!-- Header: fixed height, see css/detail-pages.css -->
+  <div class="dm-page-header dt-header">
+    <i class="fas fa-file-archive text-info dt-header-icon" aria-hidden="true"></i>
+    <div class="dt-titles">
+      <h2 class="dt-title {{ archive|archive_title_class }}" title="{{ archive.best_title }}">{{ archive.best_title }}</h2>
+      {% if archive.title_jpn %}<div class="dt-subtitle" title="{{ archive.title_jpn }}">{{ archive.title_jpn }}</div>{% endif %}
     </div>
-  {% endfor %}
-{% endif %}
-
-<!-- Header Card: Title (Always First) -->
-<div class="card bg-dark border-secondary mb-3 shadow-sm header-card">
-  <div class="card-body p-3">
-    <div class="header-title-area">
-      <h2 class="h4 fw-bold text-white header-main-title {{ archive|archive_title_class }}{% if not archive.title_jpn %} header-main-title-multiline{% else %} text-truncate{% endif %}" title="{{ archive.best_title }}">{{ archive.best_title }}</h2>
-      {% if archive.title_jpn %}
-        <div class="header-sub-title text-truncate" title="{{ archive.title_jpn }}">{{ archive.title_jpn }}</div>
-      {% endif %}
-    </div>
-  </div>
-</div>
-
-<!-- Primary Action Toolbar (Below Title Block) -->
-<div class="card bg-dark border-secondary mb-3 shadow-sm action-toolbar-card">
-  <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-2">
-    <!-- View Online -->
-    {% if archive.crc32 %}
-      {% if user.is_staff or perms.viewer.expand_archive %}
-        {% if archive.extracted %}
-          <a class="btn btn-info btn-sm" href="{% url 'viewer:new-image-viewer' archive.pk '1' %}" id="view-online">
-            <i class="fas fa-eye me-1"></i>View online
-          </a>
-          {% if is_reducing %}
-            {% task_status active_tasks.reduce %}
-          {% else %}
-            <form method="POST" action="{% url 'viewer:archive-reduce' archive.pk %}" class="d-inline task-action"
-                  hx-post="{% url 'viewer:archive-reduce' archive.pk %}" hx-target="this" hx-swap="outerHTML">
-              {% csrf_token %}
-              <button type="submit" class="btn btn-outline-light btn-sm" id="btn-reduce-archive">
-                <i class="fas fa-compress-alt me-1"></i>Reduce archive
-              </button>
-            </form>
-          {% endif %}
-        {% elif is_extracting %}
-          {% task_status active_tasks.extract %}
-        {% else %}
-          <form method="POST" action="{% url 'viewer:archive-extract' archive.pk %}" class="d-inline task-action"
-                hx-post="{% url 'viewer:archive-extract' archive.pk %}" hx-target="this" hx-swap="outerHTML">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-outline-light btn-sm" id="btn-extract-archive">
-              <i class="fas fa-expand-alt me-1"></i>Expand archive
-            </button>
-            <button type="submit" name="resized" value="1" class="btn btn-outline-light btn-sm" id="btn-extract-resized-archive">
-              <i class="fas fa-compress-arrows-alt me-1"></i>Expand (resized)
-            </button>
-          </form>
-        {% endif %}
-      {% endif %}
-
-      <!-- Download Button Group -->
-      <div class="btn-group btn-group-sm">
-        <a class="btn btn-secondary" href="{% url 'viewer:archive-download' archive.pk %}">
-          <i class="fas fa-download me-1"></i>Download
-        </a>
-        <button type="button" class="btn btn-secondary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false">
-          <span class="visually-hidden">Toggle Download</span>
-        </button>
-        <ul class="dropdown-menu dropdown-menu-end bg-dark border-secondary">
-          <li>
-            <a class="dropdown-item text-light small" href="{% url 'viewer:archive-download' archive.pk %}?original=1">
-              <i class="fas fa-file-download me-2 text-info"></i>Download with original name
-            </a>
-          </li>
-        </ul>
-      </div>
-
-      <!-- Inspection tools -->
-      <a class="btn btn-outline-light btn-sm" href="{% url 'viewer:api' %}?archive={{ archive.pk }}">
-        <i class="fas fa-code me-1"></i>JSON
-      </a>
-      <a class="btn btn-outline-light btn-sm hash-preview" tabindex="0" role="button" data-bs-toggle="popover" data-bs-pk="{{ archive.pk }}">
-        <i class="fas fa-hashtag me-1"></i>SHA1
-      </a>
-      <a class="btn btn-outline-light btn-sm" href="{% url 'viewer:image-data-list' archive.pk %}">
-        <i class="fas fa-images me-1"></i>Image Data
-      </a>
-      {% if user.is_staff or perms.viewer.read_archive_change_log %}
-        <a class="btn btn-outline-light btn-sm" href="{% url 'viewer:archive-change-log' archive.pk %}">
-          <i class="fas fa-history me-1"></i>Change Log
-        </a>
-      {% endif %}
-      {% if perms.viewer.read_activity_logs %}
-        <a class="btn btn-outline-light btn-sm" href="{% url 'viewer:activity-event-log' %}?content_type=archive&content_id={{ archive.pk }}">
-          <i class="fas fa-stream me-1"></i>Activity Log
-        </a>
-      {% endif %}
-      {% if archive.thumbnail.name %}
-        <a class="btn btn-outline-light btn-sm img-preview" data-image-url="{{ archive.thumbnail.url }}" rel="popover">
-          <i class="fas fa-image me-1"></i>Hover for cover
-        </a>
-        <button type="button" class="btn btn-outline-light btn-sm" id="btn-toggle-inline-cover" title="Toggle inline cover preview">
-          <i class="fas fa-thumbtack me-1"></i><span class="inline-cover-btn-text"><span class="btn-text-off">Inline cover</span><span class="btn-text-on">Hide inline cover</span></span>
-        </button>
-      {% endif %}
-      {% if user.is_staff %}
-        <button type="button" class="btn btn-outline-light btn-sm" id="btn-toggle-filepath" title="Toggle file path visibility">
-          <i class="fas fa-folder me-1"></i><span class="filepath-btn-text"><span class="btn-text-off">Show File Path</span><span class="btn-text-on">Hide File Path</span></span>
-        </button>
-      {% endif %}
-      {% if user.is_authenticated %}
-        <button type="button" class="btn btn-outline-light btn-sm" id="btn-toggle-regular-viewer" title="Toggle regular viewer visibility">
-          <i class="fas fa-th-large me-1"></i><span class="regular-viewer-btn-text"><span class="btn-text-off">Hide Regular Viewer</span><span class="btn-text-on">Show Regular Viewer</span></span>
-        </button>
-        {% if user_archive_preferences.favorite_group == 0 %}
-          <form method="POST" action="{% url 'viewer:user-archive-preferences' archive.pk 'favorite' %}" class="d-inline">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-outline-warning btn-sm">
-              <i class="far fa-star me-1"></i>Favorite
-            </button>
-          </form>
-        {% else %}
-          <form method="POST" action="{% url 'viewer:user-archive-preferences' archive.pk 'unfavorite' %}" class="d-inline">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-warning btn-sm">
-              <i class="fas fa-star me-1"></i>Unfavorite
-            </button>
-          </form>
-        {% endif %}
-      {% endif %}
-    {% endif %}
-
-    <!-- Edit and Manage collapsible buttons -->
-    <div class="ms-auto d-flex align-items-center gap-1">
-      {% if edit_form %}
-        <button class="btn btn-outline-light btn-sm collapse-icon" id="edit-archive" data-bs-toggle="collapse"
-                data-bs-target="#change-archive-form" name="edit-archive" type="button" aria-label="toggle edit archive">
-          <i class="fas fa-edit me-1"></i>Edit <i class="fas fa-chevron-down ms-1"></i>
-        </button>
-      {% endif %}
-      {% if user.is_staff or perms.viewer.mark_archive %}
-        <button class="btn {% if manage_entries_count %}btn-success{% else %}btn-outline-light{% endif %} btn-sm collapse-icon"
-                id="manage-archive" data-bs-toggle="collapse" data-bs-target="#manage-archive-form" name="manage-archive"
-                type="button" aria-label="toggle manage archive">
-          <i class="fas fa-bookmark me-1"></i>Manage
-          {% if manage_entries_count %}<span class="badge bg-dark ms-1">{{ manage_entries_count }}</span>{% endif %}
-          <i class="fas fa-chevron-down ms-1"></i>
-        </button>
-      {% endif %}
-    </div>
-  </div>
-</div>
-
-<!-- Tools Row (if authenticated, placed in fixed position right below actions) -->
-{% if user.is_authenticated %}
-<div class="card bg-dark border-secondary mb-3 shadow-sm tools-toolbar-card">
-  <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-1">
-    <span class="card-field-title me-2"><i class="fas fa-tools me-1"></i>Tools:</span>
-
-    {% if perms.viewer.recycle_archive %}
-      {% if archive.is_recycled %}
-        <a class="btn btn-sm btn-outline-success open-modal"
-           data-popup-url="{% url 'viewer:archive-tool-reason' archive.pk 'unrecycle' %}?inline=1"
-           href="{% url 'viewer:archive-tool-reason' archive.pk 'unrecycle' %}" role="button">
-          <i class="fas fa-trash-restore me-1"></i>Unrecycle
-        </a>
+    {# The main action for everyone, so it's here and not with the other tools #}
+    <div class="btn-group dt-download">
+      {% if archive.crc32 %}
+        <a class="btn dt-btn dt-primary" href="{% url 'viewer:archive-download' archive.pk %}"><i class="fas fa-fw fa-download"></i>Download</a>
       {% else %}
-        <a class="btn btn-sm btn-outline-danger open-modal"
-           data-popup-url="{% url 'viewer:archive-tool-reason' archive.pk 'recycle' %}?inline=1"
-           href="{% url 'viewer:archive-tool-reason' archive.pk 'recycle' %}" role="button">
-          <i class="fas fa-trash me-1"></i>Recycle
-        </a>
+        <button type="button" class="btn dt-btn dt-primary" disabled title="The file is still being downloaded or processed"><i class="fas fa-fw fa-download"></i>Download</button>
       {% endif %}
-    {% endif %}
-
-    {% if user.is_staff %}
-      {% if active_tasks.recalc_info %}
-        {% task_status active_tasks.recalc_info %}
-      {% else %}
-        <form method="POST" action="{% url 'viewer:archive-recalc-info' archive.pk %}" class="d-inline task-action"
-              hx-post="{% url 'viewer:archive-recalc-info' archive.pk %}" hx-target="this" hx-swap="outerHTML">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-sm btn-outline-light">
-            <i class="fas fa-calculator me-1"></i>Recalc
-          </button>
-        </form>
-      {% endif %}
-    {% endif %}
-
-    {% if manga_extractor_enabled %}
-      {% if user.is_staff or perms.viewer.extract_contextual_info %}
-        {% if is_extracting_context %}
-          {% task_status active_tasks.extract_context %}
-        {% else %}
-          <form method="POST" action="{% url 'viewer:archive-extract-context' archive.pk %}" class="d-inline task-action"
-                hx-post="{% url 'viewer:archive-extract-context' archive.pk %}" hx-target="this" hx-swap="outerHTML">
-            {% csrf_token %}
-            <div class="btn-group btn-group-sm">
-              <button type="submit" class="btn btn-outline-info" id="btn-extract-context">
-                <i class="fas fa-microscope me-1"></i>Extract Context
-              </button>
-              {% if manga_extractor_profiles %}
-                <button type="button" class="btn btn-outline-info dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false">
-                  <span class="visually-hidden">Toggle Extract Profiles</span>
-                </button>
-                <ul class="dropdown-menu dropdown-menu-end bg-dark border-secondary">
-                  {% for p_key, p_label in manga_extractor_profiles.items %}
-                    <li>
-                      <button type="submit" name="profile" value="{{ p_key }}" class="dropdown-item text-light small{% if p_key == manga_extractor_default_profile %} active{% endif %}">
-                        <i class="fas fa-sliders-h me-2 text-info"></i>{{ p_label }}{% if p_key == manga_extractor_default_profile %} <span class="badge bg-secondary ms-1">default</span>{% endif %}
-                      </button>
-                    </li>
-                  {% endfor %}
-                </ul>
-              {% endif %}
-            </div>
-          </form>
-        {% endif %}
-      {% endif %}
-    {% endif %}
-
-    {% if perms.viewer.mark_similar_archive %}
-      {% if active_tasks.mark_similar %}
-        {% task_status active_tasks.mark_similar %}
-      {% else %}
-        <form method="POST" action="{% url 'viewer:archive-mark-similar' archive.pk %}" class="d-inline task-action"
-              hx-post="{% url 'viewer:archive-mark-similar' archive.pk %}" hx-target="this" hx-swap="outerHTML">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-sm btn-outline-light">
-            <i class="fas fa-equals me-1"></i>Mark similar
-          </button>
-          <button type="submit" name="use-recycled" value="1" class="btn btn-sm btn-outline-light">
-            <i class="fas fa-recycle me-1"></i>Mark similar (incl. recycled)
-          </button>
-        </form>
-      {% endif %}
-    {% endif %}
-
-    {% if perms.viewer.update_metadata %}
-      <form method="POST" action="{% url 'viewer:archive-recall-api' archive.pk %}" class="d-inline task-action"
-            hx-post="{% url 'viewer:archive-recall-api' archive.pk %}" hx-target="this" hx-swap="outerHTML">
-        {% csrf_token %}
-        <button type="submit" class="btn btn-sm btn-outline-light">
-          <i class="fas fa-sync-alt me-1"></i>Recall API
-        </button>
-      </form>
-    {% endif %}
-
-    {% if perms.viewer.publish_archive %}
-      {% if active_tasks.calc_sha1 %}
-        {% task_status active_tasks.calc_sha1 %}
-      {% else %}
-        <form method="POST" action="{% url 'viewer:archive-calc-imgs-sha1' archive.pk %}" class="d-inline task-action"
-              hx-post="{% url 'viewer:archive-calc-imgs-sha1' archive.pk %}" hx-target="this" hx-swap="outerHTML">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-sm btn-outline-light">
-            <i class="fas fa-fingerprint me-1"></i>Calc SHA1
-          </button>
-        </form>
-      {% endif %}
-      {% if archive.public %}
-        <form method="POST" action="{% url 'viewer:archive-private' archive.pk %}" class="d-inline">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-sm btn-outline-warning">
-            <i class="fas fa-lock me-1"></i>Set Private
-          </button>
-        </form>
-      {% elif is_publishing %}
-        {% task_status active_tasks.publish %}
-      {% else %}
-        <form method="POST" action="{% url 'viewer:archive-public' archive.pk %}" class="d-inline task-action"
-              hx-post="{% url 'viewer:archive-public' archive.pk %}" hx-target="this" hx-swap="outerHTML">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-sm btn-outline-success">
-            <i class="fas fa-lock-open me-1"></i>Set Public
-          </button>
-        </form>
-      {% endif %}
-    {% endif %}
-
-    {# Status of the tasks started from the "More Tools" dropdown #}
-    <span class="task-tray" id="tools-task-tray">{% if active_tasks.convert %}{% task_status active_tasks.convert %}{% endif %}</span>
-
-    {% if perms.viewer.modify_archive_tools or user.is_staff %}
-    <div class="dropdown">
-      <button class="btn btn-sm btn-outline-light dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
-        <i class="fas fa-ellipsis-h me-1"></i>More Tools
+      <button type="button" class="btn dt-btn dt-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false"{% if not archive.crc32 %} disabled{% endif %}>
+        <span class="visually-hidden">More download options</span>
       </button>
-      <ul class="dropdown-menu dropdown-menu-end bg-dark border-secondary shadow">
-        {% if perms.viewer.modify_archive_tools %}
-          <li>
-            <a class="dropdown-item text-light small open-modal"
-               data-popup-url="{% url 'viewer:archive-clone-plus' archive.pk %}?inline=1"
-               href="{% url 'viewer:archive-clone-plus' archive.pk %}">
-              <i class="fas fa-clone me-2 text-info"></i>Clone +
-            </a>
-          </li>
-          <li>
-            <a class="dropdown-item text-light small open-modal"
-               data-popup-url="{% url 'viewer:archive-split' archive.pk %}?inline=1"
-               href="{% url 'viewer:archive-split' archive.pk %}">
-              <i class="fas fa-cut me-2 text-warning"></i>Split
-            </a>
-          </li>
-        {% endif %}
-        {% if user.is_staff %}
-          {% if perms.viewer.modify_archive_tools %}<li><hr class="dropdown-divider border-secondary"></li>{% endif %}
-          <li class="task-action">
-            <form method="POST" action="{% url 'viewer:check-convert-type' archive.pk %}"
-                  hx-post="{% url 'viewer:check-convert-type' archive.pk %}" hx-target="#tools-task-tray" hx-swap="innerHTML">
-              {% csrf_token %}
-              <button type="submit" class="dropdown-item text-light small">
-                <i class="fas fa-file-archive me-2 text-primary"></i>Convert zip
-              </button>
-            </form>
-          </li>
-          <li class="task-action">
-            <form method="POST" action="{% url 'viewer:archive-rematch' archive.pk %}"
-                  hx-post="{% url 'viewer:archive-rematch' archive.pk %}" hx-target="#tools-task-tray" hx-swap="innerHTML">
-              {% csrf_token %}
-              <button type="submit" class="dropdown-item text-light small">
-                <i class="fas fa-link me-2 text-info"></i>Rematch
-              </button>
-            </form>
-          </li>
-        {% endif %}
+      <ul class="dropdown-menu dropdown-menu-end dt-menu">
+        <li>
+          <a class="dropdown-item" href="{% url 'viewer:archive-download' archive.pk %}?original=1"><i class="fas fa-fw fa-file-download"></i>Download with original name</a>
+        </li>
       </ul>
     </div>
-    {% endif %}
-    {% if user.is_staff %}
-      <a class="btn btn-sm btn-outline-danger open-modal" href="{% url 'viewer:archive-delete' archive.pk %}"
-         data-popup-url="{% url 'viewer:archive-delete' archive.pk %}?inline=1" role="button">
-        <i class="fas fa-trash-alt me-1"></i>Delete
-      </a>
-      {% if archive.gallery %}
-        <form method="POST" action="{% url 'viewer:gallery-tool' archive.gallery.pk 'toggle-hidden' %}" class="d-inline">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-sm btn-outline-light">
-            <i class="fas fa-eye-slash me-1"></i>{% if archive.gallery.hidden %}Open Gallery{% else %}Hide Gallery{% endif %}
-          </button>
-        </form>
+  </div>
+
+  <div class="dt-body">
+    <div class="dt-content">
+      {% include "viewer/include/dm_messages.html" %}
+      {% if user.is_authenticated and not archive.crc32 %}
+        <div class="alert alert-warning py-2" role="alert">
+          <i class="fas fa-exclamation-triangle me-2"></i>The file is still being downloaded or processed: the tools that need it are disabled until it completes.
+        </div>
       {% endif %}
-      <a class="btn btn-sm btn-outline-light ms-auto" href="{% url 'admin:viewer_archive_change' archive.pk %}">
-        <i class="fas fa-cog me-1"></i>Admin
-      </a>
-    {% endif %}
-  </div>
-</div>
-{% endif %}
 
-<!-- View Mode Switcher (if authenticated & extracted) -->
-{% if user.is_authenticated and archive.extracted %}
-<div class="card bg-dark border-secondary mb-3 shadow-sm" id="view-mode-card">
-  <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-2">
-    <span class="card-field-title me-1"><i class="fas fa-th-large me-1"></i>View Mode:</span>
-    <div class="btn-group btn-group-sm" role="group">
-      <a class="btn {% if view == 'cover' %}btn-primary active{% else %}btn-outline-light{% endif %}" href="?{% url_replace 'view' 'cover' %}">Cover</a>
-      <a class="btn {% if view == 'thumbnails' %}btn-primary active{% else %}btn-outline-light{% endif %}" href="?{% url_replace 'view' 'thumbnails' %}">Thumbnails</a>
-      <a class="btn {% if view == 'full' %}btn-primary active{% else %}btn-outline-light{% endif %}" href="?{% url_replace 'view' 'full' %}">Full</a>
-      <a class="btn {% if view == 'single' %}btn-primary active{% else %}btn-outline-light{% endif %}" href="?{% url_replace 'view' 'single' %}">Single</a>
-    </div>
-  </div>
-</div>
-{% endif %}
+      {% if edit_form %}
+        {% include 'viewer/include/archive_edit.html' %}
+      {% endif %}
+      {% if perms.viewer.mark_archive %}
+        {% include 'viewer/include/archive_manage.html' %}
+      {% endif %}
 
-<!-- Collapsible Forms -->
-{% if edit_form %}
-  {% include 'viewer/include/archive_edit.html' %}
-{% endif %}
-
-{% if perms.viewer.mark_archive %}
-  {% include 'viewer/include/archive_manage.html' %}
-{% endif %}
-
-<!-- Main Content Grid -->
-<div class="row g-3 mb-3">
-  <!-- Left / Main Area -->
-  <div class="col-12" id="archive-main-col">
-    <div class="unified-panel mb-3 shadow-sm">
-      <!-- Top Section: File & Archive Details (Left) + Tags (Right) -->
-      <div class="row g-0">
-        <!-- File & Archive Details -->
-        <div class="col-xxl-3 col-xl-4 col-lg-5 col-12 unified-border-end">
-          <div class="unified-panel-header">
-            <span class="card-field-title"><i class="fas fa-file-alt me-1"></i>File & Archive Details</span>
-          </div>
-          <div class="table-responsive">
-            <table class="data-table">
-              <tbody>
-                {% if user.is_staff %}
-                <tr id="archive-filepath-row" class="d-none">
-                  <th>File Path</th>
-                  <td class="font-monospace small text-break">{{ archive.zipped|default:'No file in filesystem' }}</td>
-                </tr>
-                {% endif %}
-                <tr>
-                  <th>Image Count</th>
-                  <td>{{ archive.filecount }}</td>
-                </tr>
-                <tr>
-                  <th>Total Image Size</th>
-                  <td>{{ archive.filesize|filesizeformat }}, {{ archive.filesize }}</td>
-                </tr>
-                {% if file_entry_total %}
-                <tr>
-                  <th>Non-Images Size</th>
-                  <td>
-                    {{ file_entry_total|filesizeformat }}, {{ file_entry_total }}
-                    <a class="btn btn-sm btn-outline-info other-preview ms-2 py-0 px-2" tabindex="0" role="button"
-                       data-bs-toggle="popover" data-bs-pk="{{ archive.pk }}">
-                      <i class="fas fa-list me-1"></i>Details
-                    </a>
-                  </td>
-                </tr>
-                {% endif %}
-                <tr>
-                  <th>CRC32</th>
-                  <td class="font-monospace">{{ archive.crc32|default:"None" }}</td>
-                </tr>
-                <tr>
-                  <th>Source Type</th>
-                  <td>
-                    <a href="{% url 'viewer:archive-search' %}?source_type={{ archive.source_type }}" class="text-decoration-none text-info">
-                      {{ archive.source_type }}
-                    </a>
-                  </td>
-                </tr>
-                <tr>
-                  <th>Reason</th>
-                  <td>
-                    <a href="{% url 'viewer:archive-search' %}?reason={{ archive.reason }}" class="text-decoration-none text-info">
-                      {{ archive.reason }}
-                    </a>
-                  </td>
-                </tr>
-                {% if user.is_authenticated and archive.details %}
-                <tr>
-                  <th>Details</th>
-                  <td>{{ archive.details|linebreaksbr|urlize_all_rel }}</td>
-                </tr>
-                {% endif %}
-                <tr>
-                  {% if user.is_authenticated %}
-                    <th>Added to Backup</th>
-                    <td>{{ archive.create_date|date:"DATETIME_FORMAT" }}</td>
-                  {% else %}
-                    <th>Available in Backup</th>
-                    <td>{{ archive.public_date|date:"DATETIME_FORMAT" }}</td>
+      <div class="dt-layout">
+        <div class="dt-main">
+          <div class="dt-columns">
+            <div>
+              <!-- Tags -->
+              <div class="dm-card">
+                <div class="dm-card-header"><i class="fas fa-tags text-info me-1"></i>Tags</div>
+                <div class="dt-tags">
+                  {% if tag_count %}
+                    {% include "viewer/include/detail_tags.html" with tag_lists=archive.gallery_tag_lists url_name="viewer:archive-tag-search" url_mode="tag" %}
                   {% endif %}
-                </tr>
-                {% if user.is_authenticated %}
-                <tr>
-                  <th>Published</th>
-                  <td>{{ archive.public|boolean_badge:"Published,Private" }}</td>
-                </tr>
-                {% if archive.public_date %}
-                <tr>
-                  <th>Published Date</th>
-                  <td>{{ archive.public_date|date:"DATETIME_FORMAT" }}</td>
-                </tr>
-                {% endif %}
-                {% endif %}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- Tags (Right) -->
-        <div class="col-xxl-9 col-xl-8 col-lg-7 col-12">
-          <div class="unified-panel-header">
-            <span class="card-field-title"><i class="fas fa-tags me-1"></i>Tags</span>
-          </div>
-          <div class="p-3">
-            <!-- Gallery Tags -->
-            {% if tag_count %}
-              <div class="mb-2">
-                {% for tag_list in archive.gallery_tag_lists %}
-                <div class="tag-group-row">
-                  <span class="card-field-title text-capitalize tag-group-label">
-                    {% if tag_list.0 %}{{ tag_list.0 }}:{% else %}misc:{% endif %}
-                  </span>
-                  <div class="tag-group-items">
-                    {% for tag in tag_list.1 %}
-                      <a href="{% url 'viewer:archive-tag-search' 'tag' tag %}" class="tag-badge">
-                        {% if tag_list.0 %}{{ tag.name }}{% else %}{{ tag }}{% endif %}
-                      </a>
-                    {% endfor %}
-                  </div>
+                  {% if custom_tag_count %}
+                    <div class="{% if tag_count %}dt-custom-tags{% endif %}">
+                      <div class="dm-lbl text-warning mb-2"><i class="fas fa-user-tag me-1"></i>Custom tags</div>
+                      {% include "viewer/include/detail_tags.html" with tag_lists=archive.custom_tag_lists url_name="viewer:archive-tag-search" url_mode="tag" %}
+                    </div>
+                  {% endif %}
+                  {% if not tag_count and not custom_tag_count %}
+                    <span class="dm-muted">No tags available</span>
+                  {% endif %}
                 </div>
-                {% endfor %}
               </div>
-            {% endif %}
 
-            <!-- Custom Tags -->
-            {% if custom_tag_count %}
-              <div class="{% if tag_count %}mt-3 pt-2 border-top border-secondary{% endif %}">
-                <div class="card-field-title mb-2 text-warning"><i class="fas fa-user-tag me-1"></i>Custom Tags</div>
-                {% for tag_list in archive.custom_tag_lists %}
-                <div class="tag-group-row">
-                  <span class="card-field-title text-capitalize tag-group-label">
-                    {% if tag_list.0 %}{{ tag_list.0 }}:{% else %}misc:{% endif %}
-                  </span>
-                  <div class="tag-group-items">
-                    {% for tag in tag_list.1 %}
-                      <a href="{% url 'viewer:archive-tag-search' 'tag' tag %}" class="tag-badge border-warning">
-                        {% if tag_list.0 %}{{ tag.name }}{% else %}{{ tag }}{% endif %}
-                      </a>
-                    {% endfor %}
-                  </div>
-                </div>
-                {% endfor %}
-              </div>
-            {% endif %}
-
-            {% if not tag_count and not custom_tag_count %}
-              <span class="text-secondary fst-italic">No tags available</span>
-            {% endif %}
-          </div>
-        </div>
-      </div>
-
-      <hr class="unified-divider">
-
-      <!-- Below Section: Gallery & Source Metadata + Image Statistics + Private Information -->
-      <div class="row g-0">
-        <!-- Gallery & Source Metadata -->
-        <div class="col-12 col-lg{% if archive_statistics or perms.viewer.archive_internal_info or gallery_provider_data %} unified-border-end{% endif %}">
-          <div class="unified-panel-header">
-            <span class="card-field-title"><i class="fas fa-book me-1"></i>Gallery & Source Metadata</span>
-          </div>
-          <div class="table-responsive">
-            <table class="data-table">
-              <tbody>
-                {% if archive.gallery %}
-                <tr>
-                  <th>Linked Gallery</th>
-                  <td>
-                    <a href="{% url 'viewer:gallery' archive.gallery_id %}" class="fw-semibold text-decoration-none text-info">
-                      <i class="fas fa-external-link-alt me-1"></i>{{ archive.gallery.best_title }}
-                    </a>
-                  </td>
-                </tr>
-                <tr>
-                  <th>Source Link</th>
-                  <td>{{ archive.get_link|urlize_all_rel }}</td>
-                </tr>
-                {% if archive.gallery.comment %}
-                <tr>
-                  <th>Description</th>
-                  <td class="text-light">{{ archive.gallery.comment }}</td>
-                </tr>
-                {% endif %}
-                <tr>
-                  <th>Posted Date</th>
-                  <td>{{ archive.gallery.posted|date:"DATETIME_FORMAT" }}</td>
-                </tr>
-                <tr>
-                  <th>Category</th>
-                  <td>
-                    <a href="{% url 'viewer:archive-search' %}?category={{ archive.gallery.category }}" class="badge bg-primary text-decoration-none">
-                      {{ archive.gallery.category }}
-                    </a>
-                  </td>
-                </tr>
-                <tr>
-                  <th>Uploader</th>
-                  <td>
-                    <a href="{% url 'viewer:archive-search' %}?uploader={{ archive.gallery.uploader }}" class="text-decoration-none text-info">
-                      {{ archive.gallery.uploader }}
-                    </a>
-                  </td>
-                </tr>
-                {% else %}
-                <tr>
-                  <th>Linked Gallery</th>
-                  <td class="text-secondary fst-italic">No associated gallery</td>
-                </tr>
-                {% endif %}
-
-                <tr>
-                  <th>Alternative Sources</th>
-                  <td>
-                    <div class="d-flex flex-wrap gap-1">
+              <!-- Gallery and sources -->
+              <div class="dm-card">
+                <div class="dm-card-header"><i class="fas fa-book text-info me-1"></i>Gallery and sources</div>
+                <ul class="dm-kv dt-kv-left">
+                  {% if archive.gallery %}
+                    <li>
+                      <span class="dm-kv-key">Linked gallery</span>
+                      <a class="dm-kv-val fw-semibold" href="{% url 'viewer:gallery' archive.gallery_id %}">{{ archive.gallery.best_title }}</a>
+                    </li>
+                    <li><span class="dm-kv-key">Source link</span><span class="dm-kv-val">{{ archive.get_link|urlize_all_rel }}</span></li>
+                    <li><span class="dm-kv-key">Posted date</span><span class="dm-kv-val">{{ archive.gallery.posted|date:"DATETIME_FORMAT" }}</span></li>
+                    <li><span class="dm-kv-key">Category</span><span class="dm-kv-val"><a href="{% url 'viewer:archive-search' %}?category={{ archive.gallery.category|default:""|urlencode }}">{{ archive.gallery.category|default:"" }}</a></span></li>
+                    <li><span class="dm-kv-key">Uploader</span><span class="dm-kv-val"><a href="{% url 'viewer:archive-search' %}?uploader={{ archive.gallery.uploader|default:""|urlencode }}">{{ archive.gallery.uploader|default:"" }}</a></span></li>
+                    {% if archive.gallery.comment %}
+                      <li>
+                        <span class="dm-kv-key">Description</span>
+                        <span class="dm-kv-val">{{ archive.gallery.comment|linebreaksbr }}</span>
+                      </li>
+                    {% endif %}
+                  {% else %}
+                    <li><span class="dm-kv-key">Linked gallery</span><span class="dm-kv-val"><span class="badge dm-badge-outline text-warning">Unmatched</span></span></li>
+                  {% endif %}
+                  <li>
+                    <span class="dm-kv-key">Alternative sources</span>
+                    <span class="dm-kv-val dt-tag-list">
                       {% for alternative_gallery in archive.alternative_sources.eligible_for_use %}
                         {% if user.is_authenticated or alternative_gallery.public %}
-                          <a href="{% url 'viewer:gallery' alternative_gallery.pk %}" class="badge bg-secondary text-decoration-none py-1 px-2">
-                            {{ alternative_gallery.best_title }}
-                          </a>
+                          <a class="dm-chip dm-chip-link" href="{% url 'viewer:gallery' alternative_gallery.pk %}">{{ alternative_gallery.best_title }}</a>
                         {% endif %}
                       {% empty %}
-                        <span class="text-secondary small fst-italic">None</span>
+                        <span class="dm-muted">None</span>
                       {% endfor %}
-                    </div>
-                  </td>
-                </tr>
-
-                <tr>
-                  <th>Groups</th>
-                  <td>
-                    <div class="d-flex flex-wrap gap-1">
+                    </span>
+                  </li>
+                  <li>
+                    <span class="dm-kv-key">Groups</span>
+                    <span class="dm-kv-val dt-tag-list">
                       {% for archive_group in archive.archive_groups.all %}
                         {% if user.is_authenticated or archive_group.public %}
-                          <a href="{% url 'viewer:archive-group' archive_group.title_slug %}" class="badge bg-dark border border-secondary text-light text-decoration-none py-1 px-2">
-                            {{ archive_group.title }}
-                          </a>
+                          <a class="dm-chip dm-chip-link" href="{% url 'viewer:archive-group' archive_group.title_slug %}">{{ archive_group.title }}</a>
                         {% endif %}
                       {% empty %}
-                        <span class="text-secondary small fst-italic">None</span>
+                        <span class="dm-muted">None</span>
                       {% endfor %}
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
+                    </span>
+                  </li>
+                </ul>
+              </div>
 
-        <!-- Image Statistics (if present) -->
-        {% if archive_statistics %}
-        <div class="col-xxl-2 col-xl-2 col-lg-3 col-md-6 col-12{% if perms.viewer.archive_internal_info or gallery_provider_data %} unified-border-end-md{% endif %}">
-          <div class="unified-panel-header">
-            <span class="card-field-title"><i class="fas fa-chart-bar me-1"></i>Image Statistics</span>
-          </div>
-          <div class="table-responsive">
-            <table class="data-table data-table-compact">
-              <tbody>
-                <tr>
-                  <th>Average File Size</th>
-                  <td>{{ archive_statistics.filesize_average|filesizeformat }}</td>
-                </tr>
-                <tr>
-                  <th>Average Height</th>
-                  <td{% if archive_statistics.height_stddev == 0 %} class="acc-total" {% endif %}>
-                    {{ archive_statistics.height_average|floatformat:1 }}px <span class="text-light opacity-75 small">(std: {{ archive_statistics.height_stddev|floatformat:1 }})</span>
-                  </td>
-                </tr>
-                <tr>
-                  <th>Average Width</th>
-                  <td{% if archive_statistics.width_stddev == 0 %} class="acc-total" {% endif %}>
-                    {{ archive_statistics.width_average|floatformat:1 }}px <span class="text-light opacity-75 small">(std: {{ archive_statistics.width_stddev|floatformat:1 }})</span>
-                  </td>
-                </tr>
-                <tr>
-                  <th>Most Common Dimensions</th>
-                  <td>{{ archive_statistics.width_mode }} &times; {{ archive_statistics.height_mode }} px</td>
-                </tr>
-                <tr>
-                  <th>Image Mode</th>
-                  <td>{{ archive_statistics.image_mode_mode|default:"N/A" }}</td>
-                </tr>
-                <tr>
-                  <th>File Type</th>
-                  <td{% if archive_statistics.file_type_match == 1 %} class="acc-total" {% endif %}>
-                    {{ archive_statistics.file_type_mode|default:"N/A" }}
-                  </td>
-                </tr>
-                <tr>
-                  <th>Orientation</th>
-                  <td>
-                    {% if archive_statistics.is_horizontal_mode %}
-                      <span class="badge bg-secondary"><i class="fas fa-arrows-alt-h me-1"></i>Horizontal</span>
-                    {% else %}
-                      <span class="badge bg-secondary"><i class="fas fa-arrows-alt-v me-1"></i>Vertical</span>
-                    {% endif %}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-        {% endif %}
-
-        <!-- Private Information (if permitted) -->
-        {% if perms.viewer.archive_internal_info %}
-        <div class="col-xxl-2 col-xl-2 col-lg-3 col-md-6 col-12{% if gallery_provider_data %} unified-border-end-md{% endif %}">
-          <div class="unified-panel-header">
-            <span class="card-field-title"><i class="fas fa-user-shield me-1"></i>Private Information</span>
-          </div>
-          <div class="table-responsive">
-            <table class="data-table data-table-compact">
-              <tbody>
-                <tr>
-                  <th>Added By</th>
-                  <td>{% if archive.user.pk == 1 %}ServiceAccount{% else %}{{ archive.user }}{% endif %}</td>
-                </tr>
-                <tr>
-                  <th>Added Origin</th>
-                  <td>{{ archive.get_origin_display }}</td>
-                </tr>
-                <tr>
-                  <th>Recycle Bin</th>
-                  <td>
-                    {% if archive.is_recycled %}
-                      <span class="badge bg-danger"><i class="fas fa-trash me-1"></i>In Recycle Bin</span>
-                    {% else %}
-                      <span class="badge bg-success">No</span>
-                    {% endif %}
-                  </td>
-                </tr>
-                {% if archive.is_recycled %}
-                <tr>
-                  <th>Recycle Details</th>
-                  <td class="small">
-                    <div><span class="card-field-title">Reason:</span> {{ archive.recycle_entry.reason|default:"Not set" }}</div>
-                    <div><span class="card-field-title">User:</span> {{ archive.recycle_entry.user }}</div>
-                    <div><span class="card-field-title">Date:</span> {{ archive.recycle_entry.date_deleted|date:"DATETIME_FORMAT" }}</div>
-                  </td>
-                </tr>
-                {% endif %}
-                <tr>
-                  <th>Is File Deleted?</th>
-                  <td>{{ archive.is_file_deleted|boolean_badge:"Deleted,Exists,danger" }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-        {% endif %}
-
-        <!-- Provider Extra Metadata (if present) -->
-        {% if gallery_provider_data %}
-        <div class="col-xxl-2 col-xl-3 col-lg-3 col-md-6 col-12{% if user.is_authenticated and archive_contextual_properties %} unified-border-end-md{% endif %}">
-          <div class="unified-panel-header">
-            <span class="card-field-title"><i class="fas fa-server me-1"></i>Provider Extra Metadata</span>
-          </div>
-          <div class="table-responsive">
-            <table class="data-table">
-              <tbody>
-                {% for provider_data in gallery_provider_data %}
-                <tr>
-                  <th>{{ provider_data.name|capfirst }}</th>
-                  <td>{{ provider_data.value|urlize_all_rel }}</td>
-                </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        </div>
-        {% endif %}
-
-        {% if user.is_authenticated and archive_contextual_properties %}
-        <!-- Contextual Metrics (manga-extractor, if present) -->
-        <div class="col-xxl-2 col-xl-3 col-lg-3 col-md-6 col-12">
-          <div class="unified-panel-header">
-            <span class="card-field-title"><i class="fas fa-microscope me-1"></i>Contextual Metrics</span>
-          </div>
-          <div class="table-responsive">
-            <table class="data-table data-table-compact">
-              <tbody>
-                {% for prop in archive_contextual_properties %}
-                <tr>
-                  <th>{{ prop.name }}</th>
-                  <td class="text-break">{{ prop.value }}</td>
-                </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        </div>
-        {% endif %}
-      </div>
-    </div>
-  </div>
-
-  <!-- Inline Cover Column (hidden by default) -->
-  {% if archive.thumbnail.name %}
-  <div class="col-lg-4 col-xl-3 d-none" id="inline-cover-container">
-    <div class="card bg-dark border-secondary shadow-sm text-center">
-      <div class="card-header bg-dark border-secondary py-2 text-start">
-        <span class="card-field-title"><i class="fas fa-image me-1"></i>Cover Preview</span>
-      </div>
-      <div class="card-body p-3 d-flex flex-column align-items-center justify-content-center">
-        <img src="{{ archive.thumbnail.url }}" alt="{{ archive.best_title }}" class="img-fluid rounded border border-secondary mb-2" style="max-height: 420px; object-fit: contain;">
-        <a class="btn btn-sm btn-outline-info img-preview mt-1 w-100" data-image-url="{{ archive.thumbnail.url }}" rel="popover">
-          <i class="fas fa-search-plus me-1"></i>Hover for large cover
-        </a>
-      </div>
-    </div>
-  </div>
-  {% endif %}
-</div>
-
-<!-- Manage Marks Cards -->
-{% if manage_entries %}
-<div class="card bg-dark border-secondary mb-3 shadow-sm">
-  <div class="card-header bg-dark border-secondary py-2">
-    <span class="card-field-title"><i class="fas fa-bookmark me-1"></i>Management Marks</span>
-  </div>
-  <div class="card-body p-3">
-    <div class="row g-3">
-      {% for archive_manage_instance in manage_entries %}
-      <div class="col-xxl-3 col-md-6 col-sm-12">
-        <div class="card bg-dark border-secondary h-100{% if perms.viewer.edit_system_marks and not archive_manage_instance.is_indexed %} disabled-card{% endif %}">
-          <div class="card-header bg-secondary bg-opacity-25 border-secondary text-light py-1 px-2 small">
-            <div class="d-flex justify-content-between align-items-center">
-              <span class="text-light fw-medium">by: {% if not archive_manage_instance.mark_user or archive_manage_instance.mark_user.pk == 1 %}ServiceAccount{% else %}{{ archive_manage_instance.mark_user }}{% endif %}</span>
-              <span class="badge bg-secondary">{{ archive_manage_instance.mark_priority|floatformat:2 }}</span>
+              <!-- Provider extra metadata -->
+              {% if gallery_provider_data %}
+                <div class="dm-card">
+                  <div class="dm-card-header"><i class="fas fa-server text-info me-1"></i>Provider extra metadata</div>
+                  <ul class="dm-kv dt-kv-left">
+                    {% for provider_data in gallery_provider_data %}
+                      <li><span class="dm-kv-key">{{ provider_data.name|capfirst }}</span><span class="dm-kv-val">{{ provider_data.value|urlize_all_rel }}</span></li>
+                    {% endfor %}
+                  </ul>
+                </div>
+              {% endif %}
             </div>
-            <div class="text-light opacity-75" style="font-size: 0.78rem;">{{ archive_manage_instance.mark_date|date:"y-m-d H:i:s" }}</div>
-          </div>
-          <div class="card-body mark-height p-2">
-            <h6 class="card-title fw-bold text-info mb-1">{{ archive_manage_instance.mark_reason }}</h6>
-            <div class="card-text small text-light">{{ archive_manage_instance.mark_comment|urlize_all_rel|convert_special_urls|linebreaks }}</div>
-            {% if archive_manage_instance.mark_extra %}
-              <div class="card-text small text-light opacity-75 font-monospace mt-1">{{ archive_manage_instance.mark_extra }}</div>
-            {% endif %}
-          </div>
-          <div class="card-footer bg-dark border-secondary py-1 px-2">
-            <div class="d-flex justify-content-end gap-1">
-              <a class="btn btn-sm btn-outline-light py-0 px-2" role="button" onclick="toggleHeight(this);">Expand</a>
-              {% if perms.viewer.edit_system_marks %}
-                {% if not archive_manage_instance.mark_user or archive_manage_instance.mark_user.pk == 1 %}
-                  {% if archive_manage_instance.is_indexed %}
-                    <form method="POST" action="{% url 'viewer:archive-manage-remove-from-index' archive_manage_instance.pk %}" class="d-inline">
-                      {% csrf_token %}
-                      <button type="submit" class="btn btn-sm btn-outline-warning py-0 px-2">Un-index</button>
-                    </form>
+
+            <div>
+              <!-- File -->
+              <div class="dm-card">
+                <div class="dm-card-header"><i class="fas fa-file-archive text-info me-1"></i>File<span class="dm-dim fw-normal float-end" title="Archive ID">#{{ archive.pk }}</span></div>
+                <ul class="dm-kv">
+                  {% if user.is_staff %}
+                    <li class="dt-kv-long" id="archive-filepath-row">
+                      <span class="dm-kv-key">File path</span>
+                      <span class="dm-kv-val font-monospace small">{{ archive.zipped|default:'No file in filesystem' }}</span>
+                    </li>
+                  {% endif %}
+                  <li>
+                    <span class="dm-kv-key">Images</span>
+                    <span class="dm-kv-val">
+                      {{ archive.filecount|default:"-" }}
+                      {% if archive.crc32 and archive.gallery.filecount and archive.gallery.filecount != archive.filecount %}<span class="dt-kv-diff" title="Different from the gallery"><i class="fas fa-not-equal me-1"></i>gallery: {{ archive.gallery.filecount }}</span>{% endif %}
+                    </span>
+                  </li>
+                  <li>
+                    <span class="dm-kv-key">Total image size</span>
+                    <span class="dm-kv-val">
+                      {% if archive.filesize %}{{ archive.filesize|filesizeformat }}<small>{{ archive.filesize }} bytes</small>{% else %}-{% endif %}
+                      {% if archive.crc32 and archive.gallery.filesize and archive.gallery.filesize != archive.filesize %}<span class="dt-kv-diff" title="Different from the gallery"><i class="fas fa-not-equal me-1"></i>gallery: {{ archive.gallery.filesize|filesizeformat }}, {{ archive.gallery.filesize }}</span>{% endif %}
+                    </span>
+                  </li>
+                  {% if file_entry_total %}
+                    <li>
+                      <span class="dm-kv-key">Non-images size</span>
+                      <span class="dm-kv-val">
+                        {{ file_entry_total|filesizeformat }}<small>{{ file_entry_total }} bytes</small>
+                        <button type="button" class="btn btn-sm btn-outline-info other-preview ms-2 py-0 px-2" data-bs-pk="{{ archive.pk }}"><i class="fas fa-list me-1"></i>Details</button>
+                      </span>
+                    </li>
+                  {% endif %}
+                  <li><span class="dm-kv-key">CRC32</span><span class="dm-kv-val font-monospace">{{ archive.crc32|default:"None" }}</span></li>
+                  <li><span class="dm-kv-key">Source type</span><span class="dm-kv-val"><a href="{% url 'viewer:archive-search' %}?source_type={{ archive.source_type|default:""|urlencode }}">{{ archive.source_type|default:"" }}</a></span></li>
+                  <li><span class="dm-kv-key">Reason</span><span class="dm-kv-val"><a href="{% url 'viewer:archive-search' %}?reason={{ archive.reason|default:""|urlencode }}">{{ archive.reason|default:"" }}</a></span></li>
+                  {% if user.is_authenticated %}
+                    <li><span class="dm-kv-key">Added to backup</span><span class="dm-kv-val">{{ archive.create_date|date:"DATETIME_FORMAT" }}</span></li>
+                    <li>
+                      <span class="dm-kv-key">Visibility</span>
+                      <span class="dm-kv-val">{% if archive.public %}<span class="dm-same">Published</span>{% else %}<span class="dm-diff">Private</span>{% endif %}</span>
+                    </li>
+                    {% if archive.public_date %}
+                      <li><span class="dm-kv-key">Published date</span><span class="dm-kv-val">{{ archive.public_date|date:"DATETIME_FORMAT" }}</span></li>
+                    {% endif %}
                   {% else %}
-                    <form method="POST" action="{% url 'viewer:archive-manage-add-to-index' archive_manage_instance.pk %}" class="d-inline">
+                    <li><span class="dm-kv-key">Available in backup</span><span class="dm-kv-val">{{ archive.public_date|date:"DATETIME_FORMAT"|default:"-" }}</span></li>
+                  {% endif %}
+                  {% if user.is_authenticated and archive.details %}
+                    <li class="dt-kv-long">
+                      <span class="dm-kv-key">Details</span>
+                      <span class="dm-kv-val">{{ archive.details|linebreaksbr|urlize_all_rel }}</span>
+                    </li>
+                  {% endif %}
+                </ul>
+              </div>
+
+              <!-- Image statistics -->
+              {% if archive_statistics %}
+                <div class="dm-card">
+                  <div class="dm-card-header"><i class="fas fa-chart-bar text-info me-1"></i>Image statistics</div>
+                  <ul class="dm-kv">
+                    <li><span class="dm-kv-key">Average file size</span><span class="dm-kv-val">{{ archive_statistics.filesize_average|filesizeformat }}</span></li>
+                    <li>
+                      <span class="dm-kv-key">Average height</span>
+                      <span class="dm-kv-val{% if archive_statistics.height_stddev == 0 %} dm-same{% endif %}">{{ archive_statistics.height_average|floatformat:1 }}px<small>std {{ archive_statistics.height_stddev|floatformat:1 }}</small></span>
+                    </li>
+                    <li>
+                      <span class="dm-kv-key">Average width</span>
+                      <span class="dm-kv-val{% if archive_statistics.width_stddev == 0 %} dm-same{% endif %}">{{ archive_statistics.width_average|floatformat:1 }}px<small>std {{ archive_statistics.width_stddev|floatformat:1 }}</small></span>
+                    </li>
+                    <li><span class="dm-kv-key">Most common dimensions</span><span class="dm-kv-val text-nowrap">{{ archive_statistics.width_mode }} &times; {{ archive_statistics.height_mode }} px</span></li>
+                    <li><span class="dm-kv-key">Image mode</span><span class="dm-kv-val">{{ archive_statistics.image_mode_mode|default:"N/A" }}</span></li>
+                    <li><span class="dm-kv-key">File type</span><span class="dm-kv-val{% if archive_statistics.file_type_match == 1 %} dm-same{% endif %}">{{ archive_statistics.file_type_mode|default:"N/A" }}</span></li>
+                    <li>
+                      <span class="dm-kv-key">Orientation</span>
+                      <span class="dm-kv-val">
+                        {% if archive_statistics.is_horizontal_mode %}<i class="fas fa-arrows-alt-h text-info me-1"></i>Horizontal{% else %}<i class="fas fa-arrows-alt-v text-info me-1"></i>Vertical{% endif %}
+                      </span>
+                    </li>
+                  </ul>
+                </div>
+              {% endif %}
+
+              <!-- Contextual metrics (manga-extractor) -->
+              {% if user.is_authenticated and archive_contextual_properties %}
+                <div class="dm-card">
+                  <div class="dm-card-header"><i class="fas fa-microscope text-info me-1"></i>Contextual Metrics</div>
+                  <ul class="dm-kv">
+                    {% for prop in archive_contextual_properties %}
+                      <li><span class="dm-kv-key">{{ prop.name }}</span><span class="dm-kv-val">{{ prop.value }}</span></li>
+                    {% endfor %}
+                  </ul>
+                </div>
+              {% endif %}
+
+              <!-- Private information -->
+              {% if perms.viewer.archive_internal_info %}
+                <div class="dm-card">
+                  <div class="dm-card-header"><i class="fas fa-user-shield text-info me-1"></i>Private information</div>
+                  <ul class="dm-kv">
+                    <li><span class="dm-kv-key">Added by</span><span class="dm-kv-val">{% if archive.user.pk == 1 %}ServiceAccount{% else %}{{ archive.user }}{% endif %}</span></li>
+                    <li><span class="dm-kv-key">Added origin</span><span class="dm-kv-val">{{ archive.get_origin_display }}</span></li>
+                    <li>
+                      <span class="dm-kv-key">Recycle Bin</span>
+                      <span class="dm-kv-val">{% if archive.is_recycled %}<span class="text-danger"><i class="fas fa-trash me-1"></i>In Recycle Bin</span>{% else %}No{% endif %}</span>
+                    </li>
+                    {% if archive.is_recycled %}
+                      <li><span class="dm-kv-key">Recycle reason</span><span class="dm-kv-val">{{ archive.recycle_entry.reason|default:"Not set" }}</span></li>
+                      <li><span class="dm-kv-key">Recycled by</span><span class="dm-kv-val">{{ archive.recycle_entry.user }}<small>{{ archive.recycle_entry.date_deleted|date:"DATETIME_FORMAT" }}</small></span></li>
+                    {% endif %}
+                    <li>
+                      <span class="dm-kv-key">File</span>
+                      <span class="dm-kv-val">{% if archive.is_file_deleted %}<span class="text-danger">Deleted</span>{% else %}Exists{% endif %}</span>
+                    </li>
+                  </ul>
+                </div>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+
+        {% if archive.thumbnail.name %}
+          {% include "viewer/include/detail_cover.html" with thumbnail=archive.thumbnail title=archive.best_title %}
+        {% endif %}
+      </div>
+
+      <!-- Marks -->
+      {% if manage_entries %}
+        <div class="dm-card">
+          <div class="dm-card-header"><i class="fas fa-bookmark text-info me-1"></i>Marks</div>
+          <div class="dt-marks">
+            {% for mark in manage_entries %}
+              <div class="dt-mark{% if perms.viewer.edit_system_marks and not mark.is_indexed %} dt-mark-unindexed{% endif %}">
+                <div class="dt-mark-head">
+                  <span>{{ mark.mark_reason }}</span>
+                  <span class="text-nowrap" title="Priority"><i class="fas fa-bullseye me-1 {{ mark.mark_priority|default_if_none:0|mark_color }}"></i>{{ mark.mark_priority|floatformat:2 }}</span>
+                </div>
+                <div class="dt-mark-by">
+                  {% if not mark.mark_user or mark.mark_user.pk == 1 %}ServiceAccount{% else %}{{ mark.mark_user }}{% endif %}, {{ mark.mark_date|date:"y-m-d H:i:s" }}
+                </div>
+                <div class="dt-mark-body">
+                  {{ mark.mark_comment|urlize_all_rel|convert_special_urls|linebreaks }}
+                  {% if mark.mark_extra %}<div class="font-monospace dm-muted">{{ mark.mark_extra }}</div>{% endif %}
+                </div>
+                <div class="dt-mark-actions">
+                  <button type="button" class="btn btn-sm btn-outline-info" data-mark-expand aria-expanded="false">Expand</button>
+                  {% if perms.viewer.edit_system_marks %}
+                    {% if not mark.mark_user or mark.mark_user.pk == 1 %}
+                      {% if mark.is_indexed %}
+                        <form method="POST" action="{% url 'viewer:archive-manage-remove-from-index' mark.pk %}">
+                          {% csrf_token %}
+                          <button type="submit" class="btn btn-sm btn-outline-warning">Un-index</button>
+                        </form>
+                      {% else %}
+                        <form method="POST" action="{% url 'viewer:archive-manage-add-to-index' mark.pk %}">
+                          {% csrf_token %}
+                          <button type="submit" class="btn btn-sm btn-outline-info">Re-index</button>
+                        </form>
+                      {% endif %}
+                    {% endif %}
+                  {% endif %}
+                  {% if mark.mark_user == user or perms.viewer.delete_archivemanageentry %}
+                    <form method="POST" action="{% url 'viewer:archive-manage-delete' mark.pk %}">
                       {% csrf_token %}
-                      <button type="submit" class="btn btn-sm btn-outline-info py-0 px-2">Re-index</button>
+                      <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
                     </form>
                   {% endif %}
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+      {% endif %}
+
+      <!-- Regular viewer -->
+      {% if images %}
+        <div class="dm-card" id="regular-viewer-container">
+          <div class="dm-card-header">
+            {% include "viewer/include/dm_pagination.html" with page_obj=images noun="images" jump_id="viewer" %}
+          </div>
+          <div id="img-container">
+            {% for img in images.object_list %}
+              <a href="{% url 'viewer:new-image-viewer' archive.pk images.start_index|add:forloop.counter0 %}?{% url_replace 'extracted' '1' %}"{% if view == "thumbnails" %} class="d-inline-block m-1"{% endif %}>
+                {% if view == "full" or view == "single" %}
+                  <img class="img-fluid{% if view == "full" %} d-block mx-auto mb-3{% endif %}" alt="Image {{ images.start_index|add:forloop.counter0 }}"
+                       src="{% if img.image.name %}{{ img.image.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}">
+                {% else %}
+                  <img class="img-fluid" alt="Image {{ images.start_index|add:forloop.counter0 }}"
+                       src="{% if img.thumbnail.name %}{{ img.thumbnail.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}">
+                {% endif %}
+              </a>
+            {% endfor %}
+          </div>
+          {% if images.paginator.num_pages > 1 %}
+            <div class="d-flex justify-content-center pb-3">
+              {% include "viewer/include/dm_pagination.html" with page_obj=images compact=True %}
+            </div>
+          {% endif %}
+        </div>
+      {% endif %}
+    </div>
+
+    {% comment %}
+    Tools of the logged in users. Each one must be in the same place on every archive: whether it's there can only
+    depend on the user and the settings. If it doesn't apply to the archive, disable it and say why in its title.
+    {% endcomment %}
+    {% if user.is_authenticated %}
+    {% with file_pending="The file is still being downloaded or processed" %}
+    <aside class="offcanvas-lg offcanvas-end dt-sidebar" id="tools-panel" tabindex="-1" aria-label="Tools">
+      {% include "viewer/include/detail_panel_head.html" %}
+      <div class="offcanvas-body">
+        <div class="dm-card dt-tools">
+          <div class="dt-group">
+            <div class="dm-lbl">Archive</div>
+            <div class="dt-grid">
+              {% if user.is_staff or perms.viewer.expand_archive %}
+                {% if archive.crc32 and archive.extracted %}
+                  <a class="btn btn-sm dt-btn dt-wide" href="{% url 'viewer:new-image-viewer' archive.pk '1' %}" id="view-online"><i class="fas fa-fw fa-eye"></i>View online</a>
+                {% else %}
+                  <button type="button" class="btn btn-sm dt-btn dt-wide" disabled title="{% if archive.crc32 %}Expand the archive to view it online{% else %}{{ file_pending }}{% endif %}"><i class="fas fa-fw fa-eye"></i>View online</button>
+                {% endif %}
+                {% if not archive.crc32 %}
+                  {% include "viewer/include/detail_tool.html" with label="Expand" icon="fa-expand-alt" disabled=file_pending extra_label="Expand resized" extra_icon="fa-compress-arrows-alt" extra_disabled=file_pending %}
+                {% elif archive.extracted %}
+                  {% url 'viewer:archive-reduce' archive.pk as reduce_url %}
+                  {% include "viewer/include/detail_tool.html" with task=active_tasks.reduce url=reduce_url label="Reduce" icon="fa-compress-alt" id="btn-reduce-archive" title="Delete the expanded images" extra_label="Expand resized" extra_icon="fa-compress-arrows-alt" extra_disabled="Already expanded" %}
+                {% else %}
+                  {% url 'viewer:archive-extract' archive.pk as extract_url %}
+                  {% include "viewer/include/detail_tool.html" with task=active_tasks.extract url=extract_url label="Expand" icon="fa-expand-alt" id="btn-extract-archive" title="Extract the images to view them online" extra_label="Expand resized" extra_icon="fa-compress-arrows-alt" extra_name="resized" extra_id="btn-extract-resized-archive" extra_title="Extract the images, resized, to view them online" %}
                 {% endif %}
               {% endif %}
-              {% if archive_manage_instance.mark_user == user or perms.viewer.delete_archivemanageentry %}
-                <form method="POST" action="{% url 'viewer:archive-manage-delete' archive_manage_instance.pk %}" class="d-inline">
+              {% if edit_form %}
+                <button class="btn btn-sm dt-btn" id="edit-archive" type="button" data-bs-toggle="collapse" data-bs-target="#change-archive-form"
+                        aria-controls="change-archive-form" aria-expanded="{% if edit_form.errors %}true{% else %}false{% endif %}"><i class="fas fa-fw fa-edit"></i>Edit<i class="fas fa-chevron-down dt-chevron" aria-hidden="true"></i></button>
+              {% endif %}
+              {% if perms.viewer.mark_archive %}
+                <button class="btn btn-sm dt-btn" id="manage-archive" type="button" data-bs-toggle="collapse" data-bs-target="#manage-archive-form"
+                        aria-controls="manage-archive-form" aria-expanded="false" title="Add or edit your marks"><i class="fas fa-fw fa-bookmark"></i>Manage{% if perms.viewer.view_marks %}<span class="badge dt-count{% if manage_entries_count %} has-marks{% endif %}" title="Marks on this archive">{{ manage_entries_count }}</span>{% endif %}<i class="fas fa-chevron-down dt-chevron" aria-hidden="true"></i></button>
+              {% endif %}
+              {% if user_archive_preferences.favorite_group == 0 %}
+                <form method="POST" action="{% url 'viewer:user-archive-preferences' archive.pk 'favorite' %}">
                   {% csrf_token %}
-                  <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2">Delete</button>
+                  <button type="submit" class="btn btn-sm dt-btn dt-warning"><i class="far fa-fw fa-star"></i>Favorite</button>
+                </form>
+              {% else %}
+                <form method="POST" action="{% url 'viewer:user-archive-preferences' archive.pk 'unfavorite' %}">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm dt-btn dt-warning"><i class="fas fa-fw fa-star"></i>Unfavorite</button>
                 </form>
               {% endif %}
             </div>
           </div>
+
+          <div class="dt-group">
+            <div class="dm-lbl">Tools</div>
+            <div class="dt-grid">
+              {% if user.is_staff %}
+                {% url 'viewer:archive-recalc-info' archive.pk as recalc_url %}
+                {% include "viewer/include/detail_tool.html" with task=active_tasks.recalc_info url=recalc_url label="Recalc" icon="fa-calculator" title="Recalculate the file information" %}
+              {% endif %}
+              {% if perms.viewer.publish_archive %}
+                {% url 'viewer:archive-calc-imgs-sha1' archive.pk as sha1_url %}
+                {% include "viewer/include/detail_tool.html" with task=active_tasks.calc_sha1 url=sha1_url label="Calc SHA1" icon="fa-fingerprint" %}
+              {% endif %}
+              {% if perms.viewer.mark_similar_archive %}
+                {% url 'viewer:archive-mark-similar' archive.pk as similar_url %}
+                {% include "viewer/include/detail_tool.html" with task=active_tasks.mark_similar url=similar_url label="Mark similar" icon="fa-equals" extra_label="+ recycled" extra_icon="fa-recycle" extra_name="use-recycled" extra_title="Mark similar, including the recycled archives" %}
+              {% endif %}
+              {% if manga_extractor_enabled %}
+                {% if user.is_staff or perms.viewer.extract_contextual_info %}
+                  {% url 'viewer:archive-extract-context' archive.pk as context_url %}
+                  {% include "viewer/include/detail_tool.html" with task=active_tasks.extract_context url=context_url label="Extract context" icon="fa-microscope" id="btn-extract-context" wide=True choices=manga_extractor_profiles.items choice_name="profile" choice_default=manga_extractor_default_profile choice_header="Extraction profile" %}
+                {% endif %}
+              {% endif %}
+              {% if perms.viewer.update_metadata %}
+                {% url 'viewer:archive-recall-api' archive.pk as recall_url %}
+                {% if archive.gallery %}
+                  {% include "viewer/include/detail_tool.html" with url=recall_url label="Recall API" icon="fa-sync-alt" title="Update the gallery's metadata from its provider" %}
+                {% else %}
+                  {% include "viewer/include/detail_tool.html" with url=recall_url label="Recall API" icon="fa-sync-alt" disabled="No associated gallery" %}
+                {% endif %}
+              {% endif %}
+              {% if perms.viewer.modify_archive_tools or user.is_staff %}
+                <div class="dropdown">
+                  <button class="btn btn-sm dt-btn dropdown-toggle" type="button" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false"><i class="fas fa-fw fa-ellipsis-h"></i>More</button>
+                  <ul class="dropdown-menu dropdown-menu-end dt-menu">
+                    {% if perms.viewer.modify_archive_tools %}
+                      <li>
+                        <a class="dropdown-item open-modal" href="{% url 'viewer:archive-clone-plus' archive.pk %}"
+                           data-popup-url="{% url 'viewer:archive-clone-plus' archive.pk %}?inline=1"><i class="fas fa-fw fa-clone"></i>Clone +</a>
+                      </li>
+                      <li>
+                        <a class="dropdown-item open-modal" href="{% url 'viewer:archive-split' archive.pk %}"
+                           data-popup-url="{% url 'viewer:archive-split' archive.pk %}?inline=1"><i class="fas fa-fw fa-cut"></i>Split</a>
+                      </li>
+                    {% endif %}
+                    {% if user.is_staff %}
+                      {% if perms.viewer.modify_archive_tools %}<li><hr class="dropdown-divider"></li>{% endif %}
+                      <li class="task-action">
+                        <form method="POST" action="{% url 'viewer:check-convert-type' archive.pk %}"
+                              hx-post="{% url 'viewer:check-convert-type' archive.pk %}" hx-target="#tools-task-tray" hx-swap="innerHTML">
+                          {% csrf_token %}
+                          <button type="submit" class="dropdown-item"><i class="fas fa-fw fa-file-archive"></i>Convert zip</button>
+                        </form>
+                      </li>
+                      <li class="task-action">
+                        <form method="POST" action="{% url 'viewer:archive-rematch' archive.pk %}"
+                              hx-post="{% url 'viewer:archive-rematch' archive.pk %}" hx-target="#tools-task-tray" hx-swap="innerHTML">
+                          {% csrf_token %}
+                          <button type="submit" class="dropdown-item"><i class="fas fa-fw fa-link"></i>Rematch</button>
+                        </form>
+                      </li>
+                    {% endif %}
+                  </ul>
+                </div>
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="dt-group">
+            <div class="dm-lbl">Status</div>
+            <div class="dt-grid">
+              {% if perms.viewer.publish_archive %}
+                {% if archive.public %}
+                  <form method="POST" action="{% url 'viewer:archive-private' archive.pk %}">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-sm dt-btn dt-warning"><i class="fas fa-fw fa-lock"></i>Set private</button>
+                  </form>
+                {% else %}
+                  {% url 'viewer:archive-public' archive.pk as public_url %}
+                  {% include "viewer/include/detail_tool.html" with task=active_tasks.publish url=public_url label="Set public" icon="fa-lock-open" %}
+                {% endif %}
+              {% endif %}
+              {% if user.is_staff %}
+                {% if archive.gallery %}
+                  <form method="POST" action="{% url 'viewer:gallery-tool' archive.gallery.pk 'toggle-hidden' %}">
+                    {% csrf_token %}
+                    {% if archive.gallery.hidden %}
+                      <button type="submit" class="btn btn-sm dt-btn"><i class="fas fa-fw fa-eye"></i>Open gallery</button>
+                    {% else %}
+                      <button type="submit" class="btn btn-sm dt-btn"><i class="fas fa-fw fa-eye-slash"></i>Hide gallery</button>
+                    {% endif %}
+                  </form>
+                {% else %}
+                  <button type="button" class="btn btn-sm dt-btn" disabled title="No associated gallery"><i class="fas fa-fw fa-eye-slash"></i>Hide gallery</button>
+                {% endif %}
+              {% endif %}
+              {% if perms.viewer.recycle_archive %}
+                {% if archive.is_recycled %}
+                  <a class="btn btn-sm dt-btn dt-success open-modal" role="button" href="{% url 'viewer:archive-tool-reason' archive.pk 'unrecycle' %}"
+                     data-popup-url="{% url 'viewer:archive-tool-reason' archive.pk 'unrecycle' %}?inline=1"><i class="fas fa-fw fa-trash-restore"></i>Unrecycle</a>
+                {% else %}
+                  <a class="btn btn-sm dt-btn dt-danger open-modal" role="button" href="{% url 'viewer:archive-tool-reason' archive.pk 'recycle' %}"
+                     data-popup-url="{% url 'viewer:archive-tool-reason' archive.pk 'recycle' %}?inline=1"><i class="fas fa-fw fa-trash"></i>Recycle</a>
+                {% endif %}
+              {% endif %}
+              {% if user.is_staff %}
+                <a class="btn btn-sm dt-btn dt-danger open-modal" role="button" href="{% url 'viewer:archive-delete' archive.pk %}"
+                   data-popup-url="{% url 'viewer:archive-delete' archive.pk %}?inline=1"><i class="fas fa-fw fa-trash-alt"></i>Delete</a>
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="dt-group">
+            <div class="dm-lbl">Info</div>
+            <div class="dt-grid">
+              {% include "viewer/include/archive_info_tools.html" %}
+              {% if user.is_staff or perms.viewer.read_archive_change_log %}
+                <a class="btn btn-sm dt-btn" href="{% url 'viewer:archive-change-log' archive.pk %}"><i class="fas fa-fw fa-history"></i>Change log</a>
+              {% endif %}
+              {% if perms.viewer.read_activity_logs %}
+                <a class="btn btn-sm dt-btn" href="{% url 'viewer:activity-event-log' %}?content_type=archive&content_id={{ archive.pk }}"><i class="fas fa-fw fa-stream"></i>Activity log</a>
+              {% endif %}
+              {% if user.is_staff %}
+                <a class="btn btn-sm dt-btn" href="{% url 'admin:viewer_archive_change' archive.pk %}"><i class="fas fa-fw fa-cog"></i>Admin</a>
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="dt-group">
+            <div class="dm-lbl">Show</div>
+            <div class="dt-toggles">
+              <button type="button" class="btn btn-sm dt-toggle" id="btn-toggle-inline-cover" title="Show the cover next to the details, if there's one">Inline cover</button>
+              {% if user.is_staff %}
+                <button type="button" class="btn btn-sm dt-toggle" id="btn-toggle-filepath" title="Show the path of the file in the details">File path</button>
+              {% endif %}
+              <button type="button" class="btn btn-sm dt-toggle" id="btn-toggle-regular-viewer" title="Show the images at the end of the page, if the archive is expanded">Regular viewer</button>
+            </div>
+            <div id="view-mode-group">
+              <div class="btn-group" role="group" aria-label="View mode of the regular viewer">
+                {% for mode in view_modes %}
+                  {% if archive.extracted %}
+                    <a class="btn btn-sm dt-btn{% if view == mode %} active{% endif %}" href="?{% url_replace 'view' mode %}"{% if view == mode %} aria-current="true"{% endif %}>{{ mode|capfirst }}</a>
+                  {% else %}
+                    <button type="button" class="btn btn-sm dt-btn" disabled title="The archive isn't expanded">{{ mode|capfirst }}</button>
+                  {% endif %}
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+
+          {# Status of the tasks started from the "More" menu #}
+          <div class="task-tray dt-tray" id="tools-task-tray">{% if active_tasks.convert %}{% task_status active_tasks.convert %}{% endif %}</div>
         </div>
       </div>
-      {% endfor %}
-    </div>
+    </aside>
+    {% endwith %}
+    {% endif %}
   </div>
+
+  {% if user.is_authenticated %}
+    {% include "viewer/include/detail_panel_open.html" %}
+  {% else %}
+    <div class="dm-actionbar dt-strip" role="group" aria-label="Tools">
+      {% include "viewer/include/archive_info_tools.html" %}
+      <button type="button" class="btn btn-sm dt-toggle" id="btn-toggle-inline-cover" title="Show the cover next to the details, if there's one"><i class="fas fa-fw fa-thumbtack"></i>Inline cover</button>
+    </div>
+  {% endif %}
 </div>
-{% endif %}
-
-<!-- Incomplete / Downloading alert -->
-{% if user.is_authenticated and not archive.crc32 %}
-<div class="alert alert-warning d-flex align-items-center mb-3" role="alert">
-  <i class="fas fa-exclamation-triangle me-2"></i>
-  <div>The file is still being downloaded or processed; operations cannot be performed until it completes.</div>
-</div>
-{% endif %}
-
-<!-- Main Image Container & Pagination -->
-<div id="regular-viewer-container">
-{% if images and images.paginator.num_pages > 1 %}
-<nav aria-label="Top navigation" class="my-3">
-  <ul class="pagination justify-content-center my-0">
-    <li class="page-item{% if images.number == 1 %} disabled{% endif %}">
-      <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">&laquo;</a>
-    </li>
-    {% if images.has_previous %}
-      <li class="page-item"><a id="prev-page" class="page-link" href="?{% url_replace 'page' images.previous_page_number %}">Previous</a></li>
-    {% else %}
-      <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
-    {% endif %}
-    <li class="page-item disabled">
-      <span class="page-link text-light bg-dark">Page {{ images.number }} of {{ images.paginator.num_pages }}</span>
-    </li>
-    {% if images.has_next %}
-      <li class="page-item"><a id="next-page" class="page-link" href="?{% url_replace 'page' images.next_page_number %}">Next</a></li>
-    {% else %}
-      <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
-    {% endif %}
-    <li class="page-item{% if images.number == images.paginator.num_pages %} disabled{% endif %}">
-      <a class="page-link" href="?{% url_replace 'page' images.paginator.num_pages %}" aria-label="Last">&raquo;</a>
-    </li>
-  </ul>
-</nav>
-{% endif %}
-
-<!-- Image Container -->
-<div class="text-center my-3" id="img-container">
-  {% for img in images.object_list %}
-    {% if view == "cover" %}
-      <a href="{% url 'viewer:new-image-viewer' archive.pk images.start_index|add:forloop.counter0 %}?{% url_replace 'extracted' '1' %}">
-        <img class="img-fluid mx-auto rounded border border-secondary shadow-sm" alt=""
-             src="{% if img.thumbnail.name %}{{ img.thumbnail.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}" />
-      </a>
-    {% elif view == "full" %}
-      <a href="{% url 'viewer:new-image-viewer' archive.pk images.start_index|add:forloop.counter0 %}?{% url_replace 'extracted' '1' %}">
-        <img id="img-{{ forloop.counter }}" class="img-fluid mx-auto rounded border border-secondary shadow-sm mb-3 d-block" alt=""
-             src="{% if img.image.name %}{{ img.image.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}"
-             width="{{ image.image_width }}" />
-      </a>
-    {% elif view == "single" %}
-      <a href="{% url 'viewer:new-image-viewer' archive.pk images.start_index|add:forloop.counter0 %}?{% url_replace 'extracted' '1' %}">
-        <img class="img-fluid mx-auto rounded border border-secondary shadow-sm" alt=""
-             src="{% if img.image.name %}{{ img.image.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}"
-             width="{{ image.image_width }}" />
-      </a>
-    {% elif view == "thumbnails" %}
-      <a href="{% url 'viewer:new-image-viewer' archive.pk images.start_index|add:forloop.counter0 %}?{% url_replace 'extracted' '1' %}" class="d-inline-block m-1">
-        <img class="img-fluid rounded border border-secondary shadow-sm" alt=""
-             src="{% if img.thumbnail.name %}{{ img.thumbnail.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}" />
-      </a>
-    {% endif %}
-  {% endfor %}
-</div>
-
-<!-- Bottom Pagination -->
-{% if images and images.paginator.num_pages > 1 %}
-<nav aria-label="Bottom navigation" class="my-3">
-  <ul class="pagination justify-content-center my-0">
-    <li class="page-item{% if images.number == 1 %} disabled{% endif %}">
-      <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">&laquo;</a>
-    </li>
-    {% if images.has_previous %}
-      <li class="page-item"><a class="page-link" href="?{% url_replace 'page' images.previous_page_number %}">Previous</a></li>
-    {% else %}
-      <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
-    {% endif %}
-    <li class="page-item disabled">
-      <span class="page-link text-light bg-dark">Page {{ images.number }} of {{ images.paginator.num_pages }}</span>
-    </li>
-    {% if images.has_next %}
-      <li class="page-item"><a class="page-link" href="?{% url_replace 'page' images.next_page_number %}">Next</a></li>
-    {% else %}
-      <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
-    {% endif %}
-    <li class="page-item{% if images.number == images.paginator.num_pages %} disabled{% endif %}">
-      <a class="page-link" href="?{% url_replace 'page' images.paginator.num_pages %}" aria-label="Last">&raquo;</a>
-    </li>
-  </ul>
-</nav>
-{% endif %}
-</div>
-
 {% endblock %}
 
 {% block afterJQ %}
@@ -965,110 +567,101 @@
 {% endif %}
 {% compress js %}
 <script>
-  let hashData = {};
-  let otherFilesData = {};
-  let hashUrl = '{% url 'viewer:api' %}?ah=';
-  let otherFilesUrl = '{% url 'viewer:api' %}?aof=';
-
-  function hashToHtml(hash) {
-    return hash;
-  }
-
-  function otherDataToHtml(otherData) {
-    let row = document.createElement('tr');
-    let cell1 = row.insertCell();
-    cell1.textContent = otherData.name;
-    let cell2 = row.insertCell();
-    cell2.textContent = otherData.size;
-    let cell3 = row.insertCell();
-    cell3.textContent = otherData.sha1;
-    return row;
-  }
-
   document.addEventListener("DOMContentLoaded", function () {
-    document.querySelector('.hash-preview')?.addEventListener("click", function (event) {
-      let el = event.currentTarget;
-      let pk = event.currentTarget.dataset['bsPk'];
-      if (hashData[pk]) {
-        return hashData[pk];
-      } else {
-        fetch(hashUrl + pk).then(function (response) {
-          return response.json();
-        }).then(function (body) {
-          if (body.image_hashes) {
-            hashData[pk] = body.image_hashes.map(hashToHtml);
-            let textareaHashes = document.createElement('textarea');
-            textareaHashes.setAttribute("readonly", true);
-            textareaHashes.setAttribute("class", "form-control");
-            textareaHashes.setAttribute("rows", "10");
-            textareaHashes.setAttribute("style", "background-color: #29527a; width: 360px;");
-            textareaHashes.innerHTML = hashData[pk].join("\n");
+    const apiUrl = "{% url 'viewer:api' %}";
 
-            const popover = new bootstrap.Popover(el, {
-              content: textareaHashes,
-              html: true,
-              customClass: 'popover-custom-length',
-            });
-            popover.show();
-          }
-        });
+    // Toggles a popover with data from the API, fetched on the first click.
+    function popoverOnClick(selector, param, render) {
+      const button = document.querySelector(selector);
+      let popover = null;
+      let loading = false;
+      if (!button) {
+        return;
       }
-    });
-
-    document.querySelector('.other-preview')?.addEventListener("click", function (event) {
-      let el = event.currentTarget;
-      let pk = event.currentTarget.dataset['bsPk'];
-      if (otherFilesData[pk]) {
-        return otherFilesData[pk];
-      } else {
-        fetch(otherFilesUrl + pk).then(function (response) {
+      button.addEventListener("click", function () {
+        if (popover) {
+          popover.toggle();
+          return;
+        }
+        if (loading) {
+          return;
+        }
+        loading = true;
+        fetch(apiUrl + "?" + param + "=" + button.dataset.bsPk).then(function (response) {
           return response.json();
         }).then(function (data) {
-          if (data.other_files) {
-            otherFilesData[pk] = data.other_files.map(otherDataToHtml);
-            let table = document.createElement('table');
-            let head = table.createTHead();
-            let headRow = head.insertRow();
-            let thead1 = headRow.appendChild(document.createElement("th"));
-            thead1.innerText = "File";
-            let thead2 = headRow.appendChild(document.createElement("th"));
-            thead2.innerText = "Size";
-            let thead3 = headRow.appendChild(document.createElement("th"));
-            thead3.innerText = "SHA1";
-            let body = table.createTBody();
-            otherFilesData[pk].forEach((row) => {
-              let newRow = body.insertRow();
-              newRow.innerHTML = row.innerHTML;
-            });
-
-            table.setAttribute("class", "table table-sm table-bordered");
-            let div = document.createElement('div');
-            div.setAttribute("style", "background-color: #29527a; width: 800px;");
-            div.appendChild(table);
-
-            const popover = new bootstrap.Popover(el, {
-              content: div,
+          const content = render(data);
+          if (content) {
+            popover = new bootstrap.Popover(button, {
+              content: content,
               html: true,
-              customClass: 'popover-custom-length',
+              trigger: "manual",
+              placement: "left",
+              // Inside the panel when it's over the page, which wouldn't let the content be focused outside of it.
+              container: button.closest(".offcanvas-lg.show") || "body",
+              customClass: "popover-custom-length",
             });
             popover.show();
           }
+        }).finally(function () {
+          loading = false;
         });
+      });
+    }
+
+    popoverOnClick(".hash-preview", "ah", function (data) {
+      if (!data.image_hashes) {
+        return null;
       }
+      const textarea = document.createElement("textarea");
+      textarea.readOnly = true;
+      textarea.rows = 10;
+      textarea.className = "form-control dt-hashes";
+      textarea.textContent = data.image_hashes.join("\n");
+      return textarea;
+    });
+
+    popoverOnClick(".other-preview", "aof", function (data) {
+      if (!data.other_files) {
+        return null;
+      }
+      const table = document.createElement("table");
+      table.className = "table table-dm table-sm";
+      const headRow = table.createTHead().insertRow();
+      ["File", "Size", "SHA1"].forEach(function (name) {
+        headRow.appendChild(document.createElement("th")).textContent = name;
+      });
+      const body = table.createTBody();
+      data.other_files.forEach(function (file) {
+        const row = body.insertRow();
+        [file.name, file.size, file.sha1].forEach(function (value) {
+          row.insertCell().textContent = value;
+        });
+      });
+      const wrapper = document.createElement("div");
+      wrapper.className = "dt-files";
+      wrapper.appendChild(table);
+      return wrapper;
+    });
+
+    document.querySelectorAll("[data-mark-expand]").forEach(function (button) {
+      const body = button.closest(".dt-mark").querySelector(".dt-mark-body");
+      if (body.scrollHeight <= body.clientHeight) {
+        button.classList.add("d-none");
+        return;
+      }
+      button.addEventListener("click", function () {
+        const expanded = body.classList.toggle("is-expanded");
+        button.textContent = expanded ? "Collapse" : "Expand";
+        button.setAttribute("aria-expanded", String(expanded));
+      });
     });
   });
-
-  function toggleHeight(elem) {
-    const card = elem.closest(".card");
-    const el = card ? card.querySelector(".card-body") : elem.parentNode.parentNode.parentNode.parentNode.querySelector(".card-body");
-    if (el) {
-      el.classList.toggle("mark-height");
-    }
-  }
 </script>
 {% endcompress %}
-<script type="text/javascript" src="{% static 'js/view_toggles.js' %}"></script>
+<script type="text/javascript" src="{% static 'js/detail_pages.js' %}"></script>
 {% if user.is_authenticated %}
+  <script type="text/javascript" src="{% static 'js/dm-pages.js' %}"></script>
   <script type="text/javascript" src="{% static 'js/vendor/htmx.min.js' %}"></script>
   <script type="text/javascript" src="{% static 'js/task_actions.js' %}"></script>
 {% endif %}

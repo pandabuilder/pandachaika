@@ -1,9 +1,158 @@
 <form action="" method="POST" enctype="multipart/form-data">
   {% csrf_token %}
-  <div id="add-change-gallery-form" class="page-line">
-    <table class="table">
-      {{ edit_form }}
-    </table>
-    <button type="submit" name="submit-gallery" value="Submit" class="btn btn-light me-sm-1">Submit</button>
+  <div id="add-change-gallery-form" class="dm-card">
+    <div class="dm-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <span><i class="fas fa-book-medical text-info me-2"></i>Gallery Metadata</span>
+      <span class="small dm-muted">Enter URL or GID + Provider (required)</span>
+    </div>
+
+    <div class="p-3">
+      {% if edit_form.non_field_errors %}
+        <div class="alert alert-danger py-2 small mb-3">{{ edit_form.non_field_errors }}</div>
+      {% endif %}
+
+      <!-- 1. Source & Identification -->
+      <div class="ug-section-title"><i class="fas fa-fingerprint me-1"></i>Source &amp; Identification</div>
+      <div class="row g-3 mb-4">
+        <div class="col-12">
+          <label class="form-label dm-lbl" for="{{ edit_form.url.id_for_label }}">{{ edit_form.url.label }}</label>
+          {{ edit_form.url }}
+          {% if edit_form.url.help_text %}<div class="form-text">{{ edit_form.url.help_text }}</div>{% endif %}
+          {% if edit_form.url.errors %}<div class="text-danger small mt-1">{{ edit_form.url.errors }}</div>{% endif %}
+        </div>
+        <div class="col-md-4">
+          <label class="form-label dm-lbl" for="{{ edit_form.gid.id_for_label }}">{{ edit_form.gid.label }}</label>
+          {{ edit_form.gid }}
+          {% if edit_form.gid.errors %}<div class="text-danger small mt-1">{{ edit_form.gid.errors }}</div>{% endif %}
+        </div>
+        <div class="col-md-4">
+          <label class="form-label dm-lbl" for="{{ edit_form.provider.id_for_label }}">{{ edit_form.provider.label }}</label>
+          {{ edit_form.provider }}
+          {% if edit_form.provider.errors %}<div class="text-danger small mt-1">{{ edit_form.provider.errors }}</div>{% endif %}
+        </div>
+        <div class="col-md-4">
+          <label class="form-label dm-lbl" for="{{ edit_form.token.id_for_label }}">{{ edit_form.token.label }}</label>
+          {{ edit_form.token }}
+          {% if edit_form.token.errors %}<div class="text-danger small mt-1">{{ edit_form.token.errors }}</div>{% endif %}
+        </div>
+      </div>
+
+      <!-- 2. Titles, Tags & Relations -->
+      <div class="ug-section-title"><i class="fas fa-tags me-1"></i>Titles, Tags &amp; Relations</div>
+      <div class="row g-3 mb-4">
+        <div class="col-md-6">
+          <label class="form-label dm-lbl" for="{{ edit_form.title.id_for_label }}">{{ edit_form.title.label }}</label>
+          {{ edit_form.title }}
+          {% if edit_form.title.errors %}<div class="text-danger small mt-1">{{ edit_form.title.errors }}</div>{% endif %}
+        </div>
+        <div class="col-md-6">
+          <label class="form-label dm-lbl" for="{{ edit_form.title_jpn.id_for_label }}">{{ edit_form.title_jpn.label }}</label>
+          {{ edit_form.title_jpn }}
+          {% if edit_form.title_jpn.errors %}<div class="text-danger small mt-1">{{ edit_form.title_jpn.errors }}</div>{% endif %}
+        </div>
+        <div class="col-12">
+          <label class="form-label dm-lbl" for="{{ edit_form.tags.id_for_label }}">{{ edit_form.tags.label }}</label>
+          {{ edit_form.tags }}
+          {% if edit_form.tags.help_text %}<div class="form-text">{{ edit_form.tags.help_text }}</div>{% endif %}
+          {% if edit_form.tags.errors %}<div class="text-danger small mt-1">{{ edit_form.tags.errors }}</div>{% endif %}
+        </div>
+        <div class="col-md-6">
+          <label class="form-label dm-lbl" for="{{ edit_form.category.id_for_label }}">{{ edit_form.category.label }}</label>
+          {{ edit_form.category }}
+          {% if edit_form.category.errors %}<div class="text-danger small mt-1">{{ edit_form.category.errors }}</div>{% endif %}
+        </div>
+        <div class="col-md-6">
+          <label class="form-label dm-lbl" for="{{ edit_form.uploader.id_for_label }}">{{ edit_form.uploader.label }}</label>
+          {{ edit_form.uploader }}
+          {% if edit_form.uploader.errors %}<div class="text-danger small mt-1">{{ edit_form.uploader.errors }}</div>{% endif %}
+        </div>
+        <div class="col-md-6">
+          <label class="form-label dm-lbl" for="{{ edit_form.gallery_container.id_for_label }}">{{ edit_form.gallery_container.label }}</label>
+          {{ edit_form.gallery_container }}
+          {% if edit_form.gallery_container.errors %}<div class="text-danger small mt-1">{{ edit_form.gallery_container.errors }}</div>{% endif %}
+        </div>
+        <div class="col-md-6">
+          <label class="form-label dm-lbl" for="{{ edit_form.magazine.id_for_label }}">{{ edit_form.magazine.label }}</label>
+          {{ edit_form.magazine }}
+          {% if edit_form.magazine.errors %}<div class="text-danger small mt-1">{{ edit_form.magazine.errors }}</div>{% endif %}
+        </div>
+      </div>
+
+      <!-- 3. Stats, Dates & Flags -->
+      <div class="ug-section-title"><i class="fas fa-sliders-h me-1"></i>Details &amp; Flags</div>
+      <div class="row g-3 mb-4">
+        <div class="col-md-3">
+          <label class="form-label dm-lbl" for="{{ edit_form.posted.id_for_label }}">{{ edit_form.posted.label }}</label>
+          {{ edit_form.posted }}
+          {% if edit_form.posted.errors %}<div class="text-danger small mt-1">{{ edit_form.posted.errors }}</div>{% endif %}
+        </div>
+        <div class="col-md-3">
+          <label class="form-label dm-lbl" for="{{ edit_form.filecount.id_for_label }}">{{ edit_form.filecount.label }}</label>
+          {{ edit_form.filecount }}
+          {% if edit_form.filecount.errors %}<div class="text-danger small mt-1">{{ edit_form.filecount.errors }}</div>{% endif %}
+        </div>
+        <div class="col-md-3">
+          <label class="form-label dm-lbl" for="{{ edit_form.filesize.id_for_label }}">{{ edit_form.filesize.label }}</label>
+          {{ edit_form.filesize }}
+          {% if edit_form.filesize.errors %}<div class="text-danger small mt-1">{{ edit_form.filesize.errors }}</div>{% endif %}
+        </div>
+        <div class="col-md-3">
+          <label class="form-label dm-lbl" for="{{ edit_form.reason.id_for_label }}">{{ edit_form.reason.label }}</label>
+          {{ edit_form.reason }}
+          {% if edit_form.reason.errors %}<div class="text-danger small mt-1">{{ edit_form.reason.errors }}</div>{% endif %}
+        </div>
+        <div class="col-12">
+          <div class="ug-flag-box d-flex flex-wrap gap-4">
+            <div class="form-check">
+              {{ edit_form.expunged }}
+              <label class="form-check-label" for="{{ edit_form.expunged.id_for_label }}">{{ edit_form.expunged.label }}</label>
+            </div>
+            <div class="form-check">
+              {{ edit_form.disowned }}
+              <label class="form-check-label" for="{{ edit_form.disowned.id_for_label }}">{{ edit_form.disowned.label }}</label>
+            </div>
+            <div class="form-check">
+              {{ edit_form.hidden }}
+              <label class="form-check-label" for="{{ edit_form.hidden.id_for_label }}">{{ edit_form.hidden.label }}</label>
+            </div>
+            <div class="form-check">
+              {{ edit_form.fjord }}
+              <label class="form-check-label" for="{{ edit_form.fjord.id_for_label }}">{{ edit_form.fjord.label }}</label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. Thumbnail & Comment -->
+      <div class="ug-section-title"><i class="fas fa-image me-1"></i>Thumbnail &amp; Comment</div>
+      <div class="row g-3 mb-3">
+        <div class="col-md-6">
+          <label class="form-label dm-lbl" for="{{ edit_form.thumbnail_url.id_for_label }}">{{ edit_form.thumbnail_url.label }}</label>
+          {{ edit_form.thumbnail_url }}
+          {% if edit_form.thumbnail_url.errors %}<div class="text-danger small mt-1">{{ edit_form.thumbnail_url.errors }}</div>{% endif %}
+          <div id="ug-thumb-preview-wrap" class="mt-2 d-none">
+            <img id="ug-thumb-preview-img" class="ug-thumb-preview" src="" alt="Thumbnail preview">
+          </div>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label dm-lbl" for="{{ edit_form.thumbnail.id_for_label }}">{{ edit_form.thumbnail.label }}</label>
+          {{ edit_form.thumbnail }}
+          {% if edit_form.thumbnail.help_text %}<div class="form-text">{{ edit_form.thumbnail.help_text }}</div>{% endif %}
+          {% if edit_form.thumbnail.errors %}<div class="text-danger small mt-1">{{ edit_form.thumbnail.errors }}</div>{% endif %}
+        </div>
+        <div class="col-12">
+          <label class="form-label dm-lbl" for="{{ edit_form.comment.id_for_label }}">{{ edit_form.comment.label }}</label>
+          {{ edit_form.comment }}
+          {% if edit_form.comment.errors %}<div class="text-danger small mt-1">{{ edit_form.comment.errors }}</div>{% endif %}
+        </div>
+      </div>
+
+      <!-- Submit -->
+      <div class="d-flex flex-wrap align-items-center justify-content-end gap-2 pt-3 border-top" style="border-color: var(--pg-border-subtle) !important;">
+        <button type="submit" name="submit-gallery" value="Submit" class="btn btn-info btn-sm fw-semibold">
+          <i class="fas fa-save me-1"></i>Create Gallery
+        </button>
+      </div>
+    </div>
   </div>
 </form>

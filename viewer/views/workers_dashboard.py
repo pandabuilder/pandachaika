@@ -7,12 +7,12 @@ from collections import defaultdict
 from typing import Any
 
 import django.utils.timezone as django_tz
-from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db.models import Case, Count, IntegerField, Q, Value, When
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.views.decorators.http import require_http_methods
 
+from core.base.process_pool import get_default_max_workers
 from viewer.models import DownloadEvent
 from viewer.utils.requests import double_check_auth
 from viewer.utils.task_actions import (
@@ -1002,8 +1002,8 @@ def get_workers_dashboard_snapshot(
                     }
                 )
 
-    # Default pool workers info from settings
-    process_pool_workers = getattr(settings.CRAWLER_SETTINGS, "process_pool_workers", 0) or 4
+    # Processes in the pool of each worker (0 in the settings means half of the CPU cores)
+    process_pool_workers = get_default_max_workers()
 
     return {
         "summary": {

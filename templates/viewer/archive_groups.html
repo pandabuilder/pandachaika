@@ -1,158 +1,330 @@
 {% extends "viewer/base.html" %}
-{% block title %}Archive groups | {{ block.super }}{% endblock %}
+{% load static viewer_extras %}
+{% block title %}Archive Groups | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
-{% load static %}
+
+{% block extra_head %}
+  {% load compress %}
+  {% compress css %}
+    <link href="{% static 'css/vendor/jal/style.css' %}" type="text/css" media="all" rel="stylesheet" />
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+    <link href="{% static 'css/archive-groups.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+{% endblock %}
 
 {% block content %}
-  {% load viewer_extras %}
-  {% if messages %}
-    {% for message in messages %}
-      <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
-    {% endfor %}
-  {% endif %}
-  <!-- Archive groups  -->
-  {% if perms.viewer.add_archivegroup %}
-  <button class="btn btn-secondary collapse-icon" id="add-archive-group" data-bs-toggle="collapse" data-bs-target="#add-change-archive-group-form" name="add-archive-group" type="button" aria-label="toggle add wanted">Add Archive Group <i class="fas fa-chevron-down"></i></button>
-  {% include 'viewer/include/archive_group_edit.html' %}
-  {% endif %}
-  <div class="page-header">
-    <h2>Archive groups (showing first 6 archives)</h2>
-    <p class="lead">Number of archive groups (in page, total): {{ results|length }}, {{ results.paginator.count }}</p>
+<div class="container-fluid py-3">
+  {% include "viewer/include/dm_messages.html" %}
+
+  <!-- Page Header -->
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h3 mb-1"><i class="fas fa-layer-group text-info me-2"></i>Archive Groups</h2>
+      <p class="mb-0 small">
+        Curated static collections and dynamic rule-backed groups linked with Smart Views.
+      </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      {% if perms.viewer.change_archivegroup %}
+        <a href="{% url 'viewer:archive-group-editor' %}" class="btn btn-outline-info btn-sm">
+          <i class="fas fa-sliders-h me-1"></i>Visual Editor
+        </a>
+      {% endif %}
+      {% if perms.viewer.manage_archive %}
+        <a href="{% url 'viewer:manage-archives' %}" class="btn btn-outline-secondary btn-sm">
+          <i class="fas fa-file-archive me-1"></i>Manage Archives
+        </a>
+      {% endif %}
+      {% if perms.viewer.add_archivegroup %}
+        <button class="btn btn-info btn-sm text-dark fw-semibold" id="add-archive-group"
+                data-bs-toggle="collapse" data-bs-target="#add-change-archive-group-form"
+                type="button" aria-expanded="{% if open_create_panel %}true{% else %}false{% endif %}"
+                aria-controls="add-change-archive-group-form">
+          <i class="fas fa-plus me-1"></i>New Archive Group
+        </button>
+      {% endif %}
+    </div>
   </div>
-  <form action="{% url 'viewer:archive-groups' %}" method="GET">
-    {% for field in form %}
-      <div class="page-line">
-        {{ field.errors }}
-        {{ field }}
+
+  <!-- Create Group Collapsible Card -->
+  {% if perms.viewer.add_archivegroup %}
+    <div id="add-change-archive-group-form" class="collapse{% if open_create_panel %} show{% endif %}">
+      <form action="{% url 'viewer:archive-groups' %}" method="POST" class="dm-card">
+        {% csrf_token %}
+        <div class="dm-card-header d-flex justify-content-between align-items-center">
+          <span><i class="fas fa-plus-circle text-info me-2"></i>Create Archive Group</span>
+          <button type="button" class="btn-close btn-close-white btn-sm" data-bs-toggle="collapse" data-bs-target="#add-change-archive-group-form" aria-label="Close"></button>
+        </div>
+        <div class="p-3">
+          {% include "viewer/include/archive_group_edit.html" %}
+          <div class="d-flex justify-content-end gap-2 mt-3 pt-2 border-top" style="border-color: var(--pg-border-subtle) !important;">
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="collapse" data-bs-target="#add-change-archive-group-form">Cancel</button>
+            <button type="submit" name="submit-archive-group" value="Submit" class="btn btn-info btn-sm text-dark fw-semibold">
+              <i class="fas fa-check me-1"></i>Create Group
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  {% endif %}
+
+  <!-- Overview KPI Tiles -->
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-3">
+      <a class="dm-stat{% if not group_type_filter and not visibility_filter %} active{% endif %}" href="{% url 'viewer:archive-groups' %}">
+        <div class="dm-lbl">All Groups</div>
+        <div class="dm-val text-info">{{ stats.total }}</div>
+        <div class="dm-stat-sub">{{ results.paginator.count }} matching filter</div>
+      </a>
+    </div>
+    <div class="col-6 col-md-3">
+      <a class="dm-stat{% if group_type_filter == 'static' %} active{% endif %}" href="{% url 'viewer:archive-groups' %}?group_type=static">
+        <div class="dm-lbl">Static</div>
+        <div class="dm-val" style="color: #7dd3fc;">{{ stats.static }}</div>
+        <div class="dm-stat-sub">manual &amp; curated entries</div>
+      </a>
+    </div>
+    <div class="col-6 col-md-3">
+      <a class="dm-stat{% if group_type_filter == 'dynamic' %} active{% endif %}" href="{% url 'viewer:archive-groups' %}?group_type=dynamic">
+        <div class="dm-lbl">Dynamic</div>
+        <div class="dm-val" style="color: #d8b4fe;">{{ stats.dynamic }}</div>
+        <div class="dm-stat-sub">Smart View &amp; rule-backed</div>
+      </a>
+    </div>
+    <div class="col-6 col-md-3">
+      <a class="dm-stat{% if visibility_filter == 'public' %} active{% endif %}" href="{% url 'viewer:archive-groups' %}?visibility=public">
+        <div class="dm-lbl">Public</div>
+        <div class="dm-val text-success">{{ stats.public }}</div>
+        <div class="dm-stat-sub">shareable collections</div>
+      </a>
+    </div>
+  </div>
+
+  <!-- Search & Filters -->
+  <form action="{% url 'viewer:archive-groups' %}" method="GET" class="dm-card">
+    {% if request.GET.limit %}<input type="hidden" name="limit" value="{{ per_page }}">{% endif %}
+    <div class="p-3">
+      <div class="row g-2 align-items-end">
+        <div class="col-lg-4">
+          <label class="form-label dm-lbl" for="{{ form.title.id_for_label }}">Title / Details</label>
+          {{ form.title.errors }}
+          {{ form.title }}
+        </div>
+        <div class="col-6 col-md-3 col-lg-2">
+          <label class="form-label dm-lbl" for="ag-filter-type">Type</label>
+          <select id="ag-filter-type" name="group_type" class="form-select form-select-sm">
+            <option value="">All types</option>
+            <option value="static"{% if group_type_filter == 'static' %} selected{% endif %}>Static</option>
+            <option value="dynamic"{% if group_type_filter == 'dynamic' %} selected{% endif %}>Dynamic</option>
+          </select>
+        </div>
+        <div class="col-6 col-md-3 col-lg-2">
+          <label class="form-label dm-lbl" for="ag-filter-vis">Visibility</label>
+          <select id="ag-filter-vis" name="visibility" class="form-select form-select-sm">
+            <option value="">Any</option>
+            <option value="public"{% if visibility_filter == 'public' %} selected{% endif %}>Public</option>
+            <option value="private"{% if visibility_filter == 'private' %} selected{% endif %}>Private</option>
+          </select>
+        </div>
+        <div class="col-6 col-md-3 col-lg-1">
+          <label class="form-label dm-lbl" for="ag-sort">Sort</label>
+          <select id="ag-sort" name="sort" class="form-select form-select-sm">
+            <option value="position"{% if sort == 'position' %} selected{% endif %}>Position</option>
+            <option value="title"{% if sort == 'title' %} selected{% endif %}>Title</option>
+            <option value="create_date"{% if sort == 'create_date' %} selected{% endif %}>Created</option>
+            <option value="last_modified"{% if sort == 'last_modified' %} selected{% endif %}>Modified</option>
+          </select>
+        </div>
+        <div class="col-6 col-md-3 col-lg-1">
+          <label class="form-label dm-lbl" for="ag-asc">Order</label>
+          <select id="ag-asc" name="asc_desc" class="form-select form-select-sm">
+            <option value="asc"{% if asc_desc == 'asc' %} selected{% endif %}>Asc</option>
+            <option value="desc"{% if asc_desc == 'desc' %} selected{% endif %}>Desc</option>
+          </select>
+        </div>
+        <div class="col-lg-2 d-flex gap-2">
+          <button type="submit" name="apply" class="btn btn-info btn-sm text-dark fw-semibold flex-grow-1">
+            <i class="fas fa-search me-1"></i>Search
+          </button>
+          <a class="btn btn-outline-light btn-sm" href="{% url 'viewer:archive-groups' %}" title="Clear filters">
+            <i class="fas fa-times"></i>
+          </a>
+        </div>
       </div>
-    {% endfor %}
-    <div class="page-line row g-1">
-    <div class="col-md-auto">
-      <button type="submit" name="apply" class="btn btn-info">Search</button>
-    </div>
-    <div class="col-md-auto">
-      <a class="btn btn-light" href="{% url 'viewer:archive-groups' %}">Clear</a>
-    </div>
+
+      {% if title_query or group_type_filter or visibility_filter or preset_slug_filter %}
+        <div class="dm-chips mt-2 pt-2 border-top" style="border-color: var(--pg-border-subtle) !important;">
+          <span class="dm-lbl me-1">Active</span>
+          {% if title_query %}
+            <span class="dm-chip"><span class="dm-chip-label">Query:</span><span class="dm-chip-value">{{ title_query }}</span></span>
+          {% endif %}
+          {% if group_type_filter %}
+            <span class="dm-chip"><span class="dm-chip-label">Type:</span><span class="dm-chip-value">{{ group_type_filter|capfirst }}</span></span>
+          {% endif %}
+          {% if visibility_filter %}
+            <span class="dm-chip"><span class="dm-chip-label">Visibility:</span><span class="dm-chip-value">{{ visibility_filter|capfirst }}</span></span>
+          {% endif %}
+          {% if preset_slug_filter %}
+            <span class="dm-chip"><span class="dm-chip-label">Smart View:</span><span class="dm-chip-value">{{ preset_slug_filter }}</span></span>
+          {% endif %}
+        </div>
+      {% endif %}
     </div>
   </form>
-  <!-- Next/Prev page links  -->
-  {% if results.object_list and results.paginator.num_pages > 1 %}
-    <div>
-      <nav aria-label="Middle navigation">
-        <ul class="pagination justify-content-center my-0">
-          <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-              <span aria-hidden="true">&laquo;</span>
-            </a>
-          </li>
-          {% if results.has_previous %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.previous_page_number %}">Previous</a></li>
+
+  <!-- Top Pagination -->
+  <div class="mb-3">
+    {% include "viewer/include/dm_pagination.html" with page_obj=results noun="archive groups" jump_id="top" %}
+  </div>
+
+  <!-- Group Cards -->
+  {% for archive_group in results %}
+    <div class="dm-card ag-group-card">
+      <div class="dm-card-header">
+        <div class="d-flex flex-wrap align-items-center gap-2 min-w-0">
+          <a class="ag-group-title" href="{% url 'viewer:archive-group' archive_group.title_slug %}">
+            {% if archive_group.is_dynamic %}
+              <i class="fas fa-bolt me-1" style="color: #d8b4fe;" title="Dynamic Group"></i>
+            {% else %}
+              <i class="fas fa-layer-group text-info me-1" title="Static Group"></i>
+            {% endif %}
+            {{ archive_group.title }}
+          </a>
+          {% if archive_group.is_dynamic %}
+            <span class="badge ag-badge-dynamic">Dynamic</span>
           {% else %}
-            <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
+            <span class="badge ag-badge-static">Static</span>
           {% endif %}
-          <li class="page-item">
-            <div class="mid-item">Page {{ results.number }} of {{ results.paginator.num_pages }}</div>
-          </li>
-          {% if results.has_next %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.next_page_number %}">Next</a></li>
+          {% if archive_group.filter_preset %}
+            <span class="badge ag-badge-preset" title="Linked Smart View: {{ archive_group.filter_preset.name }}">
+              <i class="fas fa-bookmark me-1"></i>{{ archive_group.filter_preset.name }}
+            </span>
+          {% endif %}
+          {% if archive_group.public %}
+            <span class="badge ag-badge-public"><i class="fas fa-globe me-1"></i>Public</span>
           {% else %}
-            <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
+            <span class="badge ag-badge-private"><i class="fas fa-lock me-1"></i>Private</span>
           {% endif %}
-          <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last">
-              <span aria-hidden="true">&raquo;</span>
-            </a>
-          </li>
-        </ul>
-      </nav>
-    </div>
-  {% endif %}
-  <ul class="list-group">
-    {% for archive_group in results %}
-      <hr class="mt-2 mb-2">
-        <div class="arch-cont">
-        <h4><a href="{% url 'viewer:archive-group' archive_group.title_slug %}">{{ archive_group.title }}</a></h4>
-        {% for archive_entry in archive_group.archivegroup_entries|slice:":6" %}
-          {% include 'viewer/include/archive_group_entry.html' with archive_entry=archive_entry %}
-        {% endfor %}
+          <span class="badge bg-dark border border-secondary text-light">
+            {{ archive_group.archive_count }} archive{{ archive_group.archive_count|pluralize }}
+          </span>
+          <span class="small dm-dim">#{{ archive_group.position }}</span>
         </div>
-    {% endfor %}
-  </ul>
-  <!-- Next/Prev page links  -->
-  {% if results.object_list and results.paginator.num_pages > 1 %}
-    <div>
-      <nav aria-label="Middle navigation">
-        <ul class="pagination justify-content-center">
-          <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-              <span aria-hidden="true">&laquo;</span>
+        <div class="d-flex flex-wrap gap-1">
+          <a class="btn btn-outline-info btn-sm py-0 px-2" href="{% url 'viewer:archive-group' archive_group.title_slug %}">
+            <i class="fas fa-folder-open me-1"></i>Open
+          </a>
+          <a class="btn btn-outline-secondary btn-sm py-0 px-2"
+             href="{% url 'viewer:archive-search' %}?archive-group={{ archive_group.title_slug }}&group-order=1"
+             title="Browse in Archive Search">
+            <i class="fas fa-search"></i>
+          </a>
+          {% if perms.viewer.change_archivegroup %}
+            <a class="btn btn-outline-secondary btn-sm py-0 px-2"
+               href="{% url 'viewer:archive-group-edit' archive_group.title_slug %}" title="Edit group">
+              <i class="fas fa-edit me-1"></i>Edit
             </a>
-          </li>
-          {% if results.has_previous %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.previous_page_number %}">Previous</a></li>
-          {% else %}
-            <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
-          {% endif %}
-          <li class="page-item">
-            <div class="mid-item">Page {{ results.number }} of {{ results.paginator.num_pages }}</div>
-          </li>
-          {% if results.has_next %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.next_page_number %}">Next</a></li>
-          {% else %}
-            <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
-          {% endif %}
-          <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last">
-              <span aria-hidden="true">&raquo;</span>
+            <a class="btn btn-outline-secondary btn-sm py-0 px-2"
+               href="{% url 'viewer:archive-group-editor' %}?archive-group={{ archive_group.pk }}" title="Open in Visual Editor">
+              <i class="fas fa-sliders-h"></i>
             </a>
-          </li>
-        </ul>
-      </nav>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="p-3">
+        {% if archive_group.details %}
+          <div class="ag-group-details">{{ archive_group.details|truncatechars:240 }}</div>
+        {% endif %}
+        {% if archive_group.is_dynamic and archive_group.filter_chips %}
+          <div class="dm-chips mb-2">
+            <span class="dm-lbl me-1">Rules</span>
+            {% for lbl, val in archive_group.filter_chips %}
+              <span class="dm-chip">
+                <span class="dm-chip-label">{{ lbl }}{% if val %}:{% endif %}</span>
+                {% if val %}<span class="dm-chip-value">{{ val }}</span>{% endif %}
+              </span>
+            {% endfor %}
+          </div>
+        {% endif %}
+
+        {% if archive_group.preview_entries %}
+          <div class="ag-preview-strip">
+            {% for archive_entry in archive_group.preview_entries %}
+              {% include "viewer/include/archive_group_entry.html" with archive_entry=archive_entry archive_group=archive_group %}
+            {% endfor %}
+            {% if archive_group.archive_count > 6 %}
+              <a class="ag-more-card" href="{% url 'viewer:archive-group' archive_group.title_slug %}">
+                <div class="ag-more-count">+{{ archive_group.archive_count|add:"-6" }}</div>
+                <div class="small mt-1">View all {{ archive_group.archive_count }} archives</div>
+              </a>
+            {% endif %}
+          </div>
+        {% else %}
+          <div class="dm-empty py-3">
+            <i class="fas fa-inbox"></i>
+            {% if archive_group.is_dynamic %}
+              No archives currently match this group's filter rules.
+            {% else %}
+              This group has no archives yet.
+            {% endif %}
+          </div>
+        {% endif %}
+      </div>
     </div>
-  {% endif %}
+  {% empty %}
+    <div class="dm-card">
+      <div class="dm-empty">
+        <i class="fas fa-layer-group"></i>
+        No archive groups found matching your criteria.
+      </div>
+    </div>
+  {% endfor %}
+
+  <!-- Bottom Pagination -->
+  <div class="mt-3">
+    {% include "viewer/include/dm_pagination.html" with page_obj=results noun="archive groups" jump_id="bottom" %}
+  </div>
+</div>
 {% endblock %}
+
 {% block afterJQ %}
   {% load compress %}
   {% if perms.viewer.add_archivegroup %}
-  {{ edit_form.media }}
+    {{ edit_form.media }}
   {% endif %}
-  {% compress css %}
-    <link href="{% static 'css/vendor/jal/style.css' %}" type="text/css" media="all" rel="stylesheet" />
-  {% endcompress %}
-    {{ form.media }}
+  {{ form.media }}
   {% compress js %}
+    <script src="{% static 'js/dm-pages.js' %}"></script>
     <script>
-    let tagData = {};
-    const tagUrl = '{% url 'viewer:api' %}?at=';
-    function tagToHtml (tag) {
-        return '<div class="tag">' + tag + '</div>'
-    }
-    document.addEventListener("DOMContentLoaded", function() {
-        document.querySelectorAll('.tag-preview')?.forEach((element) => {
-            element.addEventListener("click", function (event) {
-                let el = event.currentTarget;
-                let pk = event.currentTarget.dataset['bsPk'];
-                if (tagData[pk]) {
-                    return tagData[pk];
-                } else {
-                    fetch(tagUrl + pk).then(function (response) {
-                        return response.json();
-                    }).then(function (body) {
-                        if (body.tags) {
-                            tagData[pk] = body.tags.map(tagToHtml);
-
-                            const popover = new bootstrap.Popover(el, {
-                                content: tagData[pk].join(""),
-                                html: true,
-                            })
-                            popover.show();
-
-                        }
+      (function() {
+        const tagData = {};
+        const tagUrl = '{% url "viewer:api" %}?at=';
+        function tagToHtml(tag) {
+          return '<div class="tag">' + tag + '</div>';
+        }
+        document.addEventListener('DOMContentLoaded', function() {
+          document.querySelectorAll('.tag-preview').forEach((element) => {
+            element.addEventListener('click', function(event) {
+              const el = event.currentTarget;
+              const pk = el.dataset['bsPk'];
+              if (tagData[pk]) return;
+              fetch(tagUrl + pk)
+                .then((r) => r.json())
+                .then((body) => {
+                  if (body.tags) {
+                    tagData[pk] = body.tags.map(tagToHtml);
+                    const popover = new bootstrap.Popover(el, {
+                      content: tagData[pk].join(''),
+                      html: true,
                     });
-                }
+                    popover.show();
+                  }
+                });
             });
+          });
         });
-    });
+      })();
     </script>
   {% endcompress %}
 {% endblock %}

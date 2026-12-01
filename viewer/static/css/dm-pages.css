@@ -1,8 +1,7 @@
 /*
- * Shared look for the streamlined admin/collaborator pages (submit queue, archive matching,
- * activity event log, downloads, server logs, monitored links, gallery/wanted management,
- * match groups, missing archives, and similar/repeated field tables). Same palette and
- * components as the database maintenance, workers dashboard and archive file check pages.
+ * Chaika Deep Navy — shared design system for PandaGallery / Chaika pages
+ * (originated on database maintenance / workers / file check and expanded across
+ * admin, collaborator, stats, detail, submit, archive groups, and release series views).
  */
 
 :root {

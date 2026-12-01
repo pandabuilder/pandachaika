@@ -961,22 +961,91 @@ class WantedGalleryCommand(forms.ModelForm):
 
 
 class ArchiveGroupCreateOrEditForm(ModelForm):
+    default_view = forms.ChoiceField(
+        required=False,
+        choices=(
+            ("grid", "Grid (cover cards)"),
+            ("list", "List (compact table)"),
+            ("extended", "Extended (list with tags & full metadata)"),
+        ),
+        initial="grid",
+        widget=forms.widgets.Select(attrs={"class": "form-select form-select-sm"}),
+        label="Default View",
+    )
+    default_per_page = forms.TypedChoiceField(
+        required=False,
+        coerce=int,
+        choices=((24, "24 / page"), (48, "48 / page"), (96, "96 / page")),
+        initial=48,
+        widget=forms.widgets.Select(attrs={"class": "form-select form-select-sm"}),
+        label="Default Page Size",
+    )
+    show_thumbnails = forms.BooleanField(
+        required=False,
+        initial=True,
+        widget=forms.widgets.CheckboxInput(attrs={"class": "form-check-input"}),
+        label="Show thumbnails in list/extended",
+    )
 
     class Meta:
         model = ArchiveGroup
-        fields = ["title", "details", "position", "public"]
+        fields = ["title", "details", "position", "public", "group_type", "filter_preset"]
         widgets = {
-            "title": forms.widgets.TextInput(attrs={"class": "form-control"}),
-            "details": forms.widgets.Textarea(attrs={"class": "form-control"}),
-            "position": forms.widgets.NumberInput(attrs={"min": 0, "class": "form-control"}),
+            "title": forms.widgets.TextInput(attrs={"class": "form-control form-control-sm", "placeholder": "Group title"}),
+            "details": forms.widgets.Textarea(
+                attrs={"class": "form-control form-control-sm", "rows": 2, "placeholder": "Optional notes or description"}
+            ),
+            "position": forms.widgets.NumberInput(attrs={"min": 0, "class": "form-control form-control-sm"}),
             "public": forms.widgets.CheckboxInput(attrs={"class": "form-check-input"}),
+            "group_type": forms.widgets.Select(attrs={"class": "form-select form-select-sm"}),
+            "filter_preset": forms.widgets.Select(attrs={"class": "form-select form-select-sm"}),
         }
 
-    def save(self, commit=True):
-        archive_group = super(ArchiveGroupCreateOrEditForm, self).save(commit=commit)
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        from viewer.models import SavedFilterPreset
+        from viewer.services.filter_presets import visible_presets
 
-        for archive_group_entry in archive_group.archivegroupentry_set.all():
-            archive_group_entry.save()
+        self.fields["group_type"].required = False
+        self.fields["filter_preset"].required = False
+        self.fields["filter_preset"].empty_label = "— Custom filter rules (no linked Smart View) —"
+        if user is not None:
+            allowed_ids = [p.pk for p in visible_presets(user, SavedFilterPreset.Target.ARCHIVE)]
+            if self.instance and self.instance.filter_preset_id and self.instance.filter_preset_id not in allowed_ids:
+                allowed_ids.append(self.instance.filter_preset_id)
+            self.fields["filter_preset"].queryset = SavedFilterPreset.objects.filter(pk__in=allowed_ids)
+        else:
+            self.fields["filter_preset"].queryset = SavedFilterPreset.objects.filter(
+                target=SavedFilterPreset.Target.ARCHIVE
+            )
+
+        if self.instance and self.instance.pk:
+            self.fields["default_view"].initial = self.instance.default_view
+            self.fields["default_per_page"].initial = self.instance.default_per_page
+            self.fields["show_thumbnails"].initial = self.instance.default_show_thumbnails
+
+    def clean_group_type(self):
+        return self.cleaned_data.get("group_type") or ArchiveGroup.GroupType.STATIC
+
+    def save(self, commit=True):
+        from viewer.services.archive_groups import clean_display_options
+
+        archive_group = super(ArchiveGroupCreateOrEditForm, self).save(commit=False)
+        # Only update display_options when display fields were provided (or on edit form submission);
+        # keeps minimal POSTs that don't include display fields working with defaults.
+        if any(k in self.data for k in ("default_view", "default_per_page", "show_thumbnails")):
+            archive_group.display_options = clean_display_options(
+                {
+                    "view": self.cleaned_data.get("default_view") or "grid",
+                    "per_page": self.cleaned_data.get("default_per_page") or 48,
+                    "show_thumbnails": bool(self.cleaned_data.get("show_thumbnails")),
+                }
+            )
+        if commit:
+            archive_group.save()
+            if archive_group.is_static:
+                for archive_group_entry in archive_group.archivegroupentry_set.all():
+                    archive_group_entry.save()
         return archive_group
 
 
@@ -1136,8 +1205,8 @@ class ArchiveEditForm(ModelForm):
         )
         self.fields["archive_groups"] = forms.ModelMultipleChoiceField(
             required=False,
-            queryset=ArchiveGroup.objects.all(),
-            initial=archive.archive_groups.all(),
+            queryset=ArchiveGroup.objects.filter(group_type=ArchiveGroup.GroupType.STATIC),
+            initial=archive.archive_groups.filter(group_type=ArchiveGroup.GroupType.STATIC),
             widget=autocomplete.ModelAlightMultiple(
                 url="archive-group-select-autocomplete",
                 attrs={"size": 1, "data-placeholder": "Archive groups", "class": "form-control", "data-width": "100%"},

@@ -856,45 +856,39 @@ def handle_get_as(request: HttpRequest, data: QueryDict, user_is_authenticated: 
 
 
 def handle_get_archive_group(request: HttpRequest, data: QueryDict, user_is_authenticated: bool):
+    from viewer.services.archive_groups import (
+        DYNAMIC_API_ENTRIES_DEFAULT_LIMIT,
+        serialize_archive_group,
+    )
+    from viewer.views.api.auth import get_api_context
+
     try:
         archive_group_id = _get_int(data, "archive-group")
     except ValueError:
         raise ApiError.not_found("ArchiveGroup does not exist.")
     try:
-        archive_group = ArchiveGroup.objects.get(pk=archive_group_id)
+        archive_group = ArchiveGroup.objects.select_related("filter_preset").get(pk=archive_group_id)
     except ArchiveGroup.DoesNotExist:
         raise ApiError.not_found("ArchiveGroup does not exist.")
     if not archive_group.public and not user_is_authenticated:
         raise ApiError.not_found("ArchiveGroup does not exist.")
 
-    archive_group_entries = (
-        ArchiveGroupEntry.objects.filter_by_authenticated_status(
-            authenticated=user_is_authenticated, archive_group=archive_group
-        )
-        .select_related("archive")
-        .prefetch_related(
-            Prefetch(
-                "archive__tags",
-            )
-        )
-    )
+    try:
+        limit = int(data.get("limit", DYNAMIC_API_ENTRIES_DEFAULT_LIMIT))
+    except ValueError:
+        limit = DYNAMIC_API_ENTRIES_DEFAULT_LIMIT
 
+    api_user = get_api_context(request).user if user_is_authenticated else None
+    payload = serialize_archive_group(
+        archive_group,
+        request,
+        user_is_authenticated=user_is_authenticated,
+        user=api_user,
+        include_entries=True,
+        dynamic_entries_limit=limit,
+    )
     response = json.dumps(
-        {
-            "id": archive_group.id,
-            "title": archive_group.title,
-            "title_slug": archive_group.title_slug,
-            "details": archive_group.details,
-            "position": archive_group.position,
-            "public": archive_group.public,
-            "create_date": int(timestamp_or_zero(archive_group.create_date)),
-            "last_modified": int(timestamp_or_zero(archive_group.last_modified)),
-            "archive_group_entries": [
-                archive_group_entry_to_json(archive_entry, user_is_authenticated, request)
-                for archive_entry in archive_group_entries
-            ],
-        },
-        # indent=2,
+        payload,
         sort_keys=True,
         ensure_ascii=False,
     )

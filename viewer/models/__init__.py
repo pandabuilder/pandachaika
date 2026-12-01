@@ -98,6 +98,7 @@ from viewer.models.events import (
 )
 
 from viewer.models.file_check import ArchiveFileCheck, ArchiveFileCheckIssue
+from viewer.models.filter_preset import SavedFilterPreset
 from viewer.models.release_series import ReleaseSeries, ReleaseSeriesDismissal
 from viewer.models.auto_wanted import AutoWantedSource
 from viewer.models.auto_updater import AutoUpdaterSchedule
@@ -109,6 +110,7 @@ __all__ = [
     "ArchiveFileCheckIssue",
     "ReleaseSeries",
     "ReleaseSeriesDismissal",
+    "SavedFilterPreset",
     # Common
     "EMPTY_TITLE",
     "IMAGE_PHASH_BLACK",

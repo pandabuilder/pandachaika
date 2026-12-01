@@ -1,11 +1,12 @@
 import atexit
 from collections.abc import Callable, Iterable
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import BrokenExecutor, CancelledError, Future, ProcessPoolExecutor, as_completed, wait
 import io
 import logging
 import multiprocessing
 from multiprocessing.context import BaseContext
 import os
+import shutil
 import threading
 import typing
 import zipfile
@@ -154,6 +155,66 @@ def map_in_pool[T, R](
             )
             return [func(item) for item in items]
         raise
+
+
+def run_tasks_in_pool[T, R](
+    func: Callable[[T], R],
+    items: Iterable[T],
+    on_task_done: Callable[[], None] | None = None,
+) -> list[R]:
+    """Run func over the items in the ProcessPoolExecutor, and return the results in the same order.
+
+    For tasks that write files. Unlike map_in_pool:
+    - An exception raised by func is raised here, instead of running every item again in-process. Only the items that
+      the pool couldn't run (it's broken, or was shut down) are run in-process.
+    - No task is still running when this returns or raises, so the caller can delete what they wrote.
+    - on_task_done is called in the calling thread after each item, to report activity.
+    """
+    tasks = list(items)
+    results: dict[int, R] = {}
+    futures: dict[Future[R], int] = {}
+    pool: ProcessPoolExecutor | None = None
+    pool_error: BaseException | None = None
+
+    try:
+        try:
+            pool = get_process_pool()
+            for index, task in enumerate(tasks):
+                futures[pool.submit(func, task)] = index
+        except Exception as e:
+            pool_error = e
+
+        for future in as_completed(futures):
+            try:
+                results[futures[future]] = future.result()
+            except (BrokenExecutor, CancelledError) as e:
+                pool_error = e
+                continue
+            if on_task_done:
+                on_task_done()
+    finally:
+        for future in futures:
+            future.cancel()
+        wait(futures)
+        if pool is not None and isinstance(pool_error, BrokenExecutor):
+            # The futures of a broken pool finish before its processes are terminated. Wait for them too.
+            pool.shutdown(wait=True)
+
+    if len(results) < len(tasks):
+        logger.warning(
+            "Process pool couldn't run %d of %d tasks of %s, running them in-process: %r",
+            len(tasks) - len(results),
+            len(tasks),
+            getattr(func, "__name__", str(func)),
+            pool_error,
+        )
+        for index, task in enumerate(tasks):
+            if index not in results:
+                results[index] = func(task)
+                if on_task_done:
+                    on_task_done()
+
+    return [results[index] for index in range(len(tasks))]
 
 
 # --- Standalone Worker Functions (Picklable across process boundaries) ---
@@ -322,6 +383,71 @@ def worker_resize_image(
     except Exception as e:
         logger.error("Failed to resize image to %s: %s", output_path, e)
         return None
+
+
+class ExtractImageTask(typing.NamedTuple):
+    """An image to extract from a zip file. The folders of the output paths must exist."""
+
+    zip_path: str
+    member_name: str
+    nested_zip_name: str | None
+    image_path: str
+    thumbnail_path: str
+    # (vertical, horizontal) maximum widths. None extracts the original file.
+    max_widths: tuple[int, int] | None
+
+
+class ExtractImageResult(typing.NamedTuple):
+    image_size: tuple[int, int]
+    thumbnail_size: tuple[int, int]
+
+
+def _write_extracted_image(
+    source: typing.IO[bytes], image_path: str, max_widths: tuple[int, int] | None
+) -> None:
+    from PIL import Image as PImage
+    from core.base.image_ops import downscale_upright
+
+    if max_widths is None:
+        with open(image_path, "wb") as output:
+            shutil.copyfileobj(source, output)
+        return
+
+    vertical_max_width, horizontal_max_width = max_widths
+    # The member is read to its end, so that zipfile checks its CRC. Pillow alone could stop before that.
+    with PImage.open(io.BytesIO(source.read())) as im:
+        resized_im = downscale_upright(
+            im, lambda width, height: (horizontal_max_width if width > height else vertical_max_width, 9999)
+        )
+        resized_im.save(image_path, "JPEG")
+
+
+def worker_extract_image(task: ExtractImageTask) -> ExtractImageResult:
+    """Extract an image from a zip (or nested zip) file, optionally resized, and create its thumbnail.
+
+    The CRC of the image is checked while it's read: zipfile.BadZipFile is raised if it's wrong.
+    """
+    from PIL import Image as PImage
+    from core.base.image_ops import downscale_upright, img_to_thumbnail
+
+    with (
+        zipfile.ZipFile(task.zip_path, "r") as my_zip,
+        my_zip.open(task.nested_zip_name or task.member_name) as current_file,
+    ):
+        if task.nested_zip_name:
+            with zipfile.ZipFile(current_file) as my_nested_zip, my_nested_zip.open(task.member_name) as nested_file:
+                _write_extracted_image(nested_file, task.image_path, task.max_widths)
+        else:
+            _write_extracted_image(current_file, task.image_path, task.max_widths)
+
+    with PImage.open(task.image_path) as im:
+        image_size = im.size
+        if im.mode in ("RGB", "L"):
+            thumb_im = downscale_upright(im, lambda width, height: (250, 362.5))
+        else:
+            thumb_im = img_to_thumbnail(im)
+        thumb_im.save(task.thumbnail_path, "JPEG")
+        return ExtractImageResult(image_size, thumb_im.size)
 
 
 # --- High-Level Helper Functions (Bypass GIL from worker threads) ---

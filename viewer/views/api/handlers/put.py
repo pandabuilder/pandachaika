@@ -9,7 +9,6 @@ from django.db.models import Prefetch
 from django.http import HttpResponse, HttpRequest
 from django.http.request import QueryDict
 
-from core.base.utilities import timestamp_or_zero
 from viewer.models import Archive, ArchiveGroup, ArchiveGroupEntry, Gallery, WantedGallery
 from viewer.utils.actions import event_log
 from viewer.utils.functions import archive_group_entry_to_json, wanted_gallery_to_json
@@ -27,65 +26,141 @@ from viewer.views.api.common import (
 logger = logging.getLogger(__name__)
 
 def handle_put_archive_group(request: HttpRequest, data: QueryDict, body: dict, user: User | AnonymousUser | None):
+    from viewer.models import SavedFilterPreset
+    from viewer.services.archive_groups import (
+        clean_display_options,
+        clean_dynamic_filter,
+        serialize_archive_group,
+        validate_dynamic_preset,
+    )
+
     try:
         archive_group_id = _get_int(data, "archive-group")
     except ValueError:
         raise ApiError.not_found("ArchiveGroup does not exist.")
     try:
-        body_entries = {entry["id"]: entry for entry in body["archive_group_entries"]}
-
         with transaction.atomic():
             archive_group = ArchiveGroup.objects.select_for_update(of=("self",)).get(pk=archive_group_id)
 
-            archive_group_entries = (
-                ArchiveGroupEntry.objects.filter(archive_group=archive_group)
-                .select_related("archive")
-                .select_for_update(of=("self",))
-                .prefetch_related(
-                    Prefetch(
-                        "archive__tags",
-                    )
-                )
-            )
+            new_group_type = str(body.get("group_type", archive_group.group_type) or archive_group.group_type)
+            if new_group_type not in ArchiveGroup.GroupType.values:
+                raise ApiError.bad_request(f"Invalid group_type '{new_group_type}'. Must be 'static' or 'dynamic'.")
 
+            new_public = bool(body["public"]) if "public" in body else archive_group.public
             archive_group.title = body["title"]
-            archive_group.details = body["details"]
-            archive_group.position = body["position"]
+            archive_group.details = body.get("details", "")
+            archive_group.position = body.get("position", archive_group.position)
+            archive_group.public = new_public
+            archive_group.group_type = new_group_type
+            if "display_options" in body:
+                try:
+                    archive_group.display_options = clean_display_options(body.get("display_options"))
+                except ValueError as exc:
+                    raise ApiError.bad_request(str(exc))
+
+            if new_group_type == ArchiveGroup.GroupType.DYNAMIC:
+                has_preset_field = "filter_preset_id" in body or "filter_preset" in body
+                raw_preset_id = body.get("filter_preset_id")
+                if raw_preset_id is None and isinstance(body.get("filter_preset"), dict):
+                    raw_preset_id = body["filter_preset"].get("id")
+
+                if has_preset_field and raw_preset_id not in (None, ""):
+                    try:
+                        preset_pk = int(raw_preset_id)
+                    except (TypeError, ValueError):
+                        raise ApiError.bad_request("filter_preset_id must be an integer.")
+                    preset = SavedFilterPreset.objects.filter(pk=preset_pk).first()
+                    if preset is None:
+                        raise ApiError.bad_request("SavedFilterPreset does not exist.")
+                    try:
+                        cleaned = validate_dynamic_preset(
+                            preset, user, public=new_public, exclude_group_pk=archive_group.pk
+                        )
+                    except PermissionError as exc:
+                        raise ApiError.forbidden(str(exc))
+                    except ValueError as exc:
+                        raise ApiError.bad_request(str(exc))
+                    archive_group.filter_preset = preset
+                    archive_group.filter_params = cleaned
+                elif has_preset_field and raw_preset_id in (None, ""):
+                    archive_group.filter_preset = None
+                    raw_filter = body.get("filter_params", archive_group.filter_params) or {}
+                    if not isinstance(raw_filter, dict):
+                        raise ApiError.bad_request("filter_params must be a JSON object.")
+                    try:
+                        archive_group.filter_params = clean_dynamic_filter(
+                            raw_filter, user, public=new_public, exclude_group_pk=archive_group.pk
+                        )
+                    except ValueError as exc:
+                        raise ApiError.bad_request(str(exc))
+                elif "filter_params" in body:
+                    raw_filter = body.get("filter_params") or {}
+                    if not isinstance(raw_filter, dict):
+                        raise ApiError.bad_request("filter_params must be a JSON object.")
+                    try:
+                        archive_group.filter_params = clean_dynamic_filter(
+                            raw_filter, user, public=new_public, exclude_group_pk=archive_group.pk
+                        )
+                    except ValueError as exc:
+                        raise ApiError.bad_request(str(exc))
+                elif archive_group.filter_preset_id is not None and archive_group.filter_preset is not None:
+                    # Re-validate existing linked preset against potentially updated public flag.
+                    try:
+                        archive_group.filter_params = validate_dynamic_preset(
+                            archive_group.filter_preset, user, public=new_public, exclude_group_pk=archive_group.pk
+                        )
+                    except PermissionError as exc:
+                        raise ApiError.forbidden(str(exc))
+                    except ValueError as exc:
+                        raise ApiError.bad_request(str(exc))
+                else:
+                    try:
+                        archive_group.filter_params = clean_dynamic_filter(
+                            archive_group.filter_params or {},
+                            user,
+                            public=new_public,
+                            exclude_group_pk=archive_group.pk,
+                        )
+                    except ValueError as exc:
+                        raise ApiError.bad_request(str(exc))
+            else:
+                archive_group.filter_preset = None
+                archive_group.filter_params = {}
+
             archive_group.save()
 
-            for entry in archive_group_entries:
-                if entry.pk in body_entries:
-                    entry.title = body_entries[entry.pk]["title"]
-                    entry.position = body_entries[entry.pk]["position"]
+            if archive_group.is_static and "archive_group_entries" in body:
+                body_entries = {
+                    entry["id"]: entry for entry in body["archive_group_entries"] if entry.get("id") is not None
+                }
+                archive_group_entries = (
+                    ArchiveGroupEntry.objects.filter(archive_group=archive_group)
+                    .select_related("archive")
+                    .select_for_update(of=("self",))
+                )
+                for entry in archive_group_entries:
+                    if entry.pk in body_entries:
+                        entry.title = body_entries[entry.pk]["title"]
+                        entry.position = body_entries[entry.pk]["position"]
 
-                    if entry.archive.id != body_entries[entry.pk]["archive"]["id"]:
-                        try:
-                            new_archive = Archive.objects.get(pk=body_entries[entry.pk]["archive"]["id"])
-                            entry.archive = new_archive
-                        except Archive.DoesNotExist:
-                            pass
+                        if entry.archive.id != body_entries[entry.pk]["archive"]["id"]:
+                            try:
+                                new_archive = Archive.objects.get(pk=body_entries[entry.pk]["archive"]["id"])
+                                entry.archive = new_archive
+                            except Archive.DoesNotExist:
+                                pass
 
-                    entry.save()
+                        entry.save()
 
-        response = json.dumps(
-            {
-                "id": archive_group.id,
-                "title": archive_group.title,
-                "title_slug": archive_group.title_slug,
-                "details": archive_group.details,
-                "position": archive_group.position,
-                "public": archive_group.public,
-                "create_date": int(timestamp_or_zero(archive_group.create_date)),
-                "last_modified": int(timestamp_or_zero(archive_group.last_modified)),
-                "archive_group_entries": [
-                    archive_group_entry_to_json(archive_entry, True, request)
-                    for archive_entry in sorted(archive_group_entries, key=lambda x: x.position or 0)
-                ],
-            },
-            # indent=2,
-            sort_keys=True,
-            ensure_ascii=False,
+        archive_group = ArchiveGroup.objects.select_related("filter_preset").get(pk=archive_group.pk)
+        payload = serialize_archive_group(
+            archive_group,
+            request,
+            user_is_authenticated=True,
+            user=user,
+            include_entries=True,
         )
+        response = json.dumps(payload, sort_keys=True, ensure_ascii=False)
         return HttpResponse(response, content_type="application/json; charset=utf-8")
 
     except ArchiveGroup.DoesNotExist:
@@ -102,7 +177,7 @@ def handle_put_archive_group_entry(
     try:
         with transaction.atomic():
             archive_group_entry = (
-                ArchiveGroupEntry.objects.select_related("archive")
+                ArchiveGroupEntry.objects.select_related("archive", "archive_group")
                 .prefetch_related(
                     Prefetch(
                         "archive__tags",
@@ -111,6 +186,8 @@ def handle_put_archive_group_entry(
                 .select_for_update(of=("self",))
                 .get(pk=archive_group_entry_id)
             )
+            if archive_group_entry.archive_group.is_dynamic:
+                raise ApiError.bad_request("Cannot modify manual entries on a dynamic archive group.")
 
             archive_group_entry.title = body["title"]
             archive_group_entry.position = body["position"]
@@ -126,7 +203,6 @@ def handle_put_archive_group_entry(
 
             response = json.dumps(
                 archive_group_entry_to_json(archive_group_entry, True, request),
-                # indent=2,
                 sort_keys=True,
                 ensure_ascii=False,
             )

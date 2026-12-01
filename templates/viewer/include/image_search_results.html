@@ -1,43 +1,160 @@
-{% if results %}
-<h3>Results ({{ results|length }})</h3>
-<table class="table table-striped">
-    <thead>
-        <tr>
-            <th>Thumbnail</th>
-            <th>Archive</th>
-            <th>Image</th>
-            <th>Link</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for result in results %}
-        <tr>
-            <td>
-                {% if result.archive.thumbnail %}
-                <img src="{{ result.archive.thumbnail.url }}" alt="Thumbnail" style="width: 200px; max-width: 300px;">
-
-                {% else %}
-                <span class="text-muted">No thumb</span>
-                {% endif %}
-            </td>
-            <td>{{ result.archive.title|default:result.archive.id }}</td>
-            <td>{{ result.image.filename }} (Page {{ result.image.archive_position }})</td>
-            <td>
-                <a href="{% url 'viewer:archive' result.archive.id %}" class="btn btn-sm btn-outline-primary"
-                    target="_blank">View in Archive</a>
-            </td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
-{% elif not error %}
-<div class="alert alert-warning">
-    No matches found for the image.
-</div>
+{% if error %}
+  <div class="alert alert-danger py-2 mb-3" role="alert">
+    <i class="fas fa-exclamation-triangle me-1"></i><strong>Error:</strong> {{ error }}
+  </div>
 {% endif %}
 
-{% if error %}
-<div class="alert alert-danger">
-    Error: {{ error }}
-</div>
+{% if not error %}
+  <div class="dm-card" id="is-results-card"
+       data-recent-hash="{% if target_phash %}{{ target_phash }}{% else %}{{ target_sha1 }}{% endif %}"
+       data-recent-kind="{% if target_phash %}pHash{% elif target_sha1 %}SHA1{% endif %}"
+       data-recent-label="{% if uploaded_name %}{{ uploaded_name|truncatechars:18 }}{% elif target_phash %}{{ target_phash }}{% elif target_sha1 %}{{ target_sha1|slice:':12' }}…{% endif %}"
+       data-recent-count="{{ results|length|default:'0' }}">
+
+    <div class="dm-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <span>
+          <i class="fas fa-poll-h text-info me-1"></i>
+          Results
+          <span class="badge {% if results %}bg-success{% else %}bg-secondary{% endif %} ms-1">{{ results|length|default:"0" }}</span>
+        </span>
+        {% if elapsed_ms is not None %}
+          <span class="small dm-muted">{{ elapsed_ms }} ms</span>
+        {% endif %}
+        {% if target_phash %}
+          <span class="dm-chip">
+            <span class="dm-chip-label">pHash</span>
+            <code class="dm-code border-0 p-0 bg-transparent">{{ target_phash }}</code>
+            <button type="button" class="btn btn-link btn-sm p-0 dm-muted" data-is-copy="{{ target_phash }}" title="Copy pHash" aria-label="Copy pHash">
+              <i class="fas fa-copy"></i>
+            </button>
+          </span>
+        {% endif %}
+        {% if target_sha1 %}
+          <span class="dm-chip">
+            <span class="dm-chip-label">SHA1</span>
+            <code class="dm-code border-0 p-0 bg-transparent">{{ target_sha1|slice:":12" }}…</code>
+            <button type="button" class="btn btn-link btn-sm p-0 dm-muted" data-is-copy="{{ target_sha1 }}" title="Copy full SHA1" aria-label="Copy full SHA1">
+              <i class="fas fa-copy"></i>
+            </button>
+          </span>
+        {% endif %}
+      </div>
+
+      {% if results %}
+        <div class="d-flex flex-wrap align-items-center gap-2 ms-auto">
+          <input type="search" id="is-results-filter" class="form-control form-control-sm"
+                 style="max-width: 14rem;" placeholder="Filter matches…" aria-label="Filter matches">
+          <div class="btn-group btn-group-sm" role="group" aria-label="Results layout">
+            <button type="button" class="btn btn-outline-info active" data-is-view="grid" title="Card grid view">
+              <i class="fas fa-th-large"></i>
+            </button>
+            <button type="button" class="btn btn-outline-info" data-is-view="table" title="Table view">
+              <i class="fas fa-list"></i>
+            </button>
+          </div>
+        </div>
+      {% endif %}
+    </div>
+
+    {% if results %}
+      <!-- Grid View -->
+      <div class="p-3" id="is-view-grid">
+        <div class="is-grid">
+          {% for result in results %}
+            <div class="is-card" data-is-item data-is-text="{{ result.archive.best_title }} {{ result.image.image_name|default:'' }} {{ result.image.archive_position }} {{ result.match_types|join:' ' }}">
+              <a href="{% url 'viewer:archive' result.archive.id %}" target="_blank" rel="noopener" class="is-card-cover">
+                {% if result.archive.thumbnail %}
+                  <img src="{{ result.archive.thumbnail.url }}" alt="{{ result.archive.best_title }}" loading="lazy">
+                {% else %}
+                  <span class="dm-dim"><i class="fas fa-image fa-2x"></i></span>
+                {% endif %}
+                <div class="is-card-badges">
+                  {% for mtype in result.match_types %}
+                    <span class="badge {% if mtype == 'sha1' %}is-badge-sha1{% else %}is-badge-phash{% endif %}">{{ mtype|upper }}</span>
+                  {% endfor %}
+                </div>
+                <span class="is-card-page">Page {{ result.image.archive_position }}</span>
+              </a>
+              <div class="is-card-body">
+                <a href="{% url 'viewer:archive' result.archive.id %}" target="_blank" rel="noopener" class="is-card-title" title="{{ result.archive.best_title }}">
+                  {{ result.archive.best_title|default:result.archive.id }}
+                </a>
+                <div class="small dm-muted text-truncate" title="{{ result.image.image_name|default:'' }}">
+                  {{ result.image.image_name|default:"—" }}
+                </div>
+                <div class="d-flex flex-wrap gap-1 mt-auto pt-1">
+                  <a href="{% url 'viewer:archive' result.archive.id %}" class="btn btn-outline-info btn-sm py-0 flex-grow-1" target="_blank" rel="noopener">
+                    <i class="fas fa-archive me-1"></i>Archive
+                  </a>
+                  {% if user.is_authenticated %}
+                    <a href="{% url 'viewer:image-view' result.image.pk %}" class="btn btn-outline-secondary btn-sm py-0" target="_blank" rel="noopener" title="View matched image">
+                      <i class="fas fa-eye"></i>
+                    </a>
+                  {% endif %}
+                </div>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Table View -->
+      <div class="table-responsive d-none" id="is-view-table">
+        <table class="table table-dm table-hover table-sm dm-sortable mb-0">
+          <thead>
+            <tr>
+              <th style="width: 56px;">Cover</th>
+              <th data-dm-sort="text">Archive</th>
+              <th data-dm-sort="text">Matched Image</th>
+              <th data-dm-sort="num" class="text-end">Page</th>
+              <th data-dm-sort="text">Match</th>
+              <th class="text-end">Links</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for result in results %}
+              <tr data-is-item data-is-text="{{ result.archive.best_title }} {{ result.image.image_name|default:'' }} {{ result.image.archive_position }} {{ result.match_types|join:' ' }}">
+                <td>
+                  {% if result.archive.thumbnail %}
+                    <img class="dm-thumb" src="{{ result.archive.thumbnail.url }}" alt="" loading="lazy">
+                  {% else %}
+                    <span class="dm-thumb dm-thumb-placeholder"><i class="fas fa-image"></i></span>
+                  {% endif %}
+                </td>
+                <td class="dm-wrap">
+                  <a href="{% url 'viewer:archive' result.archive.id %}" target="_blank" rel="noopener" class="text-info text-decoration-none fw-semibold">
+                    {{ result.archive.best_title|default:result.archive.id }}
+                  </a>
+                  <div class="small dm-muted">Archive #{{ result.archive.id }}</div>
+                </td>
+                <td class="dm-wrap small">{{ result.image.image_name|default:"—" }}</td>
+                <td class="text-end" data-dm-value="{{ result.image.archive_position }}">{{ result.image.archive_position }}</td>
+                <td class="text-nowrap">
+                  {% for mtype in result.match_types %}
+                    <span class="badge {% if mtype == 'sha1' %}is-badge-sha1{% else %}is-badge-phash{% endif %} me-1">{{ mtype|upper }}</span>
+                  {% endfor %}
+                </td>
+                <td class="text-end text-nowrap">
+                  <a href="{% url 'viewer:archive' result.archive.id %}" class="btn btn-outline-info btn-sm py-0" target="_blank" rel="noopener">
+                    <i class="fas fa-archive me-1"></i>Archive
+                  </a>
+                  {% if user.is_authenticated %}
+                    <a href="{% url 'viewer:image-view' result.image.pk %}" class="btn btn-outline-secondary btn-sm py-0 ms-1" target="_blank" rel="noopener">
+                      <i class="fas fa-eye me-1"></i>Image
+                    </a>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="dm-empty">
+        <i class="fas fa-search"></i>
+        No matches found for this image or hash.
+      </div>
+    {% endif %}
+  </div>
 {% endif %}

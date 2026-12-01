@@ -918,6 +918,8 @@ class ArchiveGroupSelectAutocomplete(autocomplete.AlightQuerySetView):
 
     def get_queryset(self) -> QuerySet:
         qs = ArchiveGroup.objects.all().order_by("position")
+        if self.request.GET.get("include_dynamic") != "1":
+            qs = qs.filter(group_type=ArchiveGroup.GroupType.STATIC)
 
         q = self.q
         q_formatted = "%" + q.replace(" ", "%") + "%"

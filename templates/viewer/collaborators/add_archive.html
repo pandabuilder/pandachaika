@@ -1,25 +1,83 @@
 {% extends "viewer/base.html" %}
-{% block title %}Add new archive | {{ block.super }}{% endblock %}
+{% load static viewer_extras %}
+{% block title %}Upload Archive | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
 
-{% load static %}
 {% block extra_head %}
-    <script type="text/javascript" src="{% static 'js/vendor/htmx.min.js' %}"></script>
+  {% load compress %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+  <script type="text/javascript" src="{% static 'js/vendor/htmx.min.js' %}"></script>
+  <style>
+    .ua-dropzone {
+      border: 2px dashed var(--pg-border);
+      border-radius: 8px;
+      background: var(--pg-bg-inset);
+      padding: 1.25rem 1rem;
+      text-align: center;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+    .ua-dropzone.ua-drag-over {
+      border-color: var(--pg-accent-blue);
+      background: #002d60;
+    }
+    .ua-progress {
+      height: 1.35rem;
+      background: var(--pg-bg-darkest);
+      border: 1px solid var(--pg-border-subtle);
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
 {% endblock %}
 
 {% block content %}
-<div id="messages-slot">
-{% include 'viewer/include/messages.html' %}
+<div class="container-fluid py-3" style="max-width: 1100px;">
+  <div id="messages-slot">
+    {% include "viewer/include/dm_messages.html" %}
+  </div>
+
+  <!-- Page Header -->
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h3 mb-1"><i class="fas fa-file-upload text-info me-2"></i>Upload Archive</h2>
+      <p class="mb-0 small">Upload a new archive file directly and configure its initial metadata and gallery link.</p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      {% if perms.viewer.manage_archive %}
+        <a href="{% url 'viewer:manage-archives' %}" class="btn btn-outline-info btn-sm">
+          <i class="fas fa-archive me-1"></i>Manage Archives
+        </a>
+      {% endif %}
+      {% if perms.viewer.add_gallery %}
+        <a href="{% url 'viewer:upload-gallery' %}" class="btn btn-outline-secondary btn-sm">
+          <i class="fas fa-plus-square me-1"></i>Upload Gallery
+        </a>
+      {% endif %}
+      {% if perms.viewer.crawler_adder %}
+        <a href="{% url 'viewer:user-crawler' %}" class="btn btn-outline-secondary btn-sm">
+          <i class="fas fa-link me-1"></i>User Crawler
+        </a>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if perms.viewer.upload_with_metadata_archive %}
+    {% include "viewer/include/archive_add.html" %}
+  {% else %}
+    <div class="dm-card">
+      <div class="dm-empty">
+        <i class="fas fa-lock"></i>You do not have permission to upload archives.
+      </div>
+    </div>
+  {% endif %}
 </div>
-<div class="page-header">
-<h2>Add new Archive</h2>
-<p class="lead">Upload a new file as an Archive, and set some initial fields</p>
-</div>
-{% if perms.viewer.upload_with_metadata_archive %}
-{% include 'viewer/include/archive_add.html' %}
-{% endif %}
 {% endblock %}
 
 {% block afterJQ %}
   {{ edit_form.media }}
+  {% load compress %}
+  {% compress js %}
+    <script src="{% static 'js/dm-pages.js' %}"></script>
+  {% endcompress %}
 {% endblock %}

@@ -1,0 +1,168 @@
+/* Shared styles for Web Crawler, User Crawler, and Folder Crawler pages (layered after dm-pages.css). */
+
+.cw-dropzone {
+  position: relative;
+  border-radius: 6px;
+}
+
+.cw-dropzone.cw-drag-over textarea {
+  border-color: var(--pg-accent-blue) !important;
+  box-shadow: 0 0 0 0.25rem rgba(54, 176, 249, 0.28) !important;
+}
+
+.cw-drop-overlay {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: rgba(0, 26, 76, 0.88);
+  border: 2px dashed var(--pg-accent-blue);
+  border-radius: 6px;
+  align-items: center;
+  justify-content: center;
+  color: var(--pg-text-primary);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.cw-dropzone.cw-drag-over .cw-drop-overlay {
+  display: flex;
+}
+
+.cw-textarea {
+  min-height: 7rem;
+  max-height: 22rem;
+  resize: vertical;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.cw-inset-box {
+  background: var(--pg-bg-inset);
+  border: 1px solid var(--pg-border-subtle);
+  border-radius: 6px;
+  padding: 0.75rem 0.9rem;
+}
+
+.cw-progress {
+  height: 1.35rem;
+  background: var(--pg-bg-darkest);
+  border: 1px solid var(--pg-border-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.cw-mini-stat {
+  background: var(--pg-bg-inset);
+  border: 1px solid var(--pg-border-subtle);
+  border-radius: 6px;
+  padding: 0.45rem 0.6rem;
+  height: 100%;
+}
+
+.cw-mini-stat .dm-val {
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.cw-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.cw-priority-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.5rem;
+}
+
+.cw-priority-item {
+  background: var(--pg-bg-inset);
+  border: 1px solid var(--pg-border-subtle);
+  border-radius: 6px;
+  padding: 0.4rem 0.6rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.cw-priority-item label {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--pg-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cw-priority-item input {
+  width: 4.25rem;
+  text-align: center;
+}
+
+.cw-args-box {
+  background: var(--pg-bg-darkest);
+  border: 1px solid var(--pg-border-subtle);
+  border-radius: 6px;
+  padding: 0.5rem 0.65rem;
+  max-height: 12rem;
+  overflow-y: auto;
+  font-family: monospace;
+  font-size: 0.78rem;
+  color: #90caf9;
+  color-scheme: dark;
+  word-break: break-all;
+}
+
+.cw-trace-box {
+  background: var(--pg-bg-darkest);
+  border: 1px solid rgba(220, 53, 69, 0.4);
+  border-radius: 6px;
+  padding: 0.55rem 0.7rem;
+  max-height: 14rem;
+  overflow: auto;
+  font-family: monospace;
+  font-size: 0.75rem;
+  color: #fca5a5;
+  white-space: pre-wrap;
+  color-scheme: dark;
+}
+
+.table-dm tr.cw-selected-row > td {
+  background-color: var(--pg-bg-selected) !important;
+}
+
+.cw-badge-info {
+  background: rgba(54, 176, 249, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(54, 176, 249, 0.35);
+}
+
+.cw-badge-success {
+  background: rgba(40, 167, 69, 0.16);
+  color: #7ee787;
+  border: 1px solid rgba(40, 167, 69, 0.4);
+}
+
+.cw-badge-warning {
+  background: rgba(255, 193, 7, 0.14);
+  color: #ffd666;
+  border: 1px solid rgba(255, 193, 7, 0.35);
+}
+
+.cw-badge-danger {
+  background: rgba(220, 53, 69, 0.16);
+  color: #fca5a5;
+  border: 1px solid rgba(220, 53, 69, 0.4);
+}
+
+.cw-badge-muted {
+  background: rgba(139, 164, 190, 0.14);
+  color: #8ba4be;
+  border: 1px solid rgba(139, 164, 190, 0.35);
+}
+
+.cw-url-feedback-list {
+  max-height: 14rem;
+  overflow-y: auto;
+  color-scheme: dark;
+}

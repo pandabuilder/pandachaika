@@ -1,162 +1,638 @@
 {% extends "viewer/base.html" %}
-{% block title %}{{ archive.best_title }} | {{ block.super }}{% endblock %}
+{% load static viewer_extras %}
+{% block title %}Image Data — {{ archive.best_title }} | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
-{% load static %}
+
+{% block extra_head %}
+  {% load compress %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+  <style>
+    .id-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id-sha1-wrap { display: inline-flex; align-items: center; gap: 0.3rem; max-width: 100%; }
+    .id-sha1 {
+      font-size: 0.78rem;
+      max-width: 11rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      display: inline-block;
+      vertical-align: middle;
+    }
+    .id-copy-btn {
+      color: var(--pg-text-secondary);
+      background: transparent;
+      border: 0;
+      padding: 0 0.25rem;
+      font-size: 0.75rem;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .id-copy-btn:hover { color: var(--pg-accent-blue); }
+    .id-copy-btn.id-copied { color: #4cd964; }
+    .id-ctx-box {
+      background: var(--pg-bg-inset);
+      border: 1px solid var(--pg-border-subtle);
+      border-radius: 6px;
+      padding: 0.45rem 0.6rem;
+      font-size: 0.8rem;
+      min-width: 16rem;
+      max-width: 32rem;
+    }
+    .id-ctx-key { color: #7dd3fc; font-weight: 600; }
+    .id-bubble-list {
+      background: var(--pg-bg-darkest);
+      border: 1px solid var(--pg-border-subtle);
+      border-radius: 4px;
+      max-height: 200px;
+      overflow-y: auto;
+      color-scheme: dark;
+    }
+    .id-format-pills { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.2rem; }
+    .id-name-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+    }
+    .id-preview-btn {
+      --bs-btn-padding-y: 0.05rem;
+      --bs-btn-padding-x: 0.35rem;
+      --bs-btn-font-size: 0.72rem;
+      line-height: 1.3;
+    }
+    .id-preview-btn.active {
+      background-color: #1b5cad;
+      border-color: var(--pg-accent-blue);
+      color: #ffffff;
+    }
+    .id-inline-preview {
+      margin-top: 0.45rem;
+      padding: 0.45rem;
+      background: var(--pg-bg-darkest);
+      border: 1px solid var(--pg-border);
+      border-radius: 6px;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.35rem;
+      max-width: 100%;
+    }
+    .id-inline-preview img {
+      display: block;
+      max-width: 260px;
+      max-height: 360px;
+      width: auto;
+      height: auto;
+      border-radius: 4px;
+      border: 1px solid var(--pg-border-subtle);
+      background: #000a14;
+    }
+    .id-inline-preview.id-preview-full img {
+      max-width: min(760px, 70vw);
+      max-height: 75vh;
+    }
+    .id-inline-warn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      background: rgba(255, 193, 7, 0.12);
+      border: 1px solid rgba(255, 193, 7, 0.35);
+      color: #ffd666;
+      border-radius: 4px;
+      padding: 0.2rem 0.5rem;
+      font-size: 0.78rem;
+      margin-top: 0.35rem;
+      margin-left: 1.6rem;
+    }
+  </style>
+{% endblock %}
 
 {% block content %}
-  {% if messages %}
-    {% for message in messages %}
-      <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
-    {% endfor %}
+<div class="container-fluid py-3">
+  {% include "viewer/include/dm_messages.html" %}
+
+  <!-- Page Header -->
+  <div class="dm-page-header">
+    <div class="min-w-0">
+      <h2 class="h3 mb-1">
+        <i class="fas fa-images text-info me-2"></i>Image Data List
+      </h2>
+      <p class="mb-0 small text-break">
+        Archive <code class="dm-code">#{{ archive.pk }}</code>:
+        <a href="{% url 'viewer:archive' archive.pk %}" class="text-info text-decoration-none fw-semibold">{{ archive.best_title }}</a>
+      </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <a href="{% url 'viewer:archive' archive.pk %}" class="btn btn-outline-info btn-sm">
+        <i class="fas fa-arrow-left me-1"></i>Back to Archive
+      </a>
+      {% if perms.viewer.read_archive_change_log %}
+        <a href="{% url 'viewer:archive-change-log' archive.pk %}" class="btn btn-outline-secondary btn-sm">
+          <i class="fas fa-history me-1"></i>Change Log
+        </a>
+      {% endif %}
+      {% if user.is_staff %}
+        <a href="{% url 'viewer:archive-edit' archive.pk 'edit' %}" class="btn btn-outline-secondary btn-sm">
+          <i class="fas fa-edit me-1"></i>Edit Archive
+        </a>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Summary KPI Row -->
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-3">
+      <div class="dm-stat">
+        <div class="dm-lbl">Images</div>
+        <div class="dm-val text-info id-num">{{ results.paginator.count|default:"0" }}</div>
+        <div class="dm-stat-sub">showing {{ results|length }} on this page</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="dm-stat">
+        <div class="dm-lbl">Total Image Size</div>
+        <div class="dm-val text-light id-num">{{ image_stats.total_size|filesizeformat }}</div>
+        <div class="dm-stat-sub">
+          {% if archive.filesize %}archive file {{ archive.filesize|filesizeformat }}{% else %}uncompressed sum{% endif %}
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="dm-stat">
+        <div class="dm-lbl">Extracted / SHA1</div>
+        <div class="dm-val text-success id-num">
+          {{ image_stats.extracted_count }}<span class="fs-6 fw-normal dm-muted"> / {{ image_stats.sha1_count }}</span>
+        </div>
+        <div class="dm-stat-sub">
+          {% if user.is_authenticated and has_contextual_props %}
+            {{ contextual_image_count }} with contextual info on page
+          {% else %}
+            extracted · hashed
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="dm-stat">
+        <div class="dm-lbl">Formats</div>
+        {% if image_stats.formats %}
+          <div class="id-format-pills">
+            {% for fmt in image_stats.formats %}
+              <span class="badge dm-badge-outline text-info">{{ fmt.image_format }} <span class="dm-muted">{{ fmt.count }}</span></span>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="dm-val dm-muted">—</div>
+          <div class="dm-stat-sub">no format info</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  {% if user.is_authenticated and results.object_list %}
+    <!-- Inline Preview Tool Bar -->
+    <div class="dm-card" id="id-inline-toolbar" data-unextracted-count="{{ unextracted_page_count }}">
+      <div class="dm-tool">
+        <div class="dm-tool-info">
+          <div class="dm-tool-name">
+            <i class="fas fa-eye"></i>Inline Image Previews
+            {% if unextracted_page_count %}
+              <span class="badge dm-badge-outline text-warning ms-1">{{ unextracted_page_count }} not extracted on page</span>
+            {% else %}
+              <span class="badge dm-badge-outline text-success ms-1">All extracted on disk</span>
+            {% endif %}
+          </div>
+          <div class="dm-tool-desc">
+            Click the <i class="fas fa-eye text-info"></i> button next to any File Name to load that image inline, or load all images on this page at once.
+          </div>
+          <div class="id-inline-warn">
+            <i class="fas fa-exclamation-triangle"></i>
+            <span>
+              <strong>Note:</strong> When an archive is not extracted, inline previews are fetched and decoded dynamically from the <code class="dm-code">.zip</code> file on the server.
+              Use <em>Load all</em> carefully on large unextracted archives (requests are throttled in small batches to limit CPU and disk I/O).
+            </span>
+          </div>
+        </div>
+        <div class="dm-tool-controls">
+          <select id="id-preview-mode" class="form-select form-select-sm" title="Inline preview resolution" aria-label="Inline preview resolution">
+            <option value="thumb" selected>Thumbnails (faster)</option>
+            <option value="full">Full resolution</option>
+          </select>
+          <span id="id-load-all-status" class="small dm-muted id-num d-none"></span>
+          <button type="button" id="id-load-all-btn" class="btn btn-sm {% if unextracted_page_count %}btn-outline-warning{% else %}btn-outline-info{% endif %}">
+            <i class="fas fa-images me-1"></i>Load all on page ({{ results|length }})
+          </button>
+          <button type="button" id="id-stop-load-btn" class="btn btn-sm btn-outline-danger d-none">
+            <i class="fas fa-stop me-1"></i>Stop
+          </button>
+          <button type="button" id="id-hide-all-btn" class="btn btn-sm btn-outline-secondary" disabled>
+            <i class="fas fa-eye-slash me-1"></i>Hide all
+          </button>
+        </div>
+      </div>
+    </div>
   {% endif %}
 
-  <!-- Wanted galleries  -->
-  <div class="page-header">
-    <h2>Image Data List for Archive: <a href="{% url 'viewer:archive' archive.pk %}">{{ archive.best_title }}</a></h2>
-    <p class="lead">Number of images (in page, total): {{ results|length }}, {{ results.paginator.count|default:"0" }}</p>
-  </div>
-  {% load viewer_extras %}
-  <!-- Next/Prev page links  -->
-    {% if results.object_list and results.paginator.num_pages > 1 %}
-      <div>
-        <nav aria-label="Middle navigation">
-          <ul class="pagination justify-content-center my-0">
-            <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-                <span aria-hidden="true">&laquo;</span>
-              </a>
-            </li>
-            {% if results.has_previous %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.previous_page_number %}">Previous</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
-            {% endif %}
-            <li class="page-item">
-              <div class="mid-item">Page {{ results.number }} of {{ results.paginator.num_pages }}</div>
-            </li>
-            {% if results.has_next %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.next_page_number %}">Next</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
-            {% endif %}
-            <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last">
-                <span aria-hidden="true">&raquo;</span>
-              </a>
-            </li>
-          </ul>
-        </nav>
+  <!-- Results Card -->
+  <div class="dm-card">
+    <div class="dm-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <div class="flex-grow-1">
+        {% include "viewer/include/dm_pagination.html" with page_obj=results noun="images" per_page_options=per_page_options per_page=per_page jump_id="top" %}
       </div>
-    {% endif %}
-      <table class="table table-bordered table-sm generic-table">
+      <div style="min-width: 14rem; max-width: 20rem;" class="ms-auto">
+        <input type="search" class="form-control form-control-sm"
+               placeholder="Filter page rows… (press /)"
+               aria-label="Filter image rows"
+               data-dm-hotkey="/"
+               data-dm-filter="#image-data-table tbody tr.id-row"
+               data-dm-filter-empty="#id-filter-empty">
+      </div>
+    </div>
+
+    <div class="table-responsive">
+      <table class="table table-dm table-hover table-sm dm-sortable" id="image-data-table">
         <thead>
-        <tr>
-          <th style="width:4%">#</th><th style="width:7%">Archive Position</th><th>File Name</th><th style="width:7%">File Size</th><th style="width:7%">SHA1</th><th style="width:4%">Height</th><th style="width:4%">Width</th><th style="width:4%">Format</th><th style="width:4%">Mode</th>{% if user.is_authenticated and has_contextual_props %}<th>Contextual Info</th>{% endif %}{% if user.is_authenticated %}<th style="width:7%">Download</th>{% endif %}
-        </tr>
+          <tr>
+            <th data-dm-sort="num" class="text-end" style="width: 4%;">#</th>
+            <th data-dm-sort="num" class="text-end" style="width: 7%;">Archive Pos</th>
+            <th data-dm-sort="text">File Name</th>
+            <th data-dm-sort="num" class="text-end" style="width: 8%;">File Size</th>
+            <th data-dm-sort="text" style="width: 13%;">SHA1</th>
+            <th data-dm-sort="num" class="text-end" style="width: 6%;">Width</th>
+            <th data-dm-sort="num" class="text-end" style="width: 6%;">Height</th>
+            <th data-dm-sort="text" style="width: 6%;">Format</th>
+            <th data-dm-sort="text" style="width: 6%;">Mode</th>
+            {% if user.is_authenticated and has_contextual_props %}<th>Contextual Info</th>{% endif %}
+            {% if user.is_authenticated %}<th class="text-center" style="width: 8%;">Download</th>{% endif %}
+          </tr>
         </thead>
         <tbody>
-        {% for image in results %}
-          <tr>
-            <td>
-              {{ image.position }}
-            </td>
-            <td>
-              {{ image.archive_position }}
-            </td>
-            <td>
-              {% if user.is_authenticated %}
-                <a href="{% url 'viewer:image-view' image.pk %}">{{ image.image_name }}</a>
-              {% else %}
-                {{ image.image_name }}
-              {% endif %}
-            </td>
-            <td>
-              {{ image.image_size|filesizeformat }}
-            </td>
-            <td>
-              {{ image.sha1 }}
-            </td>
-            <td>
-              {{ image.original_height }}
-            </td>
-            <td>
-              {{ image.original_width }}
-            </td>
-            <td>
-              {{ image.image_format }}
-            </td>
-            <td>
-              {{ image.image_mode }}
-            </td>
-            {% if user.is_authenticated and has_contextual_props %}
-              <td class="small">
-                {% if image.contextual_properties %}
-                  {% for prop in image.contextual_properties %}
-                    {% if prop.name == 'bubble_transcripts' %}
-                      {% with bubble_items=prop.value|json_list %}
-                        <div class="mt-1">
-                          <strong>bubble_transcripts ({{ bubble_items|length|default:"0" }}):</strong>
-                          {% if bubble_items %}
-                            <ol class="mb-1 border rounded ps-4 py-1 pe-2" style="max-height: 200px; overflow-y: auto;">
-                              {% for bubble in bubble_items %}
-                                <li class="text-break" style="white-space: pre-line;">{% if bubble %}{{ bubble }}{% else %}<span class="text-muted fst-italic">[empty]</span>{% endif %}</li>
-                              {% endfor %}
-                            </ol>
-                          {% elif bubble_items is not None %}
-                            <span class="text-muted fst-italic">[]</span>
-                          {% else %}
-                            <span class="text-break">{{ prop.value }}</span>
-                          {% endif %}
-                        </div>
-                      {% endwith %}
-                    {% elif prop.name == 'transcript' %}
-                      <div class="mt-1"><strong>transcript:</strong> <span class="text-break" style="white-space: pre-line;">{{ prop.value }}</span></div>
-                    {% else %}
-                      <div><strong>{{ prop.name }}:</strong> <span class="text-break">{{ prop.value }}</span></div>
-                    {% endif %}
-                  {% endfor %}
+          {% for image in results %}
+            <tr class="id-row" data-dm-filter-text="{{ image.position }} {{ image.archive_position }} {{ image.image_name|default:'' }} {{ image.sha1|default:'' }} {{ image.image_format|default:'' }} {{ image.image_mode|default:'' }}">
+              <td class="text-end id-num dm-muted" data-dm-value="{{ image.position }}">{{ image.position }}</td>
+              <td class="text-end id-num" data-dm-value="{{ image.archive_position }}">{{ image.archive_position }}</td>
+              <td class="dm-wrap">
+                <div class="id-name-row">
+                  {% if user.is_authenticated %}
+                    <button type="button"
+                            class="btn btn-outline-info id-preview-btn"
+                            data-id-preview-toggle
+                            data-thumb-src="{% if image.extracted and image.thumbnail %}{{ image.thumbnail.url }}{% else %}{% url 'viewer:archive-live-image' archive.pk image.position %}{% endif %}"
+                            data-full-src="{% url 'viewer:image-view' image.pk %}"
+                            data-extracted="{% if image.extracted %}1{% else %}0{% endif %}"
+                            data-img-alt="{{ image.image_name|default:'Image' }}"
+                            title="{% if image.extracted %}Toggle inline preview{% else %}Toggle inline preview (dynamically reads from zip){% endif %}"
+                            aria-expanded="false"
+                            aria-label="Toggle inline preview for {{ image.image_name|default:image.position }}">
+                      <i class="fas fa-eye"></i>
+                    </button>
+                    <a href="{% url 'viewer:image-view' image.pk %}" class="text-info text-decoration-none">{{ image.image_name|default:"—" }}</a>
+                  {% else %}
+                    {{ image.image_name|default:"—" }}
+                  {% endif %}
+                  {% if image.extracted %}
+                    <span class="badge dm-badge-outline text-success" title="Extracted to disk">ext</span>
+                  {% endif %}
+                </div>
+                {% if user.is_authenticated %}
+                  <div class="id-inline-preview d-none" data-id-preview-slot></div>
                 {% endif %}
               </td>
-            {% endif %}
-            {% if user.is_authenticated %}
-              <td class="text-center">
-                <a class="btn btn-outline-primary btn-sm" href="{% url 'viewer:image-download' image.pk %}">Download</a>
+              <td class="text-end id-num" data-dm-value="{{ image.image_size|default:0 }}">
+                {% if image.image_size is not None %}{{ image.image_size|filesizeformat }}{% else %}<span class="dm-dim">—</span>{% endif %}
               </td>
-            {% endif %}
+              <td>
+                {% if image.sha1 %}
+                  <span class="id-sha1-wrap">
+                    <code class="dm-code id-sha1" title="{{ image.sha1 }}">{{ image.sha1 }}</code>
+                    <button type="button" class="id-copy-btn" data-copy-sha1="{{ image.sha1 }}" title="Copy SHA1" aria-label="Copy SHA1">
+                      <i class="fas fa-copy"></i>
+                    </button>
+                  </span>
+                {% else %}
+                  <span class="dm-dim">—</span>
+                {% endif %}
+              </td>
+              <td class="text-end id-num" data-dm-value="{{ image.original_width|default:0 }}">{{ image.original_width|default:"—" }}</td>
+              <td class="text-end id-num" data-dm-value="{{ image.original_height|default:0 }}">{{ image.original_height|default:"—" }}</td>
+              <td>
+                {% if image.image_format %}
+                  <span class="badge dm-badge-outline text-info">{{ image.image_format }}</span>
+                {% else %}
+                  <span class="dm-dim">—</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if image.image_mode %}
+                  <span class="badge bg-secondary">{{ image.image_mode }}</span>
+                {% else %}
+                  <span class="dm-dim">—</span>
+                {% endif %}
+              </td>
+              {% if user.is_authenticated and has_contextual_props %}
+                <td class="small">
+                  {% if image.contextual_properties %}
+                    <div class="id-ctx-box">
+                      {% for prop in image.contextual_properties %}
+                        {% if prop.name == 'bubble_transcripts' %}
+                          {% with bubble_items=prop.value|json_list %}
+                            <div class="{% if not forloop.first %}mt-1{% endif %}">
+                              <span class="id-ctx-key">bubble_transcripts ({{ bubble_items|length|default:"0" }}):</span>
+                              {% if bubble_items %}
+                                <ol class="mb-0 mt-1 ps-4 py-1 pe-2 id-bubble-list">
+                                  {% for bubble in bubble_items %}
+                                    <li class="text-break" style="white-space: pre-line;">{% if bubble %}{{ bubble }}{% else %}<span class="dm-dim fst-italic">[empty]</span>{% endif %}</li>
+                                  {% endfor %}
+                                </ol>
+                              {% elif bubble_items is not None %}
+                                <span class="dm-dim fst-italic">[]</span>
+                              {% else %}
+                                <span class="text-break">{{ prop.value }}</span>
+                              {% endif %}
+                            </div>
+                          {% endwith %}
+                        {% elif prop.name == 'transcript' %}
+                          <div class="{% if not forloop.first %}mt-1{% endif %}">
+                            <span class="id-ctx-key">transcript:</span>
+                            <span class="text-break" style="white-space: pre-line;">{{ prop.value }}</span>
+                          </div>
+                        {% else %}
+                          <div>
+                            <span class="id-ctx-key">{{ prop.name }}:</span>
+                            <span class="text-break">{{ prop.value }}</span>
+                          </div>
+                        {% endif %}
+                      {% endfor %}
+                    </div>
+                  {% else %}
+                    <span class="dm-dim">—</span>
+                  {% endif %}
+                </td>
+              {% endif %}
+              {% if user.is_authenticated %}
+                <td class="text-center text-nowrap">
+                  <a class="btn btn-outline-info btn-sm py-0 px-2" href="{% url 'viewer:image-download' image.pk %}" title="Download original image">
+                    <i class="fas fa-download me-1"></i>Download
+                  </a>
+                </td>
+              {% endif %}
+            </tr>
+          {% empty %}
+            <tr class="dm-sort-fixed">
+              <td colspan="{% if user.is_authenticated and has_contextual_props %}11{% elif user.is_authenticated %}10{% else %}9{% endif %}" class="dm-empty">
+                <i class="fas fa-images"></i>No image records stored for this archive.
+              </td>
+            </tr>
+          {% endfor %}
+          <tr id="id-filter-empty" class="dm-sort-fixed d-none">
+            <td colspan="{% if user.is_authenticated and has_contextual_props %}11{% elif user.is_authenticated %}10{% else %}9{% endif %}" class="dm-empty">
+              <i class="fas fa-search"></i>No images on this page match your filter.
+            </td>
           </tr>
-        {% endfor %}
         </tbody>
       </table>
-  <!-- Next/Prev page links  -->
-    {% if results.object_list and results.paginator.num_pages > 1 %}
-      <div>
-        <nav aria-label="Middle navigation">
-          <ul class="pagination justify-content-center">
-            <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-                <span aria-hidden="true">&laquo;</span>
-              </a>
-            </li>
-            {% if results.has_previous %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.previous_page_number %}">Previous</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
-            {% endif %}
-            <li class="page-item">
-              <div class="mid-item">Page {{ results.number }} of {{ results.paginator.num_pages }}</div>
-            </li>
-            {% if results.has_next %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.next_page_number %}">Next</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
-            {% endif %}
-            <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last">
-                <span aria-hidden="true">&raquo;</span>
-              </a>
-            </li>
-          </ul>
-        </nav>
+    </div>
+
+    {% if results.paginator.num_pages > 1 %}
+      <div class="dm-card-header border-top border-bottom-0" style="border-radius: 0 0 8px 8px;">
+        {% include "viewer/include/dm_pagination.html" with page_obj=results noun="images" per_page_options=per_page_options per_page=per_page jump_id="bottom" %}
       </div>
     {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block afterJQ %}
+  {% load compress %}
+  {% compress js %}
+    <script src="{% static 'js/dm-pages.js' %}"></script>
+  {% endcompress %}
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      // Copy SHA1 button
+      document.addEventListener('click', function (ev) {
+        const btn = ev.target.closest('[data-copy-sha1]');
+        if (!btn) return;
+        const val = btn.getAttribute('data-copy-sha1') || '';
+        if (!val || !navigator.clipboard) return;
+        navigator.clipboard.writeText(val).then(function () {
+          btn.classList.add('id-copied');
+          btn.innerHTML = '<i class="fas fa-check"></i>';
+          setTimeout(function () {
+            btn.classList.remove('id-copied');
+            btn.innerHTML = '<i class="fas fa-copy"></i>';
+          }, 1500);
+        }).catch(function () {});
+      });
+
+      {% if user.is_authenticated %}
+      // Inline image preview logic (authenticated users)
+      const modeSelect = document.getElementById('id-preview-mode');
+      const loadAllBtn = document.getElementById('id-load-all-btn');
+      const stopLoadBtn = document.getElementById('id-stop-load-btn');
+      const hideAllBtn = document.getElementById('id-hide-all-btn');
+      const loadAllStatus = document.getElementById('id-load-all-status');
+
+      let batchController = null;
+
+      function currentMode() {
+        return (modeSelect && modeSelect.value === 'full') ? 'full' : 'thumb';
+      }
+
+      function updateHideAllState() {
+        if (!hideAllBtn) return;
+        const anyOpen = Boolean(document.querySelector('[data-id-preview-slot]:not(.d-none)'));
+        hideAllBtn.disabled = !anyOpen;
+      }
+
+      function setButtonOpen(btn, isOpen) {
+        btn.classList.toggle('active', isOpen);
+        btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+        btn.innerHTML = isOpen ? '<i class="fas fa-eye-slash"></i>' : '<i class="fas fa-eye"></i>';
+      }
+
+      function loadInlinePreview(btn, modeOverride) {
+        const cell = btn.closest('td');
+        const slot = cell ? cell.querySelector('[data-id-preview-slot]') : null;
+        if (!slot) return Promise.resolve();
+
+        const mode = modeOverride || currentMode();
+        const targetSrc = mode === 'full' ? btn.getAttribute('data-full-src') : btn.getAttribute('data-thumb-src');
+        const fullSrc = btn.getAttribute('data-full-src') || '';
+        const altText = btn.getAttribute('data-img-alt') || 'Image';
+
+        slot.classList.remove('d-none');
+        slot.classList.toggle('id-preview-full', mode === 'full');
+        setButtonOpen(btn, true);
+        updateHideAllState();
+
+        if (slot.dataset.loadedSrc === targetSrc && slot.dataset.loadedOk === '1') {
+          return Promise.resolve();
+        }
+
+        slot.dataset.loadedSrc = targetSrc;
+        slot.dataset.loadedOk = '0';
+        slot.innerHTML = '<div class="small dm-muted py-1 px-2"><i class="fas fa-spinner fa-spin text-info me-1"></i>Loading image…</div>';
+
+        return new Promise(function (resolve) {
+          const img = new Image();
+          img.alt = altText;
+          img.onload = function () {
+            if (slot.dataset.loadedSrc !== targetSrc) {
+              resolve();
+              return;
+            }
+            slot.dataset.loadedOk = '1';
+            slot.innerHTML = '';
+            const link = document.createElement('a');
+            link.href = fullSrc;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            link.title = 'Open original image in new tab';
+            link.appendChild(img);
+            slot.appendChild(link);
+
+            const controls = document.createElement('div');
+            controls.className = 'd-flex align-items-center gap-2 small';
+            const toggleResBtn = document.createElement('button');
+            toggleResBtn.type = 'button';
+            toggleResBtn.className = 'btn btn-link btn-sm p-0 text-info text-decoration-none';
+            toggleResBtn.textContent = mode === 'full' ? 'Switch to thumbnail' : 'Load full size';
+            toggleResBtn.addEventListener('click', function () {
+              loadInlinePreview(btn, mode === 'full' ? 'thumb' : 'full');
+            });
+            const hideBtn = document.createElement('button');
+            hideBtn.type = 'button';
+            hideBtn.className = 'btn btn-link btn-sm p-0 dm-muted text-decoration-none';
+            hideBtn.textContent = 'Hide';
+            hideBtn.addEventListener('click', function () {
+              hideInlinePreview(btn);
+            });
+            controls.appendChild(toggleResBtn);
+            controls.appendChild(hideBtn);
+            slot.appendChild(controls);
+            resolve();
+          };
+          img.onerror = function () {
+            if (slot.dataset.loadedSrc !== targetSrc) {
+              resolve();
+              return;
+            }
+            slot.dataset.loadedOk = '0';
+            slot.innerHTML = '<div class="small text-danger py-1 px-2"><i class="fas fa-exclamation-triangle me-1"></i>Could not load image preview.</div>';
+            resolve();
+          };
+          img.src = targetSrc;
+        });
+      }
+
+      function hideInlinePreview(btn) {
+        const cell = btn.closest('td');
+        const slot = cell ? cell.querySelector('[data-id-preview-slot]') : null;
+        if (slot) slot.classList.add('d-none');
+        setButtonOpen(btn, false);
+        updateHideAllState();
+      }
+
+      document.addEventListener('click', function (ev) {
+        const btn = ev.target.closest('[data-id-preview-toggle]');
+        if (!btn) return;
+        const cell = btn.closest('td');
+        const slot = cell ? cell.querySelector('[data-id-preview-slot]') : null;
+        if (!slot) return;
+        if (slot.classList.contains('d-none')) {
+          loadInlinePreview(btn);
+        } else {
+          hideInlinePreview(btn);
+        }
+      });
+
+      if (hideAllBtn) {
+        hideAllBtn.addEventListener('click', function () {
+          if (batchController) {
+            batchController.cancelled = true;
+          }
+          document.querySelectorAll('[data-id-preview-toggle]').forEach(hideInlinePreview);
+        });
+      }
+
+      if (stopLoadBtn) {
+        stopLoadBtn.addEventListener('click', function () {
+          if (batchController) {
+            batchController.cancelled = true;
+          }
+        });
+      }
+
+      if (loadAllBtn) {
+        loadAllBtn.addEventListener('click', function () {
+          const allButtons = Array.from(document.querySelectorAll('#image-data-table tbody tr.id-row:not(.d-none) [data-id-preview-toggle]'));
+          if (!allButtons.length) return;
+
+          const unextractedInQueue = allButtons.filter(function (b) { return b.getAttribute('data-extracted') !== '1'; }).length;
+          const mode = currentMode();
+          if (unextractedInQueue > 20 || (mode === 'full' && allButtons.length > 20)) {
+            const detail = unextractedInQueue > 0
+              ? unextractedInQueue + ' of these image(s) are not extracted and will be dynamically read from the zip file on the server.'
+              : 'All ' + allButtons.length + ' full-resolution images will be loaded inline.';
+            if (!window.confirm('Load ' + allButtons.length + ' image previews inline?\n\n' + detail)) {
+              return;
+            }
+          }
+
+          if (batchController) {
+            batchController.cancelled = true;
+          }
+          const controller = { cancelled: false };
+          batchController = controller;
+
+          let completed = 0;
+          let cursor = 0;
+          const total = allButtons.length;
+          const concurrency = 4;
+
+          loadAllBtn.disabled = true;
+          if (stopLoadBtn) stopLoadBtn.classList.remove('d-none');
+          if (loadAllStatus) {
+            loadAllStatus.classList.remove('d-none');
+            loadAllStatus.textContent = 'Loading 0 / ' + total + '…';
+          }
+
+          function next() {
+            if (controller.cancelled || cursor >= total) {
+              return Promise.resolve();
+            }
+            const btn = allButtons[cursor++];
+            return loadInlinePreview(btn, mode).then(function () {
+              completed++;
+              if (loadAllStatus && batchController === controller) {
+                loadAllStatus.textContent = (controller.cancelled ? 'Stopped at ' : 'Loading ') + completed + ' / ' + total + (controller.cancelled ? '' : '…');
+              }
+              return next();
+            });
+          }
+
+          const workers = [];
+          for (let i = 0; i < Math.min(concurrency, total); i++) {
+            workers.push(next());
+          }
+          Promise.all(workers).then(function () {
+            if (batchController !== controller) return;
+            batchController = null;
+            loadAllBtn.disabled = false;
+            if (stopLoadBtn) stopLoadBtn.classList.add('d-none');
+            if (loadAllStatus) {
+              loadAllStatus.textContent = controller.cancelled
+                ? 'Stopped (' + completed + ' / ' + total + ' loaded)'
+                : 'Loaded ' + completed + ' / ' + total;
+            }
+            updateHideAllState();
+          });
+        });
+      }
+      {% endif %}
+    });
+  </script>
 {% endblock %}

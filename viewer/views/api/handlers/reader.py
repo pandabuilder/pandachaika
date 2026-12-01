@@ -249,6 +249,19 @@ def handle_get_archives_quick(request: HttpRequest, data: QueryDict, user_is_aut
 
 def handle_get_archives_browse(request: HttpRequest, data: QueryDict, user_is_authenticated: bool) -> HttpResponse:
     """Paginated archive listing with the same filters and sorting as the archive search page."""
+    from viewer.models import SavedFilterPreset
+    from viewer.services.filter_presets import get_usable_preset, merge_preset_into_querydict
+
+    api_user = get_api_context(request).user if user_is_authenticated else None
+    active_preset = get_usable_preset(
+        data.get("preset"),
+        api_user,
+        SavedFilterPreset.Target.ARCHIVE,
+        allow_public_for_anonymous=True,
+    )
+    if active_preset is not None:
+        data = merge_preset_into_querydict(data, active_preset)
+
     display_prms: DataDict = {}
     parameters = dict(request.session["parameters"]) if "parameters" in request.session else {}
 

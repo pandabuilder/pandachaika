@@ -6,15 +6,20 @@ from django.db.models import Count, Q
 from django.db.models.functions import TruncMonth
 
 from viewer.forms import GallerySearchForm
-from viewer.models import Tag, Gallery
+from viewer.models import Tag, Gallery, SavedFilterPreset
+from viewer.services.filter_presets import get_usable_preset, merge_preset_into_querydict, preset_to_json, visible_presets
 from django.contrib.auth.decorators import login_required
 
 @login_required
 def stats_view(request):
     gallery_search_form = GallerySearchForm(form_name="filter-gallery-form")
+    gallery_presets = [
+        preset_to_json(p, request.user) for p in visible_presets(request.user, SavedFilterPreset.Target.GALLERY)
+    ]
     context = {
         'page_title': 'Stats & Visualization',
         'gallery_search_form': gallery_search_form,
+        'gallery_presets': gallery_presets,
     }
     return render(request, 'viewer/stats.html', context)
 
@@ -25,15 +30,18 @@ CUTOFF_DATE = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
 
 @login_required
 def stats_api(request):
-    chart_type = request.GET.get('chart')
-    chart_order = request.GET.get('timeline_order', DEFAULT_TIMELINE_ORDER)
-    chart_tag_scope = request.GET.get('chart_tag_scope')
+    active_preset = get_usable_preset(request.GET.get("preset"), request.user, SavedFilterPreset.Target.GALLERY)
+    effective_get = merge_preset_into_querydict(request.GET, active_preset)
+
+    chart_type = effective_get.get('chart')
+    chart_order = effective_get.get('timeline_order', DEFAULT_TIMELINE_ORDER)
+    chart_tag_scope = effective_get.get('chart_tag_scope')
 
     if chart_order not in [DEFAULT_TIMELINE_ORDER, 'create_date']:
         chart_order = DEFAULT_TIMELINE_ORDER
 
     # Apply filters
-    params = request.GET.dict()
+    params = effective_get.dict()
     # Set default sort if not present, though filter_galleries_simple handles it
     if 'sort' not in params:
         params['sort'] = 'posted'

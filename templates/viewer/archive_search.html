@@ -17,6 +17,19 @@
   {% endif %}
   <form action="{% url 'viewer:archive-search' %}" method="GET">
     <div id="main-search" class="collapse{% if prm.main_filters %} show{% endif %}">
+      {% if search_presets %}
+        <div class="page-line d-flex flex-wrap align-items-center gap-1">
+          <span class="small text-muted me-1"><i class="fas fa-bookmark me-1"></i>Smart Views:</span>
+          {% for p in search_presets %}
+            <a class="btn btn-sm {% if active_preset and active_preset.pk == p.pk %}btn-info{% else %}btn-outline-secondary{% endif %}"
+               href="{% url 'viewer:archive-search' %}?preset={{ p.slug }}"
+               title="{{ p.description }}">{{ p.name }}</a>
+          {% endfor %}
+          {% if active_preset %}
+            <a class="btn btn-sm btn-outline-light ms-1" href="{% url 'viewer:archive-rss' %}?preset={{ active_preset.slug }}" title="RSS feed for this Smart View"><i class="fas fa-rss me-1"></i>RSS</a>
+          {% endif %}
+        </div>
+      {% endif %}
       {% for field in form %}
         <div class="page-line">
           {{ field.errors }}

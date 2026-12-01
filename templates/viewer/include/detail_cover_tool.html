@@ -1,0 +1,6 @@
+{% comment %}Shows the cover in a popover: thumbnail.{% endcomment %}
+{% if thumbnail.name %}
+  <button type="button" class="btn btn-sm dt-btn img-preview" data-image-url="{{ thumbnail.url }}" data-bs-placement="{% if user.is_authenticated %}left{% else %}top{% endif %}"><i class="fas fa-fw fa-image"></i>Hover for cover</button>
+{% else %}
+  <button type="button" class="btn btn-sm dt-btn" disabled title="No cover"><i class="fas fa-fw fa-image"></i>Hover for cover</button>
+{% endif %}

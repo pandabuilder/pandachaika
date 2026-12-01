@@ -31,6 +31,7 @@
     );
   }
 
+  // Not rounded: the fractions would add up along a row, moving the buttons after it.
   function measureElementWidth(el) {
     if (!el || isFluidElement(el)) {
       return null;
@@ -44,11 +45,11 @@
     if (el.matches && el.matches('.task-status')) {
       const btn = el.querySelector('.task-status-btn') || el;
       const w = btn.getBoundingClientRect().width;
-      return w > 0 ? Math.ceil(w) : null;
+      return w > 0 ? w : null;
     }
     if (el.classList && el.classList.contains('btn')) {
       const w = el.getBoundingClientRect().width;
-      return w > 0 ? Math.ceil(w) : null;
+      return w > 0 ? w : null;
     }
     // Wrapper elements (.task-action spans/forms with display: contents or d-inline): measure their visible children.
     const rects = [];
@@ -63,7 +64,7 @@
       }
     }
     if (rects.length === 1) {
-      return Math.ceil(rects[0].width);
+      return rects[0].width;
     }
     if (rects.length > 1) {
       let minTop = Infinity;
@@ -81,10 +82,10 @@
       }
       // Single horizontal row: span includes flex gap between paired buttons (e.g. Expand + Expand resized).
       const span = maxTop - minTop < 8 ? maxRight - minLeft : maxWidth;
-      return span > 0 ? Math.ceil(span) : null;
+      return span > 0 ? span : null;
     }
     const fallback = el.getBoundingClientRect().width;
-    return fallback > 0 ? Math.ceil(fallback) : null;
+    return fallback > 0 ? fallback : null;
   }
 
   function lockStatusWidth(statusEl, width) {
@@ -134,7 +135,7 @@
         return;
       }
       const container =
-        status.closest('.action-toolbar-card, .tools-toolbar-card, .list-group') ||
+        status.closest('.dt-tools, .list-group') ||
         document.getElementById('content') ||
         document.body;
       if (container) {

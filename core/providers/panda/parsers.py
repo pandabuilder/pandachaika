@@ -760,7 +760,11 @@ class Parser(BaseParser):
             self.link_run.links_to_process += len(unique_urls) + len(unique_page_urls)
 
         batch_collector = getattr(self.settings, "crawl_batch_collector", None)
-        summary_log = logger.debug if batch_collector is not None else logger.info
+        summary_log = (
+            logger.debug
+            if (batch_collector is not None and getattr(batch_collector, "suppress_summary_logs", True))
+            else logger.info
+        )
 
         monitored_link = getattr(self.own_settings, "monitored_link", None) or getattr(self.settings, "monitored_link", None)
         ml_suffix = f" for monitored link '{monitored_link.name}'" if monitored_link and hasattr(monitored_link, "name") else ""

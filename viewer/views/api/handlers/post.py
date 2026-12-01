@@ -7,7 +7,6 @@ from django.contrib.auth.models import User, AnonymousUser
 from django.http import HttpResponse, HttpRequest
 from django.http.request import QueryDict
 
-from core.base.utilities import timestamp_or_zero
 from viewer.models import (
     Archive,
     ArchiveGroup,
@@ -31,53 +30,94 @@ from workers import client
 logger = logging.getLogger(__name__)
 
 def handle_post_archive_group(request: HttpRequest, data: QueryDict, body: dict, user: User | AnonymousUser | None):
+    from viewer.models import SavedFilterPreset
+    from viewer.services.archive_groups import (
+        clean_display_options,
+        clean_dynamic_filter,
+        serialize_archive_group,
+        validate_dynamic_preset,
+    )
+
+    title = body["title"]
+    group_type = str(body.get("group_type", ArchiveGroup.GroupType.STATIC) or ArchiveGroup.GroupType.STATIC)
+    if group_type not in ArchiveGroup.GroupType.values:
+        raise ApiError.bad_request(f"Invalid group_type '{group_type}'. Must be 'static' or 'dynamic'.")
+
+    public = bool(body.get("public", False))
+    details = body.get("details", "")
+    position = body.get("position", 1)
+    title_slug = body.get("title_slug", "")
+
+    try:
+        display_options = clean_display_options(body.get("display_options")) if "display_options" in body else {}
+    except ValueError as exc:
+        raise ApiError.bad_request(str(exc))
+
+    filter_preset = None
+    filter_params: dict[str, str] = {}
+    if group_type == ArchiveGroup.GroupType.DYNAMIC:
+        raw_preset_id = body.get("filter_preset_id")
+        if raw_preset_id is None and isinstance(body.get("filter_preset"), dict):
+            raw_preset_id = body["filter_preset"].get("id")
+        if raw_preset_id not in (None, ""):
+            try:
+                preset_pk = int(raw_preset_id)
+            except (TypeError, ValueError):
+                raise ApiError.bad_request("filter_preset_id must be an integer.")
+            filter_preset = SavedFilterPreset.objects.filter(pk=preset_pk).first()
+            if filter_preset is None:
+                raise ApiError.bad_request("SavedFilterPreset does not exist.")
+            try:
+                filter_params = validate_dynamic_preset(filter_preset, user, public=public)
+            except PermissionError as exc:
+                raise ApiError.forbidden(str(exc))
+            except ValueError as exc:
+                raise ApiError.bad_request(str(exc))
+        else:
+            raw_filter = body.get("filter_params") or {}
+            if not isinstance(raw_filter, dict):
+                raise ApiError.bad_request("filter_params must be a JSON object.")
+            try:
+                filter_params = clean_dynamic_filter(raw_filter, user, public=public)
+            except ValueError as exc:
+                raise ApiError.bad_request(str(exc))
+
     try:
         archive_group = ArchiveGroup(
-            title=body["title"],
-            title_slug=body["title_slug"],
+            title=title,
+            title_slug=title_slug,
+            details=details,
+            position=position,
+            public=public,
+            group_type=group_type,
+            filter_params=filter_params,
+            filter_preset=filter_preset,
+            display_options=display_options,
         )
-
-        archive_group.title = body["title"]
-        archive_group.details = body["details"]
-        archive_group.position = body["position"]
-
         archive_group.save()
 
-        archive_group_entries = []
+        if archive_group.is_static:
+            for entry in body.get("archive_group_entries", []):
+                try:
+                    archive = Archive.objects.get(pk=entry["archive"]["id"])
+                    archive_group_entry = ArchiveGroupEntry(
+                        title=entry["title"] if "title" in entry else "",
+                        position=entry["position"] if "position" in entry else None,
+                        archive=archive,
+                        archive_group=archive_group,
+                    )
+                    archive_group_entry.save()
+                except Archive.DoesNotExist:
+                    raise ApiError.not_found("Archive does not exist.")
 
-        for entry in body["archive_group_entries"]:
-            try:
-                archive = Archive.objects.get(pk=entry["archive"]["id"])
-                archive_group_entry = ArchiveGroupEntry(
-                    title=entry["title"] if "title" in entry else "",
-                    position=entry["position"] if "position" in entry else None,
-                    archive=archive,
-                    archive_group=archive_group,
-                )
-                archive_group_entry.save()
-                archive_group_entries.append(archive_group_entry)
-            except Archive.DoesNotExist:
-                raise ApiError.not_found("Archive does not exist.")
-
-        response = json.dumps(
-            {
-                "id": archive_group.id,
-                "title": archive_group.title,
-                "title_slug": archive_group.title_slug,
-                "details": archive_group.details,
-                "position": archive_group.position,
-                "public": archive_group.public,
-                "create_date": int(timestamp_or_zero(archive_group.create_date)),
-                "last_modified": int(timestamp_or_zero(archive_group.last_modified)),
-                "archive_group_entries": [
-                    archive_group_entry_to_json(archive_entry, True, request)
-                    for archive_entry in sorted(archive_group_entries, key=lambda x: x.position or 0)
-                ],
-            },
-            # indent=2,
-            sort_keys=True,
-            ensure_ascii=False,
+        payload = serialize_archive_group(
+            archive_group,
+            request,
+            user_is_authenticated=True,
+            user=user,
+            include_entries=True,
         )
+        response = json.dumps(payload, sort_keys=True, ensure_ascii=False)
         return HttpResponse(response, content_type="application/json; charset=utf-8")
 
     except ArchiveGroup.DoesNotExist:
@@ -95,6 +135,8 @@ def handle_post_archive_group_entry(
         archive_group = ArchiveGroup.objects.get(pk=archive_group_id)
     except ArchiveGroup.DoesNotExist:
         raise ApiError.not_found("ArchiveGroup does not exist.")
+    if archive_group.is_dynamic:
+        raise ApiError.bad_request("Cannot add manual entries to a dynamic archive group.")
 
     try:
         archive = Archive.objects.get(pk=body["archive"]["id"])
@@ -108,7 +150,6 @@ def handle_post_archive_group_entry(
 
         response = json.dumps(
             archive_group_entry_to_json(archive_group_entry, True, request),
-            # indent=2,
             sort_keys=True,
             ensure_ascii=False,
         )

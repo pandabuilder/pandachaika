@@ -35,6 +35,14 @@ class ArchiveFileCheck(models.Model):
     filter_params = models.JSONField(
         default=dict, blank=True, help_text="Archive manager filter, for the 'filter' scope. Applied when the run starts."
     )
+    filter_preset = models.ForeignKey(
+        "viewer.SavedFilterPreset",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="file_checks",
+        help_text="Saved filter preset used to start this check, if any (filter_params still keeps the snapshot).",
+    )
     filter_count = models.PositiveIntegerField(
         null=True, blank=True, help_text="Archives that matched the filter when the check was created."
     )
@@ -98,6 +106,8 @@ class ArchiveFileCheck(models.Model):
             from viewer.services.archive_selection import describe_filter
 
             matched = f" ({self.filter_count} when created)" if self.filter_count is not None else ""
+            if self.filter_preset_id and self.filter_preset is not None:
+                return f"Preset '{self.filter_preset.name}'{matched}: {describe_filter(self.filter_params or {})}"
             return f"Filter{matched}: {describe_filter(self.filter_params or {})}"
         return "All archives"
 
@@ -151,6 +161,9 @@ class ArchiveFileCheck(models.Model):
             "test_zip": self.test_zip,
             "include_binned": self.include_binned,
             "filter_count": self.filter_count,
+            "filter_preset_id": self.filter_preset_id,
+            "filter_preset_name": self.filter_preset.name if self.filter_preset else None,
+            "filter_preset_slug": self.filter_preset.slug if self.filter_preset else None,
             "task_id": self.task_id,
             "task_status": self.task.status if self.task else None,
             "user": self.user.username if self.user else None,

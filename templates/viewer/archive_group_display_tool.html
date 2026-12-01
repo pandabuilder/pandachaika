@@ -1,13 +1,22 @@
 {% extends "viewer/base.html" %}
+{% load static viewer_extras %}
 {% block title %}{{ archive_group.title }} | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
+{% block extra_head %}
+  {% load compress %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+{% endblock %}
 
 {% block content %}
-{% load viewer_extras %}
-  {% if messages %}
-    {% for message in messages %}
-      <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
-    {% endfor %}
-  {% endif %}
-    {% include 'viewer/include/modals/archive_group_tool_reason.html' %}
+<div class="container py-4" style="max-width: 36rem;">
+  {% include "viewer/include/dm_messages.html" %}
+  <div class="dm-card">
+    <div class="dm-card-header"><i class="fas fa-layer-group text-info me-2"></i>Archive Group Action</div>
+    <div class="p-3">
+      {% include 'viewer/include/modals/archive_group_tool_reason.html' %}
+    </div>
+  </div>
+</div>
 {% endblock %}

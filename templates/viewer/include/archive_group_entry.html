@@ -1,16 +1,56 @@
 {% load viewer_extras %}
 {% with archive=archive_entry.archive %}
-<div class="gallery">
-  <a class="cover" href="{% url 'viewer:archive' archive.pk %}">
-    <div class="cover-title{% if not archive.crc32 %} archive-incomplete{% endif %}" title="{{ archive_entry.title }}">{{ archive_entry.title }}</div>
+<div class="ag-card">
+  <a class="ag-card-cover-wrap" href="{% url 'viewer:archive' archive.pk %}">
     {% with thumbnail_details=archive.get_available_thumbnail_plus_size %}
-    <img class="image-container mx-auto" alt="" title="{{ archive.title }}"
-        width="{{ thumbnail_details.2 }}" height="{{ thumbnail_details.1 }}" src="{{ thumbnail_details.0 }}"/>
+      <img class="ag-card-cover" alt="{{ archive_entry.title }}" title="{{ archive.best_title }}"
+           loading="lazy" src="{{ thumbnail_details.0 }}"/>
     {% endwith %}
+    {% if archive_entry.position %}
+      <span class="ag-card-pos">#{{ archive_entry.position }}</span>
+    {% endif %}
+    <div class="ag-card-flags">
+      {% if archive.extracted %}
+        <span class="ag-card-flag text-info" title="Extracted"><i class="fas fa-book-open"></i></span>
+      {% endif %}
+      {% if not archive.public %}
+        <span class="ag-card-flag text-warning" title="Private"><i class="fas fa-lock"></i></span>
+      {% endif %}
+      {% if not archive.crc32 %}
+        <span class="ag-card-flag text-warning" title="Incomplete / downloading"><i class="fas fa-spinner"></i></span>
+      {% endif %}
+    </div>
   </a>
-  <div class="caption">
-    {{ archive.filecount }} | {{ archive.filesize|filesizeformat }} | {% if archive.crc32 %}<a href="{% url 'viewer:archive-download' archive.pk %}">DL</a>{% else %}DL{% endif %} | <a class="tag-preview" tabindex="0" role="button" data-bs-toggle="popover" data-bs-trigger="focus" data-bs-pk="{{ archive.pk }}">Tags</a>
-    {% if user.is_authenticated and archive.extracted %}| <a href="{% url 'viewer:new-image-viewer' archive.pk '1' %}?archive-group={{ archive_group.title_slug }}&group-order=1">View</a>{% endif %}
+  <div class="ag-card-body">
+    <a class="ag-card-title{% if not archive.crc32 %} archive-incomplete{% endif %}"
+       href="{% url 'viewer:archive' archive.pk %}"
+       title="{{ archive_entry.title|default:archive.best_title }}">
+      {{ archive_entry.title|default:archive.best_title }}
+    </a>
+    <div class="ag-card-meta">
+      <span><i class="far fa-images me-1"></i>{{ archive.filecount|default:"0" }}</span>
+      <span>{{ archive.filesize|filesizeformat }}</span>
+    </div>
+    <div class="ag-card-actions">
+      {% if archive.crc32 %}
+        <a class="btn btn-outline-secondary" href="{% url 'viewer:archive-download' archive.pk %}" title="Download archive">
+          <i class="fas fa-download"></i> DL
+        </a>
+      {% else %}
+        <button type="button" class="btn btn-outline-secondary" disabled title="Incomplete archive">DL</button>
+      {% endif %}
+      <button type="button" class="btn btn-outline-secondary tag-preview"
+              data-bs-toggle="popover" data-bs-trigger="focus" data-bs-pk="{{ archive.pk }}" title="Preview tags">
+        <i class="fas fa-tags"></i>
+      </button>
+      {% if user.is_authenticated and archive.extracted %}
+        <a class="btn btn-outline-info"
+           href="{% url 'viewer:new-image-viewer' archive.pk '1' %}?archive-group={{ archive_group.title_slug }}&group-order=1"
+           title="Read in image viewer">
+          <i class="fas fa-eye"></i> Read
+        </a>
+      {% endif %}
+    </div>
   </div>
 </div>
 {% endwith %}

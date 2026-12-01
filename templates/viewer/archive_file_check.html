@@ -157,7 +157,7 @@
           <div class="dm-lbl mb-2">What to check</div>
           <div class="mb-2">
             <div class="form-check">
-              <input class="form-check-input" type="radio" name="scope" id="scope-all" value="all"{% if not prefill_archive_ids %} checked{% endif %}>
+              <input class="form-check-input" type="radio" name="scope" id="scope-all" value="all"{% if not prefill_archive_ids and not prefill_preset %} checked{% endif %}>
               <label class="form-check-label text-light" for="scope-all">
                 All archives <span class="text-muted small">({{ collection_count }} archives, {{ collection_size|filesizeformat }})</span>
               </label>
@@ -167,9 +167,39 @@
               <label class="form-check-label text-light" for="scope-folders">Archives in media subfolders</label>
             </div>
             <div class="form-check">
-              <input class="form-check-input" type="radio" name="scope" id="scope-archives" value="archives"{% if prefill_archive_ids %} checked{% endif %}>
+              <input class="form-check-input" type="radio" name="scope" id="scope-archives" value="archives"{% if prefill_archive_ids and not prefill_preset %} checked{% endif %}>
               <label class="form-check-label text-light" for="scope-archives">Specific archives <span class="text-muted small">(search, pick or filter)</span></label>
             </div>
+            <div class="form-check">
+              <input class="form-check-input" type="radio" name="scope" id="scope-preset" value="preset"{% if prefill_preset %} checked{% endif %}>
+              <label class="form-check-label text-light" for="scope-preset">
+                Saved filter preset <span class="text-muted small">(Smart View)</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="scope-panel mb-3" data-scope="preset">
+            {% if archive_presets %}
+              <label class="form-label text-light small mb-1" for="preset-select">Smart View</label>
+              <select name="preset_id" id="preset-select" class="form-select form-select-sm mb-2">
+                <option value="">— Select a saved filter preset —</option>
+                {% for preset in archive_presets %}
+                  <option value="{{ preset.id }}"
+                          data-filter-desc="{{ preset.filter_description }}"
+                          data-desc="{{ preset.description }}"
+                          {% if prefill_preset and prefill_preset.pk == preset.id %} selected{% endif %}>
+                    {{ preset.name }}
+                  </option>
+                {% endfor %}
+              </select>
+              <div id="preset-preview" class="form-text font-monospace"></div>
+            {% else %}
+              <div class="form-text">
+                No saved archive presets yet. Create one in
+                <a href="{% url 'viewer:manage-archives' %}" class="link-info">Manage Archives</a>.
+              </div>
+            {% endif %}
+            <div class="form-text">The preset's filter is evaluated when the check starts; binned/deleted flags come from the preset itself.</div>
           </div>
 
           <div class="scope-panel mb-3" data-scope="folders">
@@ -238,7 +268,13 @@
           <div class="p-3" id="progress-panel" data-check-id="{{ check.pk }}" data-finished="{% if check.is_finished %}1{% else %}0{% endif %}"
                data-status-url="{% url 'viewer:api-archive-file-check-status' check.pk %}">
             <div class="small mb-2">
-              <div><strong class="text-light">Scope:</strong> <span class="text-break">{{ check.scope_description }}</span>{% if check.include_binned %} <span class="badge bg-secondary">+ binned</span>{% endif %}</div>
+              <div>
+                <strong class="text-light">Scope:</strong> <span class="text-break">{{ check.scope_description }}</span>
+                {% if check.filter_preset %}
+                  <a href="{% url 'viewer:manage-archives' %}?preset={{ check.filter_preset.slug }}" class="badge bg-info text-dark text-decoration-none ms-1">Open preset</a>
+                {% endif %}
+                {% if check.include_binned %} <span class="badge bg-secondary">+ binned</span>{% endif %}
+              </div>
               <div>
                 <strong class="text-light">Mode:</strong>
                 {% if check.check_crc32 %}<span class="badge bg-info text-dark">Presence + CRC32{% if check.test_zip %} + zip test{% endif %}</span>{% else %}<span class="badge bg-secondary">Presence + size</span>{% endif %}
@@ -377,7 +413,23 @@
     const scope = document.querySelector('input[name="scope"]:checked')?.value || 'all';
     document.querySelectorAll('.scope-panel').forEach(p => p.classList.toggle('active', p.dataset.scope === scope));
     const binnedRow = document.getElementById('include-binned-row');
-    if (binnedRow) binnedRow.style.display = scope === 'archives' ? 'none' : '';
+    if (binnedRow) binnedRow.style.display = (scope === 'archives' || scope === 'preset') ? 'none' : '';
+  }
+  const presetSelect = document.getElementById('preset-select');
+  const presetPreview = document.getElementById('preset-preview');
+  function updatePresetPreview() {
+    if (!presetSelect || !presetPreview) return;
+    const opt = presetSelect.options[presetSelect.selectedIndex];
+    if (!opt || !opt.value) {
+      presetPreview.textContent = '';
+      return;
+    }
+    const desc = opt.dataset.desc ? `${opt.dataset.desc} — ` : '';
+    presetPreview.textContent = `${desc}${opt.dataset.filterDesc || ''}`;
+  }
+  if (presetSelect) {
+    presetSelect.addEventListener('change', updatePresetPreview);
+    updatePresetPreview();
   }
   scopeRadios.forEach(r => r.addEventListener('change', () => {
     updateScope();

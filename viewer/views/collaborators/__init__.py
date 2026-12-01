@@ -21,6 +21,8 @@ from viewer.views.collaborators.upload import (
     upload_archive,
     upload_gallery,
     user_crawler,
+    user_crawler_action_api,
+    user_crawler_status_api,
 )
 from viewer.views.collaborators.history import (
     activity_event_log,
@@ -63,6 +65,8 @@ __all__ = [
     "upload_archive",
     "upload_gallery",
     "user_crawler",
+    "user_crawler_action_api",
+    "user_crawler_status_api",
     # History
     "activity_event_log",
     "download_history",

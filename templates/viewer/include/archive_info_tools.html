@@ -1,0 +1,13 @@
+{% comment %}Tools of the archive page that every user has.{% endcomment %}
+{% with file_pending="The file is still being downloaded or processed" %}
+{% if archive.crc32 %}
+  <a class="btn btn-sm dt-btn" href="{% url 'viewer:api' %}?archive={{ archive.pk }}"><i class="fas fa-fw fa-code"></i>JSON</a>
+  <button type="button" class="btn btn-sm dt-btn hash-preview" data-bs-pk="{{ archive.pk }}"><i class="fas fa-fw fa-hashtag"></i>SHA1</button>
+  <a class="btn btn-sm dt-btn" href="{% url 'viewer:image-data-list' archive.pk %}"><i class="fas fa-fw fa-images"></i>Image data</a>
+{% else %}
+  <button type="button" class="btn btn-sm dt-btn" disabled title="{{ file_pending }}"><i class="fas fa-fw fa-code"></i>JSON</button>
+  <button type="button" class="btn btn-sm dt-btn" disabled title="{{ file_pending }}"><i class="fas fa-fw fa-hashtag"></i>SHA1</button>
+  <button type="button" class="btn btn-sm dt-btn" disabled title="{{ file_pending }}"><i class="fas fa-fw fa-images"></i>Image data</button>
+{% endif %}
+{% include "viewer/include/detail_cover_tool.html" with thumbnail=archive.thumbnail %}
+{% endwith %}

@@ -169,7 +169,11 @@ def run_archive_batch_task(
         group_ids = [int(gid) for gid in options.get("archive_group_ids") or []]
         if group_ids:
             group_order = Case(*[When(pk=pk, then=pos) for pos, pk in enumerate(group_ids)])
-            archive_groups = list(ArchiveGroup.objects.filter(pk__in=group_ids).order_by(group_order))
+            archive_groups = list(
+                ArchiveGroup.objects.filter(pk__in=group_ids, group_type=ArchiveGroup.GroupType.STATIC).order_by(
+                    group_order
+                )
+            )
             for archive in _ordered_archives(pks):
                 _check_cancelled(settings_obj, "Add archives to group batch cancelled")
                 _touch_activity(settings_obj)

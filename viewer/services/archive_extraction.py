@@ -1,16 +1,15 @@
+import contextlib
 import logging
 import mimetypes
 import os
-import shutil
 import typing
 import zipfile
 import zlib
 from os.path import join as pjoin
 
-from PIL import Image as PImage, ImageOps
+from PIL import Image as PImage
 from django.conf import settings
 
-from core.base.image_ops import img_to_thumbnail
 from core.base.utilities import get_images_from_zip
 
 if typing.TYPE_CHECKING:
@@ -95,6 +94,18 @@ class ArchiveExtractionService:
         archive.simple_save()
         return True
 
+    @staticmethod
+    def _test_zip_members(
+        my_zip: zipfile.ZipFile, names: list[str], on_activity: typing.Callable[[], None] | None = None
+    ) -> None:
+        """Read the given members to check their CRC, like testzip(). Raises zipfile.BadZipFile if one is wrong."""
+        for name in names:
+            with my_zip.open(name) as member:
+                while member.read(1024 * 1024):
+                    pass
+            if on_activity:
+                on_activity()
+
     @classmethod
     def extract(cls, archive: "Archive", resized: bool = False, skip_zip_check: bool = False) -> bool:
         """Extract images from the archive's zip file to the media storage."""
@@ -103,130 +114,91 @@ class ArchiveExtractionService:
         if not archive.zipped.name or not os.path.isfile(archive.zipped.path):
             return False
 
-        my_zip = None
-        try:
-            my_zip = zipfile.ZipFile(archive.zipped.path, "r")
-            if not skip_zip_check:
-                bad_file = my_zip.testzip()
-                if bad_file:
-                    logger.error(
-                        "Zip file CRC check failed on file %s for archive: %s on file: %s",
-                        bad_file,
-                        archive,
-                        archive.zipped.path,
-                    )
-                    my_zip.close()
-                    return False
-        except (zipfile.BadZipFile, NotImplementedError, zlib.error) as e:
-            logger.error(
-                "Error opening or testing zipfile for archive: %s on file: %s: %s",
-                archive,
-                archive.zipped.path,
-                e,
-            )
-            if my_zip:
-                my_zip.close()
-            return False
+        from core.base.process_pool import ExtractImageTask, run_tasks_in_pool, worker_extract_image
+        from viewer.models import Image, upload_imgpath, upload_thumbpath_handler
 
-        os.makedirs(pjoin(settings.MEDIA_ROOT, f"images/extracted/archive_{archive.pk}/full/"), exist_ok=True)
-        os.makedirs(pjoin(settings.MEDIA_ROOT, f"images/extracted/archive_{archive.pk}/thumb/"), exist_ok=True)
+        zip_path = archive.zipped.path
+        activity_cb = getattr(archive, "_activity_callback", None)
+        on_activity = activity_cb if callable(activity_cb) else None
 
         non_extracted_images = archive.image_set.filter(extracted=False)
         if not non_extracted_images.exists():
             archive.generate_image_set(skip_zip_check=True)
-            non_extracted_images = archive.image_set.filter(extracted=False)
-        images_by_position = {img.archive_position: img for img in non_extracted_images}
+        images_by_position = {img.archive_position: img for img in archive.image_set.filter(extracted=False)}
 
-        filtered_files = get_images_from_zip(my_zip)
+        max_widths = (
+            (
+                settings.CRAWLER_SETTINGS.vertical_image_max_width,
+                settings.CRAWLER_SETTINGS.horizontal_image_max_width,
+            )
+            if resized
+            else None
+        )
 
-        from viewer.models import Image, upload_imgpath, upload_thumbpath_handler
+        images: list[Image] = []
+        image_names: list[tuple[str, str]] = []
+        tasks: list[ExtractImageTask] = []
 
-        activity_cb = getattr(archive, "_activity_callback", None)
-        images_to_update: list[Image] = []
-
-        for count, filename_tuple in enumerate(filtered_files, start=1):
-            if callable(activity_cb):
-                activity_cb()
-            if count not in images_by_position:
-                archive.generate_image_set(skip_zip_check=True)
-                images_by_position = {img.archive_position: img for img in archive.image_set.filter(extracted=False)}
-                if count not in images_by_position:
-                    continue
-            image = images_by_position[count]
-            image_name = os.path.split(filename_tuple[2].replace("\\", os.sep))[1]
-
-            # Image
-            img_path = upload_imgpath(archive, image_name)
-            full_img_name = pjoin(settings.MEDIA_ROOT, img_path)
-            thumb_img_name = upload_thumbpath_handler(image, image_name)
-
-            with (
-                open(full_img_name, "wb") as current_new_img,
-                my_zip.open(filename_tuple[1] or filename_tuple[0]) as current_file,
-            ):
-                if filename_tuple[1]:
-                    with zipfile.ZipFile(current_file) as my_nested_zip:
-                        with my_nested_zip.open(filename_tuple[0]) as current_img:
-                            if resized:
-                                raw_im = PImage.open(current_img)
-                                transposed_im = ImageOps.exif_transpose(raw_im)
-                                im_resized = (
-                                    transposed_im.convert("RGB")
-                                    if transposed_im.mode != "RGB"
-                                    else transposed_im
-                                )
-                                im_w, im_h = im_resized.size
-                                if im_w > im_h:
-                                    im_resized.thumbnail(
-                                        (settings.CRAWLER_SETTINGS.horizontal_image_max_width, 9999),
-                                        PImage.Resampling.LANCZOS,
-                                    )
-                                else:
-                                    im_resized.thumbnail(
-                                        (settings.CRAWLER_SETTINGS.vertical_image_max_width, 9999),
-                                        PImage.Resampling.LANCZOS,
-                                    )
-                                im_resized.save(current_new_img, "JPEG")
-                            else:
-                                shutil.copyfileobj(current_img, current_new_img)
-                else:
-                    if resized:
-                        raw_im = PImage.open(current_file)
-                        transposed_im = ImageOps.exif_transpose(raw_im)
-                        im_resized = (
-                            transposed_im.convert("RGB")
-                            if transposed_im.mode != "RGB"
-                            else transposed_im
+        try:
+            with zipfile.ZipFile(zip_path, "r") as my_zip:
+                for count, (member_name, nested_zip_name, full_name) in enumerate(
+                    get_images_from_zip(my_zip), start=1
+                ):
+                    image = images_by_position.get(count)
+                    if image is None:
+                        continue
+                    file_name = os.path.split(full_name.replace("\\", os.sep))[1]
+                    img_name = upload_imgpath(archive, file_name)
+                    thumb_name = upload_thumbpath_handler(image, file_name)
+                    images.append(image)
+                    image_names.append((img_name, thumb_name))
+                    tasks.append(
+                        ExtractImageTask(
+                            zip_path=zip_path,
+                            member_name=member_name,
+                            nested_zip_name=nested_zip_name,
+                            image_path=pjoin(settings.MEDIA_ROOT, img_name),
+                            thumbnail_path=pjoin(settings.MEDIA_ROOT, thumb_name),
+                            max_widths=max_widths,
                         )
-                        im_w, im_h = im_resized.size
-                        if im_w > im_h:
-                            im_resized.thumbnail(
-                                (settings.CRAWLER_SETTINGS.horizontal_image_max_width, 9999),
-                                PImage.Resampling.LANCZOS,
-                            )
-                        else:
-                            im_resized.thumbnail(
-                                (settings.CRAWLER_SETTINGS.vertical_image_max_width, 9999),
-                                PImage.Resampling.LANCZOS,
-                            )
-                        im_resized.save(current_new_img, "JPEG")
-                    else:
-                        shutil.copyfileobj(current_file, current_new_img)
-            image.image.name = img_path
+                    )
 
-            # Thumbnail
-            raw_full_im = PImage.open(full_img_name)
-            thumb_im = img_to_thumbnail(raw_full_im)
-            thumb_im.save(pjoin(settings.MEDIA_ROOT, thumb_img_name), "JPEG")
-            im_size = thumb_im.size
-            if not image.image_height and raw_full_im.size:
-                image.image_width, image.image_height = raw_full_im.size
-            raw_full_im.close()
-            thumb_im.close()
-            image.thumbnail = thumb_img_name
-            if im_size:
-                image.thumbnail_width, image.thumbnail_height = im_size
+                if not skip_zip_check:
+                    # Extracting an image already checks its CRC, so testzip() would read all of them twice.
+                    # Only the other members are tested here, including the nested zips.
+                    extracted_members = {task.member_name for task in tasks if task.nested_zip_name is None}
+                    cls._test_zip_members(
+                        my_zip, [name for name in my_zip.namelist() if name not in extracted_members], on_activity
+                    )
 
+            os.makedirs(pjoin(settings.MEDIA_ROOT, f"images/extracted/archive_{archive.pk}/full/"), exist_ok=True)
+            os.makedirs(pjoin(settings.MEDIA_ROOT, f"images/extracted/archive_{archive.pk}/thumb/"), exist_ok=True)
+
+            try:
+                results = run_tasks_in_pool(worker_extract_image, tasks, on_task_done=on_activity)
+            except BaseException:
+                # Nothing points to these files yet.
+                for task in tasks:
+                    for path in (task.image_path, task.thumbnail_path):
+                        with contextlib.suppress(OSError):
+                            os.unlink(path)
+                raise
+        except (zipfile.BadZipFile, NotImplementedError, zlib.error) as e:
+            logger.error(
+                "Error opening, testing or extracting zipfile for archive: %s on file: %s: %s",
+                archive,
+                zip_path,
+                e,
+            )
+            return False
+
+        images_to_update: list[Image] = []
+        for image, (img_name, thumb_name), result in zip(images, image_names, results, strict=True):
+            image.image.name = img_name
+            if not image.image_height:
+                image.image_width, image.image_height = result.image_size
+            image.thumbnail = thumb_name
+            image.thumbnail_width, image.thumbnail_height = result.thumbnail_size
             image.extracted = True
             images_to_update.append(image)
 
@@ -244,7 +216,6 @@ class ArchiveExtractionService:
                 ],
             )
 
-        my_zip.close()
         archive.extracted = True
         archive.simple_save()
         return True

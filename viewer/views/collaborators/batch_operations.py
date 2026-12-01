@@ -34,9 +34,19 @@ from viewer.models import (
     Gallery,
     Tag,
     GalleryMatchGroup,
-    GalleryGroupPossibleMatches
+    GalleryGroupPossibleMatches,
+    SavedFilterPreset,
 )
 from viewer.services.elasticsearch_index import ElasticsearchIndexService
+from viewer.services.filter_presets import (
+    can_create_preset,
+    can_edit_preset,
+    can_share_preset,
+    get_usable_preset,
+    merge_preset_into_querydict,
+    preset_to_json,
+    visible_presets,
+)
 from viewer.views.head import (
     gallery_filter_keys,
     filter_galleries_simple,
@@ -53,7 +63,8 @@ logger = logging.getLogger(__name__)
 @ElasticsearchIndexService.batch_indexing()
 def manage_galleries(request: HttpRequest) -> HttpResponse:
     p = request.POST
-    get = request.GET
+    active_preset = get_usable_preset(request.GET.get("preset"), request.user, SavedFilterPreset.Target.GALLERY)
+    get = merge_preset_into_querydict(request.GET, active_preset)
 
     title = get.get("title", "")
     tags = get.get("tags", "")
@@ -340,7 +351,7 @@ def manage_galleries(request: HttpRequest) -> HttpResponse:
     else:
         form = AllGalleriesSearchForm(initial={"title": title, "tags": tags})
 
-    search_form = GallerySearchSimpleForm(request.GET)
+    search_form = GallerySearchSimpleForm(get)
 
     available_providers = Gallery.objects.all().values_list("provider", flat=True).distinct()
 
@@ -361,6 +372,9 @@ def manage_galleries(request: HttpRequest) -> HttpResponse:
         "hidden": raw_stats["hidden_count"],
     }
 
+    gallery_presets = visible_presets(request.user, SavedFilterPreset.Target.GALLERY)
+    preset_items = [preset_to_json(preset, request.user) for preset in gallery_presets]
+
     d = {
         "results": results_page,
         "form": form,
@@ -370,6 +384,12 @@ def manage_galleries(request: HttpRequest) -> HttpResponse:
         "stats": stats,
         "size": size,
         "per_page_options": PAGE_SIZE_OPTIONS,
+        "fg": get,
+        "active_preset": active_preset,
+        "preset_items": preset_items,
+        "can_create_presets": can_create_preset(request.user, SavedFilterPreset.Target.GALLERY),
+        "can_share_presets": can_share_preset(request.user, SavedFilterPreset.Target.GALLERY),
+        "can_edit_active_preset": active_preset is not None and can_edit_preset(active_preset, request.user),
     }
 
     return render(request, "viewer/collaborators/manage_galleries.html", d)

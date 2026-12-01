@@ -32,5 +32,7 @@ aux_*.txt
 aux_*.json
 .env
 docker-compose.local.yml
-.agents
+.agents/*
+!.agents/AGENTS.md
+!.agents/skills/
 /test-results/

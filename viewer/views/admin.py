@@ -979,16 +979,19 @@ def crawler(request: HttpRequest) -> HttpResponse:
     if not request.user.is_staff:
         return render_error(request, "You need to be an admin to crawl a link.")
 
-    d = {}
+    from urllib.parse import urlencode
+    from viewer.services.crawler_tasks import build_crawler_tracker_snapshot
 
+    d: dict[str, typing.Any] = {}
     p = request.POST
+    is_ajax = request.headers.get("x-requested-with") == "XMLHttpRequest"
 
     if p or request.FILES:
         if "keep_this_settings" in p:
             current_settings = crawler_settings
         else:
             current_settings = Settings(load_from_config=crawler_settings.config)
-        url_dict = {}
+        url_dict: dict[str, bool] = {}
 
         # Update transferable options (allowed section)
         if "allowed" not in current_settings.config or not isinstance(current_settings.config["allowed"], dict):
@@ -1043,17 +1046,33 @@ def crawler(request: HttpRequest) -> HttpResponse:
                         )
 
         urls = list(url_dict.keys())
+        saved_settings = "keep_this_settings" in p
 
-        if "keep_this_settings" in p:
+        if saved_settings:
             current_settings.write()
             current_settings.load_config_from_file()
-            messages.info(
-                request,
-                "Settings saved to settings.yaml (note: these settings will only be applied to background workers when restarted).",
-            )
+            if not is_ajax:
+                messages.info(
+                    request,
+                    "Settings saved to settings.yaml (note: these settings will only be applied to background workers when restarted).",
+                )
             job_settings = Settings(load_from_config=crawler_settings.config)
         else:
             job_settings = current_settings
+
+        if not urls:
+            if saved_settings:
+                saved_msg = (
+                    "Settings saved to settings.yaml (note: these settings will only be applied to background workers when restarted)."
+                )
+                if is_ajax:
+                    return JsonResponse({"success": True, "saved_settings": True, "task_count": 0, "message": saved_msg})
+                return HttpResponseRedirect(reverse("viewer:crawler"))
+            err_msg = "Please enter at least one URL/command or upload a URL file."
+            if is_ajax:
+                return JsonResponse({"success": False, "error": err_msg}, status=400)
+            messages.error(request, err_msg, extra_tags="danger")
+            return HttpResponseRedirect(reverse("viewer:crawler"))
 
         if "reason" in p and p["reason"] != "":
             reason = p["reason"]
@@ -1123,6 +1142,7 @@ def crawler(request: HttpRequest) -> HttpResponse:
         batch_id = uuid.uuid4().hex[:12] if len(chunks) > 1 else None
         batch_created_at = timezone.now().isoformat() if len(chunks) > 1 else None
 
+        created_task_ids: list[int] = []
         for idx, chunk_args in enumerate(chunks, start=1):
             extra_options: dict[str, typing.Any] | None = None
             if batch_id is not None:
@@ -1135,7 +1155,7 @@ def crawler(request: HttpRequest) -> HttpResponse:
                         "created_at": batch_created_at,
                     }
                 }
-            client.enqueue(
+            queued_task = client.enqueue(
                 args=chunk_args,
                 task_type="web_crawler",
                 override_options=job_settings,
@@ -1143,27 +1163,203 @@ def crawler(request: HttpRequest) -> HttpResponse:
                 priority=priority,
                 extra_options=extra_options,
             )
+            queued_pk = getattr(queued_task, "pk", None)
+            if isinstance(queued_pk, int):
+                created_task_ids.append(queued_pk)
 
+        first_task_id = created_task_ids[0] if created_task_ids else None
         if len(chunks) > 1:
-            messages.success(
-                request,
-                f"Starting Crawler: queued {len(chunks)} tasks (split into groups of {split_size}), check the logs for a report.",
+            success_msg = (
+                f"Queued {len(chunks)} web crawler tasks (batch {batch_id}, split into groups of {split_size}) "
+                f"for {len(raw_links)} link(s)."
             )
+        elif first_task_id is not None:
+            success_msg = f"Queued web crawler task #{first_task_id} for {len(raw_links) or len(urls)} item(s)."
         else:
-            messages.success(request, "Starting Crawler, check the logs for a report.")
-        # Not really optimal when there's many commands being queued
-        # for command in url_list:
-        #     messages.success(request, command)
-        return HttpResponseRedirect(reverse("viewer:main-page"))
+            success_msg = "Starting Crawler, check the logs for a report."
+
+        if is_ajax:
+            payload: dict[str, typing.Any] = {
+                "success": True,
+                "message": success_msg,
+                "task_id": first_task_id,
+                "task_ids": created_task_ids,
+                "batch_id": batch_id,
+                "task_count": len(chunks),
+                "links_count": len(raw_links),
+                "saved_settings": saved_settings,
+            }
+            if saved_settings:
+                payload["settings_note"] = (
+                    "Settings saved to settings.yaml (will apply to background workers on restart)."
+                )
+            return JsonResponse(payload)
+
+        messages.success(request, success_msg)
+        params: dict[str, str] = {}
+        if batch_id:
+            params["batch"] = batch_id
+        elif first_task_id is not None:
+            params["task"] = str(first_task_id)
+        target_url = reverse("viewer:crawler")
+        return HttpResponseRedirect(f"{target_url}?{urlencode(params)}" if params else target_url)
+
+    raw_task = request.GET.get("task", "").strip()
+    selected_task_id = int(raw_task) if raw_task.isdigit() else None
+    selected_batch_id = request.GET.get("batch", "").strip() or None
+    scope_filter = request.GET.get("scope", "all").strip().lower()
+    if scope_filter not in ("all", "active", "mine"):
+        scope_filter = "all"
+
+    initial_snapshot = build_crawler_tracker_snapshot(
+        task_type="web_crawler",
+        user=request.user,
+        scope_user_only=False,
+        scope_filter=scope_filter,
+        selected_task_id=selected_task_id,
+        selected_batch_id=selected_batch_id,
+        include_staff_fields=True,
+        allow_batches=True,
+    )
 
     d.update(
         {
             "settings": crawler_settings,
             "downloaders": crawler_settings.provider_context.get_downloaders_name_priority(crawler_settings),
+            "worker_running": initial_snapshot["worker_running"],
+            "initial_snapshot": initial_snapshot,
+            "initial_snapshot_json": json.dumps(initial_snapshot),
+            "selected_task_id": selected_task_id,
+            "selected_batch_id": selected_batch_id or "",
+            "scope_filter": scope_filter,
         }
     )
 
     return render(request, "viewer/crawler.html", d)
+
+
+@login_required
+def crawler_status_api(request: HttpRequest) -> JsonResponse:
+    """JSON live status snapshot for /web-crawler/ and /folder-crawler/ task tracking."""
+    if not request.user.is_staff:
+        return JsonResponse({"error": "Staff privileges required."}, status=403)
+
+    from viewer.services.crawler_tasks import build_crawler_tracker_snapshot
+
+    task_type = request.GET.get("type", "web_crawler").strip().lower()
+    if task_type not in ("web_crawler", "folder_crawler"):
+        return JsonResponse({"error": "Invalid crawler task type."}, status=400)
+
+    raw_task = request.GET.get("task", "").strip()
+    selected_task_id = int(raw_task) if raw_task.isdigit() else None
+    selected_batch_id = request.GET.get("batch", "").strip() or None
+    scope_filter = request.GET.get("scope", "all").strip().lower()
+    if scope_filter not in ("all", "active", "mine"):
+        scope_filter = "all"
+    try:
+        limit = max(1, min(100, int(request.GET.get("limit", "25") or "25")))
+    except ValueError:
+        limit = 25
+
+    snapshot = build_crawler_tracker_snapshot(
+        task_type=task_type,
+        user=request.user,
+        scope_user_only=False,
+        scope_filter=scope_filter,
+        selected_task_id=selected_task_id,
+        selected_batch_id=selected_batch_id,
+        limit=limit,
+        include_staff_fields=True,
+        allow_batches=(task_type == "web_crawler"),
+    )
+    return JsonResponse(snapshot)
+
+
+@login_required
+@require_POST
+def crawler_action_api(request: HttpRequest) -> JsonResponse:
+    """Staff actions on tracked crawler tasks or split batches (cancel, reprioritize)."""
+    if not request.user.is_staff:
+        return JsonResponse({"error": "Staff privileges required."}, status=403)
+
+    from viewer.services.crawler_tasks import validate_priority
+
+    try:
+        payload = json.loads(request.body.decode("utf-8")) if request.body else {}
+    except (ValueError, UnicodeDecodeError):
+        payload = request.POST.dict()
+
+    action = str(payload.get("action", "")).strip()
+    if action == "cancel_task":
+        raw_id = payload.get("task_id")
+        if raw_id is None:
+            return JsonResponse({"error": "Valid task_id is required."}, status=400)
+        try:
+            task_id = int(raw_id)
+        except (TypeError, ValueError):
+            return JsonResponse({"error": "Valid task_id is required."}, status=400)
+        cancelled = client.cancel_by_id(task_id)
+        if not cancelled:
+            return JsonResponse({"success": False, "error": f"Task #{task_id} could not be cancelled."}, status=400)
+        logger.info("Admin %s cancelled crawler task #%d", request.user, task_id)
+        return JsonResponse({"success": True, "message": f"Task #{task_id} cancelled."})
+
+    if action == "cancel_batch":
+        batch_id = str(payload.get("batch_id", "")).strip()
+        if not batch_id:
+            return JsonResponse({"error": "Valid batch_id is required."}, status=400)
+        result = client.cancel_crawl_batch(batch_id, include_processing=True)
+        if not result["exists"]:
+            return JsonResponse({"error": f"Crawl batch '{batch_id}' not found."}, status=404)
+        cancelled_count = int(result["cancelled"])
+        if cancelled_count == 0:
+            return JsonResponse(
+                {"success": False, "error": f"No active blocks to cancel in batch '{batch_id}'."}, status=400
+            )
+        logger.info("Admin %s cancelled %d block(s) in crawl batch %s", request.user, cancelled_count, batch_id)
+        return JsonResponse(
+            {"success": True, "message": f"Cancelled {cancelled_count} remaining block(s) in batch {batch_id}."}
+        )
+
+    if action == "reprioritize_task":
+        raw_id = payload.get("task_id")
+        if raw_id is None:
+            return JsonResponse({"error": "Valid task_id is required."}, status=400)
+        try:
+            task_id = int(raw_id)
+            priority = validate_priority(payload.get("priority"))
+        except (TypeError, ValueError) as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+        updated = TaskQueue.objects.filter(pk=task_id, status=TaskQueue.Status.PENDING).update(priority=priority)
+        if not updated:
+            return JsonResponse(
+                {"success": False, "error": f"Task #{task_id} is not pending and cannot be reprioritized."}, status=400
+            )
+        logger.info("Admin %s reprioritized task #%d to priority %d", request.user, task_id, priority)
+        return JsonResponse({"success": True, "message": f"Updated task #{task_id} priority to {priority}."})
+
+    if action == "reprioritize_batch":
+        batch_id = str(payload.get("batch_id", "")).strip()
+        if not batch_id:
+            return JsonResponse({"error": "Valid batch_id is required."}, status=400)
+        try:
+            priority = validate_priority(payload.get("priority"))
+        except ValueError as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+        result = client.reprioritize_crawl_batch(batch_id, priority)
+        if not result["exists"]:
+            return JsonResponse({"error": f"Crawl batch '{batch_id}' not found."}, status=404)
+        updated_count = int(result["updated"])
+        if updated_count == 0:
+            return JsonResponse(
+                {"success": False, "error": f"No pending blocks to reprioritize in batch '{batch_id}'."}, status=400
+            )
+        logger.info("Admin %s reprioritized %d block(s) in batch %s to %d", request.user, updated_count, batch_id, priority)
+        return JsonResponse(
+            {"success": True, "message": f"Updated priority to {priority} for {updated_count} pending block(s)."}
+        )
+
+    return JsonResponse({"error": f"Unknown action '{action}'."}, status=400)
 
 
 @login_required
@@ -1172,27 +1368,38 @@ def foldercrawler(request: HttpRequest) -> HttpResponse:
     if not request.user.is_staff:
         return render_error(request, "You need to be an admin to use the tools.")
 
-    d: dict[str, typing.Any] = {"media_root": os.path.realpath(crawler_settings.MEDIA_ROOT)}
+    from urllib.parse import urlencode
+    from viewer.services.crawler_tasks import build_crawler_tracker_snapshot
 
+    d: dict[str, typing.Any] = {"media_root": os.path.realpath(crawler_settings.MEDIA_ROOT)}
     p = request.POST
+    is_ajax = request.headers.get("x-requested-with") == "XMLHttpRequest"
 
     if p:
-        if "keep_this_settings" in p:
+        saved_settings = "keep_this_settings" in p
+        if saved_settings:
             current_settings = crawler_settings
         else:
             current_settings = Settings(load_from_config=crawler_settings.config)
-        commands = set()
+        commands_list: list[str] = []
+        seen_commands: set[str] = set()
         # create dictionary of properties for each command
         for k, v in p.items():
             if isinstance(v, str):
-                if k.startswith("matchers"):
-                    k, matcher = k.split("-")
-                    current_settings.config["matchers"][matcher] = v
-                    current_settings.matchers[matcher] = int(v)
+                if k.startswith("matchers-"):
+                    _, matcher = k.split("-", 1)
+                    try:
+                        matcher_priority = int(v)
+                        current_settings.config["matchers"][matcher] = matcher_priority
+                        current_settings.matchers[matcher] = matcher_priority
+                    except (ValueError, TypeError):
+                        pass
                 elif k == "commands":
-                    command_list = v.split("\n")
-                    for item in command_list:
-                        commands.add(item.rstrip("\r"))
+                    for item in v.split("\n"):
+                        cleaned = item.rstrip("\r").strip()
+                        if cleaned and cleaned not in seen_commands:
+                            seen_commands.add(cleaned)
+                            commands_list.append(cleaned)
                 elif k == "internal_matches":
                     current_settings.internal_matches_for_non_matches = True
 
@@ -1207,25 +1414,76 @@ def foldercrawler(request: HttpRequest) -> HttpResponse:
             # Force limit string length (reason field max_length)
             current_settings.archive_source = source[:50]
 
-        if "keep_this_settings" in p:
+        if saved_settings:
             current_settings.write()
             current_settings.load_config_from_file()
-        client.enqueue(
-            args=list(commands),
+
+        if not commands_list:
+            if saved_settings:
+                saved_msg = "Matcher settings saved to settings.yaml."
+                if is_ajax:
+                    return JsonResponse({"success": True, "saved_settings": True, "task_count": 0, "message": saved_msg})
+                messages.info(request, saved_msg)
+                return HttpResponseRedirect(reverse("viewer:folder-crawler"))
+            err_msg = "Please enter at least one folder or command to crawl."
+            if is_ajax:
+                return JsonResponse({"success": False, "error": err_msg}, status=400)
+            messages.error(request, err_msg, extra_tags="danger")
+            return HttpResponseRedirect(reverse("viewer:folder-crawler"))
+
+        queued_task = client.enqueue(
+            args=commands_list,
             task_type="folder_crawler",
             override_options=current_settings,
             user=request.user,
+            reason=p.get("reason", "")[:200],
         )
-        messages.success(request, "Starting Folder Crawler, check the logs for a report.")
-        # Not really optimal when there's many commands being queued
-        # for command in commands:
-        #     messages.success(request, command)
-        return HttpResponseRedirect(reverse("viewer:main-page"))
+        queued_pk = getattr(queued_task, "pk", None)
+        task_id = queued_pk if isinstance(queued_pk, int) else None
+        success_msg = (
+            f"Queued folder crawler task #{task_id} for {len(commands_list)} item(s)."
+            if task_id is not None
+            else "Starting Folder Crawler, check the logs for a report."
+        )
+        if is_ajax:
+            return JsonResponse(
+                {
+                    "success": True,
+                    "message": success_msg,
+                    "task_id": task_id,
+                    "task_count": 1,
+                    "links_count": len(commands_list),
+                    "saved_settings": saved_settings,
+                }
+            )
+        messages.success(request, success_msg)
+        target_url = reverse("viewer:folder-crawler")
+        return HttpResponseRedirect(f"{target_url}?{urlencode({'task': str(task_id)})}" if task_id else target_url)
+
+    raw_task = request.GET.get("task", "").strip()
+    selected_task_id = int(raw_task) if raw_task.isdigit() else None
+    scope_filter = request.GET.get("scope", "all").strip().lower()
+    if scope_filter not in ("all", "active", "mine"):
+        scope_filter = "all"
+
+    initial_snapshot = build_crawler_tracker_snapshot(
+        task_type="folder_crawler",
+        user=request.user,
+        scope_user_only=False,
+        scope_filter=scope_filter,
+        selected_task_id=selected_task_id,
+        include_staff_fields=True,
+        allow_batches=False,
+    )
 
     d.update(
         {
             "settings": crawler_settings,
             "matchers": crawler_settings.provider_context.get_matchers_name_priority(crawler_settings),
+            "worker_running": initial_snapshot["worker_running"],
+            "initial_snapshot": initial_snapshot,
+            "selected_task_id": selected_task_id,
+            "scope_filter": scope_filter,
         }
     )
 

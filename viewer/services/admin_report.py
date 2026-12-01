@@ -176,7 +176,8 @@ def _first_line(text: str | None, max_length: int = LOG_MESSAGE_MAX_LENGTH) -> s
 
 
 def _content_section(options: ReportOptions, crawler_settings: Any) -> dict[str, Any]:
-    from viewer.models import Archive, ArchiveRecycleEntry, EventLog, Gallery
+    from viewer.models import Archive, ArchiveRecycleEntry, EventLog, Gallery, SavedFilterPreset
+    from viewer.services.filter_presets import archives_for_preset, describe_preset_filter, preset_target_url
 
     archives = Archive.objects.filter(_in_window("create_date", options))
     archive_totals = archives.aggregate(
@@ -198,6 +199,28 @@ def _content_section(options: ReportOptions, crawler_settings: Any) -> dict[str,
 
     activity = EventLog.objects.filter(_in_window("create_date", options))
 
+    watchlist: list[dict[str, Any]] = []
+    pinned_presets = SavedFilterPreset.objects.filter(
+        target=SavedFilterPreset.Target.ARCHIVE, pin_to_report=True
+    ).order_by("position", "name", "id")
+    for preset in pinned_presets:
+        try:
+            count = archives_for_preset(preset).count()
+        except Exception as e:
+            logger.warning("Admin report: could not evaluate watchlist preset '%s': %s", preset.slug, e)
+            continue
+        watchlist.append(
+            {
+                "id": preset.pk,
+                "name": preset.name,
+                "slug": preset.slug,
+                "description": preset.description,
+                "filter_description": describe_preset_filter(preset.target, preset.filter_params or {}),
+                "count": count,
+                "url": preset_target_url(preset),
+            }
+        )
+
     return {
         "archives_added": archive_totals["count"],
         "archives_added_public": archive_totals["public"],
@@ -214,6 +237,7 @@ def _content_section(options: ReportOptions, crawler_settings: Any) -> dict[str,
         ],
         "activity_total": activity.count(),
         "activity_by_action": _count_by(activity, "action", options.top_n),
+        "watchlist": watchlist,
     }
 
 

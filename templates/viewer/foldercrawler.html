@@ -1,133 +1,351 @@
 {% extends "viewer/base.html" %}
+{% load static viewer_extras %}
 {% block title %}Folder Crawler | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
-{% load static %}
-{% block content %}
-  {% if messages %}
-    {% for message in messages %}
-      <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
-    {% endfor %}
-  {% endif %}
-  <!-- Folder Crawler  -->
-  <div class="page-header">
-    <h2>Folder crawler interface, one command per line</h2>
-  </div>
-  <form action="{% url 'viewer:folder-crawler' %}" method="POST">{% csrf_token %}
-    <div class="mb-2">
-      <label for="commands"></label>
-      <textarea class="form-control" name="commands" id="commands" rows="5"></textarea>
-    </div>
-  <div class="mb-2">
-    <button type="button" class="btn btn-info" data-bs-toggle="collapse" data-bs-target="#priorities">Change default priorities</button>
-  </div>
-  <div id="priorities" class="collapse">
-    {% for name, priority in matchers %}
-      <div class="mb-2">
-        <label class="col-sm-1 col-form-label" for="{{ name }}">{{ name|capfirst }}</label>
-        <div class="col-sm-1">
-          <input class="form-control" type="number" id="{{ name }}"
-               name="matchers-{{ name }}"
-               value="{{ priority|default:"1" }}">
-        </div>
-      </div>
-    {% endfor %}
-  </div>
-    <div class="mb-2">
-      <label class="col-form-label">
-        Options
-      </label>
-      <div class="form-check">
-        <input id="checkbox2" type="checkbox" class="form-check-input form-check-input" name="keep_this_settings" value="1">
-        <label class="form-check-label" for="checkbox2">
-          Keep this settings
-        </label>
-      </div>
-      <div class="form-check">
-        <input id="checkbox3" type="checkbox" class="form-check-input form-check-input" name="internal_matches" value="1">
-        <label class="form-check-label" for="checkbox3">
-          Generate internal matches if it's a non-match
-        </label>
-      </div>
-    </div>
-    <div class="mb-2">
-      <input size="10" class="form-control" name="reason" value="" placeholder="Reason" maxlength="200"/>
-    </div>
-    <div class=mb-2>
-      <input size="10" class="form-control" name="source" value="" placeholder="Source" maxlength="50"/>
-    </div>
-    <div class=mb-2>
-      <button class="btn btn-light">Submit to Folder Crawler</button>
-    </div>
-  </form>
 
-  <div class=mb-2>
-    <div><a class="btn btn-light current-folder" type="button" id="folder-browser" href="#" onclick="dirBrowser();return false;">Browse folder and files in media root</a></div>
-    <h4>Browsing media root: {{ media_root }}, sub folder: <span id="id03"></span> <span id="id03b"></span></h4>
-    <ul id="id01"></ul>
-  </div>
-
-  <script type="text/javascript" src="{% static 'js/dirbrowser.js' %}"></script>
+{% block extra_head %}
+  {% load compress %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+    <link href="{% static 'css/crawler-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
   <style>
-    ul#id01 {
-      cursor: pointer;
-      list-style-type: none;
+    .fc-dir-list {
+      list-style: none;
       padding-left: 0;
+      margin-bottom: 0;
+      border: 1px solid var(--pg-border);
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--pg-bg-darkest);
     }
-    ul#id01 li:hover {
-      background-color: #012c69;
+    .fc-dir-list:empty {
+      display: none;
     }
-    ul#id01 li.id02f {
-      color: LightCoral;
-      border:1px solid lightgrey;
-    }
-
-    ul#id01 li.id02d {
-      color: rgb(153,204,102);
-      border:1px solid lightgrey;
-    }
-    .current-folder {
-      /*display: block;*/
-      cursor: pointer;
-      margin: 1em auto 1em auto;
-    }
-    #id03b {
-      color: #66afe9;
-    }
-    
-    /* New styles for the folder browser table */
     .folder-row {
       display: flex;
-      border: 1px solid lightgrey;
-      padding: 5px;
-      margin-bottom: 2px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.42rem 0.75rem;
+      border-bottom: 1px solid var(--pg-border-subtle);
+      font-size: 0.85rem;
+      color: var(--pg-text-primary);
     }
-    
+    .folder-row:last-child {
+      border-bottom: 0;
+    }
     .folder-row.header {
-      font-weight: bold;
-      background-color: #090970;
+      font-weight: 600;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: var(--pg-text-secondary);
+      background: var(--pg-bg-card-header);
+      border-bottom: 1px solid var(--pg-border);
     }
-    
     .folder-name {
-      flex: 1;
+      flex: 1 1 auto;
+      min-width: 0;
       cursor: pointer;
+      word-break: break-word;
     }
-    
     .folder-action {
-      width: 80px;
-      text-align: center;
+      width: 5.5rem;
+      text-align: right;
+      flex-shrink: 0;
     }
-    
     .folder-row.id02d {
-      color: rgb(153,204,102);
+      color: #a3e635;
     }
-    
     .folder-row.id02f {
-      color: LightCoral;
+      color: #e6edf3;
     }
-    
-    .folder-row:hover {
-      background-color: #012c69;
+    .folder-row:not(.header):hover {
+      background: var(--pg-bg-hover);
+    }
+    #id03 {
+      color: #7dd3fc;
+      font-family: monospace;
+    }
+    #id03b {
+      color: var(--pg-accent-blue);
+      font-size: 0.85rem;
     }
   </style>
+{% endblock %}
 
+{% block content %}
+<div class="container-fluid py-3">
+  {% include "viewer/include/dm_messages.html" %}
+
+  <!-- Page Header -->
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h3 mb-1"><i class="fas fa-folder-open text-info me-2"></i>Folder Crawler</h2>
+      <p class="mb-0 small">Scan local folders and files under media root to import and match archives in the background.</p>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <span class="dm-live{% if initial_snapshot.summary.active_tasks %} is-live{% endif %}" id="cw-live-indicator">
+        <span class="dm-live-dot"></span>
+        <span class="dm-live-updated" id="cw-live-updated">Live</span>
+      </span>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="cw-refresh-btn" title="Refresh task status">
+        <i class="fas fa-sync-alt"></i>
+      </button>
+      <a href="{% url 'viewer:crawler' %}" class="btn btn-outline-info btn-sm">
+        <i class="fas fa-spider me-1"></i>Web Crawler
+      </a>
+      <a href="{% url 'viewer:stats-workers' %}" class="btn btn-outline-secondary btn-sm">
+        <i class="fas fa-tasks me-1"></i>Workers Dashboard
+      </a>
+      <a href="{% url 'viewer:logs' %}" class="btn btn-outline-secondary btn-sm">
+        <i class="fas fa-file-alt me-1"></i>Server Logs
+      </a>
+    </div>
+  </div>
+
+  <!-- Worker Offline Warning -->
+  <div id="worker-warning" class="alert alert-warning py-2 mb-3{% if worker_running %} d-none{% endif %}" role="alert">
+    <i class="fas fa-exclamation-circle me-1"></i>
+    No worker process is running. Queued folder crawl tasks will start once <code>run_workers</code> is up.
+  </div>
+
+  <!-- KPI Summary Strip -->
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-3">
+      <div class="dm-stat">
+        <div class="dm-lbl">Active Tasks</div>
+        <div class="dm-val text-info cw-num" id="cw-kpi-active">{{ initial_snapshot.summary.active_tasks|default:"0" }}</div>
+        <div class="dm-stat-sub cw-num">
+          <span id="cw-kpi-processing">{{ initial_snapshot.summary.processing_tasks|default:"0" }}</span> running ·
+          <span id="cw-kpi-pending">{{ initial_snapshot.summary.pending_tasks|default:"0" }}</span> queued
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="dm-stat">
+        <div class="dm-lbl">Completed (24h)</div>
+        <div class="dm-val text-success cw-num" id="cw-kpi-completed">{{ initial_snapshot.summary.completed_24h|default:"0" }}</div>
+        <div class="dm-stat-sub">finished cleanly</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="dm-stat">
+        <div class="dm-lbl">Failed (24h)</div>
+        <div class="dm-val text-danger cw-num" id="cw-kpi-failed">{{ initial_snapshot.summary.failed_24h|default:"0" }}</div>
+        <div class="dm-stat-sub">check details below</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="dm-stat">
+        <div class="dm-lbl">Media Root</div>
+        <div class="small font-monospace text-info text-break mt-1">{{ media_root }}</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="cw-ajax-feedback"></div>
+
+  <!-- Two-Column Workspace -->
+  <div class="row g-3">
+    <!-- Left: Folder Crawler Form -->
+    <div class="col-lg-6">
+      <div class="dm-card h-100">
+        <div class="dm-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <span>
+            <i class="fas fa-terminal text-info me-2"></i>Queue Folder Crawl
+            <span class="badge bg-secondary ms-1 d-none" id="cw-cmd-count">0</span>
+          </span>
+          <div class="d-flex flex-wrap gap-1">
+            <button type="button" class="btn btn-outline-info btn-sm py-0 d-none" id="cw-btn-paste" title="Append from clipboard">
+              <i class="fas fa-paste me-1"></i>Paste
+            </button>
+            <button type="button" class="btn btn-outline-light btn-sm py-0 d-none" id="cw-btn-clear" title="Clear commands">
+              <i class="fas fa-times me-1"></i>Clear
+            </button>
+          </div>
+        </div>
+
+        <form action="{% url 'viewer:folder-crawler' %}" method="POST" class="p-3" id="folder-crawler-form">
+          {% csrf_token %}
+
+          <div class="mb-3">
+            <label for="commands" class="form-label dm-lbl">Folders / Commands (one per line)</label>
+            <div class="cw-dropzone" id="cw-dropzone">
+              <textarea class="form-control font-monospace cw-textarea" name="commands" id="commands" rows="5"
+                        placeholder="galleries/new_batch&#10;Enter relative folder paths or commands, one per line, or add them from the browser below…"
+                        spellcheck="false"></textarea>
+              <div class="cw-drop-overlay">
+                <span><i class="fas fa-file-import text-info me-2"></i>Drop paths or a .txt file</span>
+              </div>
+            </div>
+            <div class="form-text">Use the Media Root Browser below to click and append folders or archive files.</div>
+          </div>
+
+          <div class="row g-2 mb-3">
+            <div class="col-sm-6">
+              <label for="fc-reason" class="form-label dm-lbl">Reason</label>
+              <input id="fc-reason" class="form-control form-control-sm" name="reason" value="" placeholder="Optional reason" maxlength="200">
+            </div>
+            <div class="col-sm-6">
+              <label for="fc-source" class="form-label dm-lbl">Source</label>
+              <input id="fc-source" class="form-control form-control-sm" name="source" value="" placeholder="Optional source type" maxlength="50">
+            </div>
+          </div>
+
+          <!-- Options -->
+          <div class="cw-inset-box mb-3 small">
+            <div class="dm-lbl mb-2"><i class="fas fa-sliders-h text-info me-1"></i>Options</div>
+            <div class="form-check mb-2">
+              <input id="checkbox3" type="checkbox" class="form-check-input" name="internal_matches" value="1">
+              <label class="form-check-label fw-semibold" for="checkbox3">Generate internal matches if it's a non-match</label>
+              <div class="form-text mt-0">When no gallery matches directly, store probable internal gallery matches for review.</div>
+            </div>
+            <div class="form-check">
+              <input id="checkbox2" type="checkbox" class="form-check-input" name="keep_this_settings" value="1">
+              <label class="form-check-label fw-semibold" for="checkbox2">Keep this settings</label>
+              <div class="form-text mt-0">Saves updated matcher priorities to <code>settings.yaml</code>.</div>
+            </div>
+          </div>
+
+          <!-- Matcher Priorities (Collapsible) -->
+          <div class="mb-3">
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+              <button type="button" class="btn btn-outline-info btn-sm" data-bs-toggle="collapse" data-bs-target="#priorities" aria-expanded="false">
+                <i class="fas fa-sort-numeric-down me-1"></i>Change matcher priorities ({{ matchers|length }})
+              </button>
+              <button type="button" class="btn btn-outline-warning btn-sm"
+                      onclick="document.querySelectorAll('#priorities input[type=\'number\']').forEach(el => el.value = '-1')">
+                Set all to -1
+              </button>
+              <button type="button" class="btn btn-outline-secondary btn-sm"
+                      onclick="document.querySelectorAll('#priorities input[type=\'number\']').forEach(el => el.value = el.defaultValue)">
+                Reset
+              </button>
+            </div>
+            <div id="priorities" class="collapse">
+              <div class="cw-priority-grid">
+                {% for name, priority in matchers %}
+                  <div class="cw-priority-item">
+                    <label for="{{ name }}" title="{{ name }}">{{ name|capfirst }}</label>
+                    <input class="form-control form-control-sm" type="number" id="{{ name }}"
+                           name="matchers-{{ name }}" value="{{ priority|default:'1' }}">
+                  </div>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+
+          <div class="d-flex justify-content-end pt-2 border-top" style="border-color: var(--pg-border-subtle) !important;">
+            <button type="submit" class="btn btn-info btn-sm fw-semibold" id="cw-submit-btn">
+              <i class="fas fa-play me-1"></i>Submit to Folder Crawler
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Right: Live Task Progress -->
+    <div class="col-lg-6">
+      <div class="dm-card h-100">
+        <div class="dm-card-header d-flex justify-content-between align-items-center gap-2">
+          <span><i class="fas fa-heartbeat text-info me-2"></i>Task Progress</span>
+          <span id="cw-tracker-badge"></span>
+        </div>
+        <div id="cw-tracker-body">
+          <div class="p-4 text-center dm-muted">Loading folder crawler tasks…</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Media Root Directory Browser -->
+  <div class="dm-card mt-3">
+    <div class="dm-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <span>
+        <i class="fas fa-hdd text-info me-2"></i>Media Root Browser
+        <span class="ms-2 small dm-muted">Subfolder: <span id="id03">/</span></span>
+        <span id="id03b" class="ms-2"></span>
+      </span>
+      <button type="button" class="btn btn-outline-info btn-sm" id="folder-browser"
+              data-api-url="{% url 'viewer:directory-parser' %}"
+              onclick="dirBrowser(); return false;">
+        <i class="fas fa-folder-open me-1"></i>Browse media root
+      </button>
+    </div>
+    <div class="p-3">
+      <div class="small dm-muted mb-2">
+        Root path: <code class="dm-code">{{ media_root }}</code> · Click a folder to open it, or click <strong>Add</strong> to append its path to the commands box.
+      </div>
+      <ul id="id01" class="fc-dir-list"></ul>
+    </div>
+  </div>
+
+  <!-- Active & Recent Folder Crawler Runs -->
+  <div class="dm-card">
+    <div class="dm-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <span><i class="fas fa-history text-info me-2"></i>Active &amp; Recent Folder Crawler Runs</span>
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <div class="btn-group btn-group-sm" role="group" aria-label="Filter folder crawler tasks">
+          <button type="button" class="btn btn-outline-info{% if scope_filter == 'all' %} active{% endif %}" data-cw-scope="all">All</button>
+          <button type="button" class="btn btn-outline-info{% if scope_filter == 'active' %} active{% endif %}" data-cw-scope="active">Active</button>
+          <button type="button" class="btn btn-outline-info{% if scope_filter == 'mine' %} active{% endif %}" data-cw-scope="mine">Mine</button>
+        </div>
+        <span class="small dm-muted d-none d-sm-inline">Click a row to inspect live progress</span>
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-dm table-hover table-sm mb-0">
+        <thead>
+          <tr>
+            <th>Run</th>
+            <th>Status</th>
+            <th>Volume</th>
+            <th>Reason / Preview</th>
+            <th class="text-center">Priority</th>
+            <th>User</th>
+            <th>Created</th>
+            <th class="text-end">Elapsed</th>
+          </tr>
+        </thead>
+        <tbody id="cw-recent-tbody">
+          <tr><td colspan="8" class="dm-empty"><i class="fas fa-spinner fa-spin"></i>Loading…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{{ initial_snapshot|json_script:"crawler-initial-snapshot" }}
+{% endblock %}
+
+{% block afterJQ %}
+  {% load compress %}
+  {% compress js %}
+    <script src="{% static 'js/dm-pages.js' %}"></script>
+    <script src="{% static 'js/crawler_tracker.js' %}"></script>
+    <script src="{% static 'js/dirbrowser.js' %}"></script>
+  {% endcompress %}
+  <script>
+  document.addEventListener('DOMContentLoaded', function () {
+    CrawlerTracker.init({
+      noun: 'folder crawler',
+      taskType: 'folder_crawler',
+      isStaff: true,
+      statusUrl: '{% url "viewer:api-web-crawler-status" %}',
+      actionUrl: '{% url "viewer:api-web-crawler-action" %}',
+      initialTaskId: {% if selected_task_id %}{{ selected_task_id }}{% else %}null{% endif %},
+      initialBatchId: '',
+      initialScope: '{{ scope_filter|escapejs }}',
+      form: document.getElementById('folder-crawler-form'),
+      submitBtn: document.getElementById('cw-submit-btn'),
+      textarea: document.getElementById('commands'),
+      dropzone: document.getElementById('cw-dropzone'),
+      lineCountEl: document.getElementById('cw-cmd-count'),
+      pasteBtn: document.getElementById('cw-btn-paste'),
+      clearBtn: document.getElementById('cw-btn-clear'),
+    });
+  });
+  </script>
 {% endblock %}

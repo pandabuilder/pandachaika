@@ -160,6 +160,10 @@
     </div>
   </form>
   {% else %}
+  <!-- Smart Views -->
+  {% url 'viewer:wanted-galleries' as wanted_galleries_url %}
+  {% include "viewer/include/filter_presets_bar.html" with preset_target="wanted" preset_base_url=wanted_galleries_url preset_form_id="filter-form" %}
+
   <form action="{% url 'viewer:wanted-galleries' %}" method="GET" class="dm-card" id="filter-form">
     <div class="p-3">
       <div class="row g-2 align-items-end">
@@ -176,18 +180,18 @@
         <div class="col-6 col-lg-2">
           <label class="form-label dm-lbl" for="sort">Sort</label>
           <select id="sort" name="sort" class="form-select form-select-sm">
-            <option value="release_date"{% if request.GET.sort == "release_date" or not request.GET.sort %} selected{% endif %}>Release date</option>
-            <option value="create_date"{% if request.GET.sort == "create_date" %} selected{% endif %}>Create date</option>
-            <option value="last_modified"{% if request.GET.sort == "last_modified" %} selected{% endif %}>Last modified</option>
-            <option value="date_found"{% if request.GET.sort == "date_found" %} selected{% endif %}>Date found</option>
-            <option value="title"{% if request.GET.sort == "title" %} selected{% endif %}>Title</option>
+            <option value="release_date"{% if fg.sort == "release_date" or not fg.sort %} selected{% endif %}>Release date</option>
+            <option value="create_date"{% if fg.sort == "create_date" %} selected{% endif %}>Create date</option>
+            <option value="last_modified"{% if fg.sort == "last_modified" %} selected{% endif %}>Last modified</option>
+            <option value="date_found"{% if fg.sort == "date_found" %} selected{% endif %}>Date found</option>
+            <option value="title"{% if fg.sort == "title" %} selected{% endif %}>Title</option>
           </select>
         </div>
         <div class="col-6 col-lg-1">
           <label class="form-label dm-lbl" for="asc_desc">Order</label>
           <select id="asc_desc" name="asc_desc" class="form-select form-select-sm" title="Sort order" aria-label="Sort order">
-            <option value="desc"{% if request.GET.asc_desc == "desc" or not request.GET.asc_desc %} selected{% endif %}>Desc</option>
-            <option value="asc"{% if request.GET.asc_desc == "asc" %} selected{% endif %}>Asc</option>
+            <option value="desc"{% if fg.asc_desc == "desc" or not fg.asc_desc %} selected{% endif %}>Desc</option>
+            <option value="asc"{% if fg.asc_desc == "asc" %} selected{% endif %}>Asc</option>
           </select>
         </div>
         <div class="col-lg-2 d-flex flex-wrap gap-2">
@@ -203,21 +207,21 @@
       <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
         <span class="dm-lbl">Filter</span>
         <div class="dm-toggles">
-          <input id="f-should-search" class="btn-check" type="checkbox" name="wanted-should-search" value="1" autocomplete="off"{% if "wanted-should-search" in request.GET %} checked{% endif %}>
+          <input id="f-should-search" class="btn-check" type="checkbox" name="wanted-should-search" value="1" autocomplete="off"{% if "wanted-should-search" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-should-search">Should search</label>
-          <input id="f-should-search-not" class="btn-check" type="checkbox" name="wanted-should-search-not" value="1" autocomplete="off"{% if "wanted-should-search-not" in request.GET %} checked{% endif %}>
+          <input id="f-should-search-not" class="btn-check" type="checkbox" name="wanted-should-search-not" value="1" autocomplete="off"{% if "wanted-should-search-not" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-should-search-not">Should not search</label>
-          <input id="f-restricted" class="btn-check" type="checkbox" name="restricted-to-links" value="1" autocomplete="off"{% if "restricted-to-links" in request.GET %} checked{% endif %}>
+          <input id="f-restricted" class="btn-check" type="checkbox" name="restricted-to-links" value="1" autocomplete="off"{% if "restricted-to-links" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-restricted">Restricted to links</label>
           {% if can_view_internal %}
-            <input id="f-possible" class="btn-check" type="checkbox" name="with-possible-matches" value="1" autocomplete="off"{% if "with-possible-matches" in request.GET %} checked{% endif %}>
+            <input id="f-possible" class="btn-check" type="checkbox" name="with-possible-matches" value="1" autocomplete="off"{% if "with-possible-matches" in fg %} checked{% endif %}>
             <label class="btn btn-outline-secondary" for="f-possible">With possible matches</label>
           {% endif %}
-          <input id="f-found" class="btn-check" type="checkbox" name="wanted-found" value="1" autocomplete="off"{% if "wanted-found" in request.GET %} checked{% endif %}>
+          <input id="f-found" class="btn-check" type="checkbox" name="wanted-found" value="1" autocomplete="off"{% if "wanted-found" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-found">Found</label>
-          <input id="f-not-found" class="btn-check" type="checkbox" name="wanted-not-found" value="1" autocomplete="off"{% if "wanted-not-found" in request.GET %} checked{% endif %}>
+          <input id="f-not-found" class="btn-check" type="checkbox" name="wanted-not-found" value="1" autocomplete="off"{% if "wanted-not-found" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-not-found">Not found</label>
-          <input id="f-no-found-g" class="btn-check" type="checkbox" name="wanted-no-found-galleries" value="1" autocomplete="off"{% if "wanted-no-found-galleries" in request.GET %} checked{% endif %}>
+          <input id="f-no-found-g" class="btn-check" type="checkbox" name="wanted-no-found-galleries" value="1" autocomplete="off"{% if "wanted-no-found-galleries" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-no-found-g">No found galleries</label>
         </div>
       </div>
@@ -227,23 +231,23 @@
         <div class="row g-2 mt-2 pt-2 border-top" style="border-color: var(--pg-border-subtle) !important;">
           <div class="col-sm-4 col-lg-2">
             <label class="form-label dm-lbl" for="f-book-type">Book type</label>
-            <input id="f-book-type" class="form-control form-control-sm" name="book_type" placeholder="Book type" value="{{ request.GET.book_type }}">
+            <input id="f-book-type" class="form-control form-control-sm" name="book_type" placeholder="Book type" value="{{ fg.book_type }}">
           </div>
           <div class="col-sm-4 col-lg-2">
             <label class="form-label dm-lbl" for="f-publisher">Publisher</label>
-            <input id="f-publisher" class="form-control form-control-sm" name="publisher" placeholder="Publisher" value="{{ request.GET.publisher }}">
+            <input id="f-publisher" class="form-control form-control-sm" name="publisher" placeholder="Publisher" value="{{ fg.publisher }}">
           </div>
           <div class="col-sm-4 col-lg-3">
             <label class="form-label dm-lbl" for="f-reason">Reason</label>
-            <input id="f-reason" class="form-control form-control-sm" name="reason" placeholder="Reason" value="{{ request.GET.reason }}">
+            <input id="f-reason" class="form-control form-control-sm" name="reason" placeholder="Reason" value="{{ fg.reason }}">
           </div>
           <div class="col-sm-6 col-lg-2">
             <label class="form-label dm-lbl" for="f-provider">Provider</label>
-            <input id="f-provider" class="form-control form-control-sm" name="provider" placeholder="Provider" value="{{ request.GET.provider }}">
+            <input id="f-provider" class="form-control form-control-sm" name="provider" placeholder="Provider" value="{{ fg.provider }}">
           </div>
           <div class="col-sm-6 col-lg-3">
             <label class="form-label dm-lbl" for="f-mention-source">Mention source</label>
-            <input id="f-mention-source" class="form-control form-control-sm" name="mention-source" placeholder="Mention source" value="{{ request.GET|dict_key:'mention-source' }}">
+            <input id="f-mention-source" class="form-control form-control-sm" name="mention-source" placeholder="Mention source" value="{{ fg|dict_key:'mention-source' }}">
           </div>
         </div>
       </div>

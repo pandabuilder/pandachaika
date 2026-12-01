@@ -856,7 +856,7 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
                 to_update=to_update,
             )
         log = logger_override or getattr(sys.modules.get(self.__module__), "logger", None) or logging.getLogger(self.__module__)
-        emit = log.debug if collector is not None else log.info
+        emit = log.debug if (collector is not None and getattr(collector, "suppress_summary_logs", True)) else log.info
         new_count = total - existing
         if existing > 0:
             emit(
@@ -908,7 +908,7 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
                 wanted_only=wanted_only,
             )
         log = logger_override or getattr(sys.modules.get(self.__module__), "logger", None) or logging.getLogger(self.__module__)
-        emit = log.debug if collector is not None else log.info
+        emit = log.debug if (collector is not None and getattr(collector, "suppress_summary_logs", True)) else log.info
         extra_banned = f", {banned} discarded (banned data)" if banned else ""
         extra_errors = f", {errors} API/network errors" if errors else ""
         if wanted_filters:
@@ -947,7 +947,9 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
     ):
         gallery_count = len(gallery_data_list)
         collector = getattr(self.settings, "crawl_batch_collector", None)
-        summary_log = logger.debug if collector is not None else logger.info
+        summary_log = (
+            logger.debug if (collector is not None and getattr(collector, "suppress_summary_logs", True)) else logger.info
+        )
 
         total_matched_galleries = len(gallery_wanted_lists)
         total_filter_matches = sum(len(flist) for flist in gallery_wanted_lists.values()) if total_matched_galleries > 0 else 0

@@ -1,164 +1,404 @@
 {% extends "viewer/base.html" %}
-{% block title %}{{ archive_group.title }} | {{ block.super }}{% endblock %}
+{% load static viewer_extras %}
+{% block title %}Edit: {{ archive_group.title }} | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
 
-{% load static %}
+{% block extra_head %}
+  {% load compress %}
+  {% compress css %}
+    <link href="{% static 'css/vendor/jal/style.css' %}" type="text/css" media="all" rel="stylesheet" />
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+    <link href="{% static 'css/detail-pages.css' %}" type="text/css" rel="stylesheet" />
+    <link href="{% static 'css/archive-groups.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+{% endblock %}
 
 {% block content %}
-  {% load viewer_extras %}
-  {% if messages %}
-    {% for message in messages %}
-      <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
-    {% endfor %}
-  {% endif %}
-  <!-- ArchiveGroup  -->
-  <div class="container">
-    <div class="row">
-    <div class="col-md-7 col-sm-12">
-        <h3>{{ archive_group.title }}</h3>
-    </div>
-      <div class="col-md-5 col-sm-12">
-        <button class="btn btn-secondary float-end collapse-icon" id="edit-archive-group" data-bs-toggle="collapse" data-bs-target="#add-change-archive-group-form" name="edit-archive-group" type="button" aria-label="toggle edit archive group">Edit <i class="fas fa-chevron-down"></i></button>
-        <a class="btn {% if 'add_multiple' in request.GET %}btn-info{% else %}btn-secondary{% endif %} float-end" href="?{% url_toggle 'add_multiple' %}" role="button">Add Multiple Archives</a>
-        {% if perms.viewer.expand_archive %}<form method="POST" action="{% url 'viewer:archive-group-edit' archive_group.title_slug %}" class="d-inline">{% csrf_token %}<button type="submit" name="extract_all" value="1" class="btn btn-secondary float-end">Extract all</button></form>{% endif %}
-        <a class="btn btn-secondary float-end" href="{% url 'viewer:archive-group' archive_group.title_slug %}" role="button">View</a>
+<div class="container-fluid py-3">
+  {% include "viewer/include/dm_messages.html" %}
+
+  <!-- Page Header -->
+  <div class="dm-page-header">
+    <div>
+      <div class="small dm-muted mb-1">
+        <a href="{% url 'viewer:archive-groups' %}" class="text-decoration-none dm-muted">
+          <i class="fas fa-arrow-left me-1"></i>Archive Groups
+        </a>
+        <span class="mx-1">/</span>
+        <a href="{% url 'viewer:archive-group' archive_group.title_slug %}" class="text-decoration-none dm-muted">
+          {{ archive_group.title }}
+        </a>
+        <span class="mx-1">/</span>
+        <span class="dm-dim">Edit</span>
+      </div>
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <h2 class="h3 mb-0"><i class="fas fa-edit text-info me-2"></i>{{ archive_group.title }}</h2>
+        {% if archive_group.is_dynamic %}
+          <span class="badge ag-badge-dynamic">Dynamic</span>
+        {% else %}
+          <span class="badge ag-badge-static">Static</span>
+        {% endif %}
+        {% if archive_group.filter_preset %}
+          <span class="badge ag-badge-preset"><i class="fas fa-bookmark me-1"></i>{{ archive_group.filter_preset.name }}</span>
+        {% endif %}
       </div>
     </div>
-  </div>
-  <div class="page-line">
-    {% include 'viewer/include/archive_group_edit.html' %}
-    {% if 'add_multiple' in request.GET %}
-    {% include 'viewer/include/search_archive_form.html' %}
-    {% endif %}
-    </div>
-  <div class="arch-cont">
-  <!-- Next/Prev page links  -->
-    {% if results.object_list and results.paginator.num_pages > 1 %}
-      <div>
-        <nav aria-label="Middle navigation">
-          <ul class="pagination justify-content-center my-0">
-            <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-                <span aria-hidden="true">&laquo;</span>
-              </a>
-            </li>
-            {% if results.has_previous %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.previous_page_number %}">Previous</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
-            {% endif %}
-            <li class="page-item">
-              <div class="mid-item">Page {{ results.number }} of {{ results.paginator.num_pages }}, {{ results.paginator.count }} archives</div>
-            </li>
-            {% if results.has_next %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.next_page_number %}">Next</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
-            {% endif %}
-            <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last">
-                <span aria-hidden="true">&raquo;</span>
-              </a>
-            </li>
-          </ul>
-        </nav>
-      </div>
-    {% endif %}
-  {% for archive_entry in results %}
-    {% with archive=archive_entry.archive %}
-    <div class="gallery">
-      <a class="cover" href="{% url 'viewer:archive' archive.pk %}">
-        <div class="cover-title{% if not archive.crc32 %} archive-incomplete{% endif %}" title="{{ archive_entry.title }}">{{ archive_entry.title }}</div>
-        {% with thumbnail_details=archive.get_available_thumbnail_plus_size %}
-        <img class="image-container mx-auto" alt="" title="{{ archive.title }}"
-            width="{{ thumbnail_details.2 }}" height="{{ thumbnail_details.1 }}" src="{{ thumbnail_details.0 }}"/>
-        {% endwith %}
+    <div class="d-flex flex-wrap gap-2">
+      <a class="btn dt-btn btn-sm" href="{% url 'viewer:archive-group' archive_group.title_slug %}">
+        <i class="fas fa-eye"></i>View Group
       </a>
-      <div class="caption">
-        {{ archive.filecount }} | {{ archive.filesize|filesizeformat }} | {% if archive.crc32 %}<a href="{% url 'viewer:archive-download' archive.pk %}">DL</a>{% else %}DL{% endif %} | <a class="tag-preview" tabindex="0" role="button" data-bs-toggle="popover" data-bs-trigger="focus" data-bs-pk="{{ archive.pk }}">Tags</a>
-        {% if user.is_authenticated and archive.extracted %}| <a href="{% url 'viewer:new-image-viewer' archive.pk '1' %}?{% url_replace 'extracted' '1' %}">View</a>{% endif %}
-      </div>
+      <a class="btn dt-btn btn-sm" href="{% url 'viewer:archive-group-editor' %}?archive-group={{ archive_group.pk }}">
+        <i class="fas fa-sliders-h"></i>Visual Editor
+      </a>
+      {% if archive_group.is_static %}
+        <a class="btn {% if 'add_multiple' in request.GET %}btn-info text-dark fw-semibold{% else %}dt-btn{% endif %} btn-sm"
+           href="?{% url_toggle 'add_multiple' %}">
+          <i class="fas fa-plus-circle me-1"></i>Add Multiple Archives
+        </a>
+      {% else %}
+        <form method="POST" action="{% url 'viewer:archive-group-edit' archive_group.title_slug %}" class="d-inline">
+          {% csrf_token %}
+          <button type="submit" name="convert_to_static" value="1" class="btn dt-btn dt-warning btn-sm"
+                  onclick="return confirm('Convert this dynamic group into a static snapshot of its current matching archives?');">
+            <i class="fas fa-snowflake"></i>Convert to Static
+          </button>
+        </form>
+      {% endif %}
+      {% if perms.viewer.expand_archive %}
+        <form method="POST" action="{% url 'viewer:archive-group-edit' archive_group.title_slug %}" class="d-inline">
+          {% csrf_token %}
+          <button type="submit" name="extract_all" value="1" class="btn dt-btn btn-sm">
+            <i class="fas fa-folder-open"></i>Extract All
+          </button>
+        </form>
+      {% endif %}
     </div>
-    {% endwith %}
-  {% endfor %}
-  <!-- Next/Prev page links  -->
-    {% if results.object_list and results.paginator.num_pages > 1 %}
-      <div>
-        <nav aria-label="Middle navigation">
-          <ul class="pagination justify-content-center my-0">
-            <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-                <span aria-hidden="true">&laquo;</span>
-              </a>
-            </li>
-            {% if results.has_previous %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.previous_page_number %}">Previous</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
-            {% endif %}
-            <li class="page-item">
-              <div class="mid-item">Page {{ results.number }} of {{ results.paginator.num_pages }}, {{ results.paginator.count }} archives</div>
-            </li>
-            {% if results.has_next %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.next_page_number %}">Next</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
-            {% endif %}
-            <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last">
-                <span aria-hidden="true">&raquo;</span>
-              </a>
-            </li>
-          </ul>
-        </nav>
-      </div>
-    {% endif %}
   </div>
 
+  <!-- Settings, Mode & Entries Save Form -->
+  <form action="{% url 'viewer:archive-group-edit' archive_group.title_slug %}" method="POST">
+    {% csrf_token %}
+
+    <!-- Group Settings Card -->
+    <div class="dm-card">
+      <div class="dm-card-header d-flex justify-content-between align-items-center">
+        <span><i class="fas fa-cog text-info me-2"></i>Group Settings &amp; Mode</span>
+        <button type="submit" name="submit-archive-group" value="Submit" class="btn btn-info btn-sm text-dark fw-semibold">
+          <i class="fas fa-save me-1"></i>Save Changes
+        </button>
+      </div>
+      <div class="p-3">
+        {% include "viewer/include/archive_group_edit.html" with exclude_group_id=archive_group.pk %}
+      </div>
+    </div>
+
+    <!-- Static Entries Editor Table -->
+    <div class="dm-card{% if edit_form.group_type.value == 'dynamic' %} d-none{% endif %}" id="ag-static-entries-card">
+      <div class="dm-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span>
+          <i class="fas fa-list-ol text-info me-2"></i>Static Entries
+          <span class="badge bg-dark border border-secondary ms-1">{{ archive_group.archivegroupentry_set.count }}</span>
+        </span>
+        <span class="small dm-muted">Edit order numbers, rename display titles, or check Delete — then click Save Changes.</span>
+      </div>
+      {{ archive_group_entry_formset.management_form }}
+      {% if archive_group_entry_formset.non_form_errors %}
+        <div class="alert alert-danger m-3 py-2 small">{{ archive_group_entry_formset.non_form_errors }}</div>
+      {% endif %}
+      <div class="table-responsive">
+        <table class="table table-dm table-hover table-sm">
+          <thead>
+            <tr>
+              <th style="width: 7.5rem;">Order</th>
+              <th style="width: 3.5rem;">Cover</th>
+              <th style="min-width: 18rem;">Archive</th>
+              <th style="min-width: 16rem;">Custom Display Title</th>
+              <th class="text-center" style="width: 4.5rem;">Delete</th>
+            </tr>
+          </thead>
+          <tbody id="ag-entries-tbody">
+            {% for entry_form in archive_group_entry_formset %}
+              <tr class="ag-entry-row">
+                <td class="text-nowrap">
+                  {% for hidden in entry_form.hidden_fields %}{{ hidden }}{% endfor %}
+                  <div class="d-flex align-items-center gap-1">
+                    <div class="btn-group btn-group-sm">
+                      <button type="button" class="btn btn-outline-secondary py-0 px-1 ag-move-up" title="Move up"><i class="fas fa-arrow-up"></i></button>
+                      <button type="button" class="btn btn-outline-secondary py-0 px-1 ag-move-down" title="Move down"><i class="fas fa-arrow-down"></i></button>
+                    </div>
+                    <input type="number" min="0"
+                           name="{{ entry_form.ORDER.html_name }}"
+                           id="{{ entry_form.ORDER.id_for_label }}"
+                           value="{% if entry_form.ORDER.value is not None %}{{ entry_form.ORDER.value }}{% elif entry_form.instance.pk %}{{ entry_form.instance.position|default:forloop.counter }}{% endif %}"
+                           class="form-control form-control-sm ag-order-input"
+                           placeholder="Pos">
+                  </div>
+                  {{ entry_form.ORDER.errors }}
+                </td>
+                <td>
+                  {% if entry_form.instance.pk and entry_form.instance.archive %}
+                    {% with thumb=entry_form.instance.archive.get_available_thumbnail_plus_size %}
+                      <a href="{% url 'viewer:archive' entry_form.instance.archive.pk %}">
+                        <img class="dm-thumb" src="{{ thumb.0 }}" alt="" loading="lazy">
+                      </a>
+                    {% endwith %}
+                  {% else %}
+                    <div class="dm-thumb dm-thumb-placeholder"><i class="fas fa-plus"></i></div>
+                  {% endif %}
+                </td>
+                <td>
+                  {{ entry_form.archive.errors }}
+                  {{ entry_form.archive }}
+                  {% if entry_form.instance.pk and entry_form.instance.archive %}
+                    <div class="small dm-dim mt-1">
+                      <a href="{% url 'viewer:archive' entry_form.instance.archive.pk %}" class="text-decoration-none dm-muted">
+                        #{{ entry_form.instance.archive.pk }} · {{ entry_form.instance.archive.filecount }}p · {{ entry_form.instance.archive.filesize|filesizeformat }}
+                      </a>
+                    </div>
+                  {% endif %}
+                </td>
+                <td>
+                  {{ entry_form.title.errors }}
+                  {{ entry_form.title }}
+                </td>
+                <td class="text-center">
+                  {% if entry_form.DELETE %}
+                    <input type="checkbox" class="form-check-input ag-delete-toggle"
+                           name="{{ entry_form.DELETE.html_name }}"
+                           id="{{ entry_form.DELETE.id_for_label }}"
+                           {% if entry_form.DELETE.value %}checked{% endif %}>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="p-3 d-flex justify-content-end border-top" style="border-color: var(--pg-border-subtle) !important;">
+        <button type="submit" name="submit-archive-group" value="Submit" class="btn btn-info btn-sm text-dark fw-semibold">
+          <i class="fas fa-save me-1"></i>Save Group &amp; Entries
+        </button>
+      </div>
+    </div>
+  </form>
+
+  <!-- Bulk Add Multiple Archives Panel (Static groups only) -->
+  {% if archive_group.is_static and 'add_multiple' in request.GET %}
+    <div class="dm-card">
+      <div class="dm-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="fas fa-plus-circle text-info me-2"></i>Add Multiple Archives to Group</span>
+        {% if archive_presets %}
+          <div class="d-flex flex-wrap align-items-center gap-1">
+            <span class="dm-lbl me-1"><i class="fas fa-bookmark text-info me-1"></i>Smart View:</span>
+            {% for p in archive_presets %}
+              <a href="?add_multiple=1&preset={{ p.slug }}"
+                 class="btn btn-sm {% if active_search_preset and active_search_preset.pk == p.pk %}btn-info text-dark fw-semibold{% else %}btn-outline-secondary{% endif %}"
+                 style="--bs-btn-padding-y: 0.1rem; --bs-btn-padding-x: 0.45rem; --bs-btn-font-size: 0.76rem;">
+                {{ p.name }}
+              </a>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </div>
+      <div class="p-3">
+        <form action="{% url 'viewer:archive-group-edit' archive_group.title_slug %}" method="GET" class="mb-3">
+          <input type="hidden" name="add_multiple" value="1">
+          <div class="row g-2 align-items-end">
+            <div class="col-md-4">
+              <label class="form-label dm-lbl" for="{{ search_form.title.id_for_label }}">Title</label>
+              {{ search_form.title }}
+            </div>
+            <div class="col-md-4">
+              <label class="form-label dm-lbl" for="{{ search_form.tags.id_for_label }}">Tags</label>
+              {{ search_form.tags }}
+            </div>
+            <div class="col-md-2">
+              <div class="form-check">
+                <input id="ag-groupless" class="form-check-input" type="checkbox" name="groupless" value="1"{% if request.GET.groupless %} checked{% endif %}>
+                <label class="form-check-label small" for="ag-groupless">Not in any group</label>
+              </div>
+            </div>
+            <div class="col-md-2 d-flex gap-2">
+              <button type="submit" class="btn btn-info btn-sm text-dark fw-semibold flex-grow-1">
+                <i class="fas fa-search me-1"></i>Search
+              </button>
+              <a class="btn btn-outline-light btn-sm" href="?add_multiple=1" title="Clear"><i class="fas fa-times"></i></a>
+            </div>
+          </div>
+        </form>
+
+        {% if search_results %}
+          <form action="{% url 'viewer:archive-group-edit' archive_group.title_slug %}?{{ request.META.QUERY_STRING }}" method="POST">
+            {% csrf_token %}
+            <div class="table-responsive">
+              <table class="table table-dm table-hover table-sm">
+                <thead>
+                  <tr>
+                    <th class="dm-check-col">
+                      <input type="checkbox" class="form-check-input" id="ag-select-all-add" title="Select all on page">
+                    </th>
+                    <th style="width: 3.5rem;">Cover</th>
+                    <th>Title</th>
+                    <th class="text-end">Pages</th>
+                    <th class="text-end">Size</th>
+                    <th>Added</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for arch in search_results %}
+                    <tr>
+                      <td class="dm-check-col">
+                        <input type="checkbox" class="form-check-input ag-add-checkbox" name="sel-{{ arch.pk }}" value="{{ arch.pk }}">
+                      </td>
+                      <td>
+                        {% with thumb=arch.get_available_thumbnail_plus_size %}
+                          <img class="dm-thumb" src="{{ thumb.0 }}" alt="" loading="lazy">
+                        {% endwith %}
+                      </td>
+                      <td class="dm-wrap">
+                        <a href="{% url 'viewer:archive' arch.pk %}" target="_blank" class="fw-semibold text-decoration-none">{{ arch.best_title }}</a>
+                        {% if arch.title_jpn %}<div class="small dm-muted">{{ arch.title_jpn }}</div>{% endif %}
+                      </td>
+                      <td class="text-end small">{{ arch.filecount|default:"0" }}</td>
+                      <td class="text-end small">{{ arch.filesize|filesizeformat }}</td>
+                      <td class="small dm-muted text-nowrap">{{ arch.create_date|date:"Y-m-d" }}</td>
+                    </tr>
+                  {% empty %}
+                    <tr>
+                      <td colspan="6" class="dm-empty">No matching archives outside this group.</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+
+            <div class="dm-actionbar mt-3 mb-0 d-flex flex-wrap align-items-center justify-content-between gap-2">
+              <div class="d-flex align-items-center gap-2">
+                <span class="dm-sel-count small" id="ag-add-sel-count">0 selected</span>
+                <input type="text" name="reason" class="form-control form-control-sm" style="width: 14rem;" placeholder="Optional reason">
+              </div>
+              <button type="submit" name="add_to_group" value="1" class="btn btn-info btn-sm text-dark fw-semibold">
+                <i class="fas fa-plus me-1"></i>Add Selected to Group
+              </button>
+            </div>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+  {% endif %}
+
+  <!-- Current Group Archives Preview -->
+  <div class="dm-card">
+    <div class="dm-card-header d-flex justify-content-between align-items-center">
+      <span>
+        {% if archive_group.is_dynamic %}
+          <i class="fas fa-bolt me-2" style="color: #d8b4fe;"></i>Currently Matching Archives ({{ results.paginator.count }})
+        {% else %}
+          <i class="fas fa-th-large text-info me-2"></i>Group Preview ({{ results.paginator.count }})
+        {% endif %}
+      </span>
+    </div>
+    <div class="p-3">
+      {% if preview_entries %}
+        <div class="mb-3">
+          {% include "viewer/include/dm_pagination.html" with page_obj=results noun="archives" jump_id="preview-top" %}
+        </div>
+        <div class="ag-grid">
+          {% for archive_entry in preview_entries %}
+            {% include "viewer/include/archive_group_entry.html" with archive_entry=archive_entry archive_group=archive_group %}
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="dm-empty py-3">
+          <i class="fas fa-inbox"></i>
+          No archives in this group yet.
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
 {% endblock %}
+
 {% block afterJQ %}
   {% load compress %}
   {{ archive_group_entry_formset.media }}
-  {% compress css %}
-    <link href="{% static 'css/vendor/jal/style.css' %}" type="text/css" media="all" rel="stylesheet" />
-  {% endcompress %}
   {% compress js %}
     <script src="{% static 'js/vendor/jal.js' %}"></script>
-  {% endcompress %}
-  {% compress js %}
-    <script type="text/javascript" src="{% static 'js/list_operations.js' %}"></script>
+    <script src="{% static 'js/dm-pages.js' %}"></script>
     <script>
-    var tagData = {};
-    var tagUrl = '{% url 'viewer:api' %}?at=';
-    function tagToHtml (tag) {
-        return '<div class="tag">' + tag + '</div>'
-    }
-    document.addEventListener("DOMContentLoaded", function() {
-        document.querySelectorAll('.tag-preview')?.forEach((element) => {
-            element.addEventListener("click", function (event) {
-                let el = event.currentTarget;
-                const pk = event.currentTarget.dataset['bsPk'];
-                if (tagData[pk]) {
-                    return tagData[pk];
-                } else {
-                    fetch(tagUrl + pk).then(function (response) {
-                        return response.json();
-                    }).then(function (body) {
-                        if (body.tags) {
-                            tagData[pk] = body.tags.map(tagToHtml);
+      document.addEventListener('DOMContentLoaded', function() {
+        // Reorder rows up/down cleanly and renumber ORDER inputs
+        const tbody = document.getElementById('ag-entries-tbody');
+        function renumberRows() {
+          if (!tbody) return;
+          let pos = 1;
+          tbody.querySelectorAll('tr.ag-entry-row').forEach((row) => {
+            const input = row.querySelector('.ag-order-input');
+            const archiveSelect = row.querySelector('select, input[name$="-archive"]');
+            const hasArchive = archiveSelect && archiveSelect.value && archiveSelect.value.trim() !== '';
+            if (input && (hasArchive || input.value.trim() !== '')) {
+              input.value = String(pos++);
+            }
+          });
+        }
+        if (tbody) {
+          tbody.addEventListener('click', function(e) {
+            const up = e.target.closest('.ag-move-up');
+            const down = e.target.closest('.ag-move-down');
+            if (!up && !down) return;
+            const row = e.target.closest('tr.ag-entry-row');
+            if (!row) return;
+            if (up && row.previousElementSibling) {
+              tbody.insertBefore(row, row.previousElementSibling);
+              renumberRows();
+            } else if (down && row.nextElementSibling) {
+              tbody.insertBefore(row.nextElementSibling, row);
+              renumberRows();
+            }
+          });
+          tbody.addEventListener('change', function(e) {
+            if (e.target.classList.contains('ag-delete-toggle')) {
+              const row = e.target.closest('tr.ag-entry-row');
+              if (row) row.classList.toggle('ag-entry-deleted', e.target.checked);
+            }
+          });
+        }
 
-                            const popover = new bootstrap.Popover(el, {
-                                content: tagData[pk].join(""),
-                                html: true,
-                            })
-                            popover.show();
+        // Bulk-add selection counter
+        const selectAll = document.getElementById('ag-select-all-add');
+        const boxes = Array.from(document.querySelectorAll('.ag-add-checkbox'));
+        const countEl = document.getElementById('ag-add-sel-count');
+        function updateAddCount() {
+          const n = boxes.filter(b => b.checked).length;
+          if (countEl) countEl.textContent = n + ' selected';
+        }
+        if (selectAll) {
+          selectAll.addEventListener('change', () => {
+            boxes.forEach(b => { b.checked = selectAll.checked; });
+            updateAddCount();
+          });
+        }
+        boxes.forEach(b => b.addEventListener('change', updateAddCount));
 
-                        }
-                    });
+        // Tag preview popover
+        const tagData = {};
+        const tagUrl = '{% url "viewer:api" %}?at=';
+        document.querySelectorAll('.tag-preview').forEach((element) => {
+          element.addEventListener('click', function(event) {
+            const el = event.currentTarget;
+            const pk = el.dataset['bsPk'];
+            if (tagData[pk]) return;
+            fetch(tagUrl + pk)
+              .then((r) => r.json())
+              .then((body) => {
+                if (body.tags) {
+                  tagData[pk] = body.tags.map(t => '<div class="tag">' + t + '</div>');
+                  new bootstrap.Popover(el, { content: tagData[pk].join(''), html: true }).show();
                 }
-            });
-        })
-    });
+              });
+          });
+        });
+      });
     </script>
   {% endcompress %}
 {% endblock %}

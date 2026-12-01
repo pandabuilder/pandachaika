@@ -203,7 +203,10 @@ class Parser(BaseParser[OwnSettings]):
             total=len(book_links), existing=discarded_count, discarded=discarded_count, to_update=0
         )
 
-        summary_log = logger.debug if getattr(self.settings, "crawl_batch_collector", None) is not None else logger.info
+        collector = getattr(self.settings, "crawl_batch_collector", None)
+        summary_log = (
+            logger.debug if (collector is not None and getattr(collector, "suppress_summary_logs", True)) else logger.info
+        )
 
         if not to_process:
             summary_log("No galleries need downloading, returning.")

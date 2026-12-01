@@ -6,14 +6,22 @@ are always cleaned on the server, hiding them in the widget is only cosmetic.
 """
 
 import datetime
+import json
 import typing
 from collections.abc import Mapping
 
 from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet
+import django.utils.timezone as django_tz
 
 from viewer.models import Archive, ArchiveGroupEntry, ArchiveManageEntry, ArchiveTag, Gallery, UserArchivePrefs
 from viewer.services import cold_storage
-from viewer.views.head import archive_filter_keys, archive_order_fields, filter_archives_simple
+from viewer.views.head import (
+    archive_filter_keys,
+    archive_order_fields,
+    archive_public_order_fields,
+    archive_sort_by_fields,
+    filter_archives_simple,
+)
 
 if typing.TYPE_CHECKING:
     from django.contrib.auth.models import AnonymousUser, User
@@ -28,6 +36,7 @@ TEXT_FILTERS = [
     "provider",
     "uploader",
     "match_type",
+    "gallery__status",
     "extra_files",
     "extra_file_name",
     "extra_file_type",
@@ -43,12 +52,18 @@ NUMBER_FILTERS = [
     "filecount_to",
     "filesize_from",
     "filesize_to",
+    "rating_from",
+    "rating_to",
     "extra_file_size_from",
     "extra_file_size_to",
     "priority_from",
     "priority_to",
+    "created_within_days",
+    "created_older_than_days",
+    "posted_within_days",
+    "posted_older_than_days",
 ]
-DATE_FILTERS = ["created_from", "created_to"]
+DATE_FILTERS = ["created_from", "created_to", "posted_from", "posted_to"]
 FLAG_FILTERS = [
     "non_public",
     "public",
@@ -56,6 +71,7 @@ FLAG_FILTERS = [
     "expunged",
     "extracted",
     "downloading",
+    "only_favorites",
     "diff-filesize",
     "gallery-other-archives",
     "gallery-has-child",
@@ -68,7 +84,15 @@ FLAG_FILTERS = [
     "recycled",
     "file_deleted",
 ]
-SORT_KEYS = ["sort", "asc_desc"]
+SORT_KEYS = ["sort", "asc_desc", "sort_by"]
+
+RELATIVE_DAY_FILTERS = {
+    "created_within_days",
+    "created_older_than_days",
+    "posted_within_days",
+    "posted_older_than_days",
+}
+USER_RELATIVE_FILTERS = {"only_favorites"}
 
 MARK_FILTERS = {
     "marked",
@@ -80,7 +104,29 @@ MARK_FILTERS = {
     "priority_to",
     "and-mark-conditions",
 }
+RECYCLE_FILTERS = {"recycled", "file_deleted"}
 ADMIN_FILTERS = {"recycled", "file_deleted", "storage"}
+# Filters safe for public/anonymous search & RSS presets (no private/staff/mark/user-relative fields).
+PUBLIC_ARCHIVE_FILTERS = {
+    "title",
+    "tags",
+    "source_type",
+    "reason",
+    "category",
+    "provider",
+    "uploader",
+    "filecount_from",
+    "filecount_to",
+    "filesize_from",
+    "filesize_to",
+    "rating_from",
+    "rating_to",
+    "posted_from",
+    "posted_to",
+    "posted_within_days",
+    "posted_older_than_days",
+    "public",
+}
 # "storage": where the archive file is, "local" or "cold" (offloaded to the cold storage bucket).
 STORAGE_CHOICES = ("local", "cold")
 # Three-way filters: "1" (only these archives), "any" (ignore the filter); anything else excludes them (the default).
@@ -100,12 +146,70 @@ def can_use_archive_picker(user: "User | AnonymousUser | None") -> bool:
 
 
 def allowed_filter_keys(user: "User | AnonymousUser | None") -> list[str]:
-    """Filters the user may use: everything for staff; for archive managers, everything but marks and admin filters."""
+    """Filters the user may use: everything for staff; for archive managers, everything except staff/perm-gated filters."""
     if not can_use_archive_picker(user):
         return []
     if getattr(user, "is_staff", False):
         return list(ALL_FILTERS)
-    return [key for key in ALL_FILTERS if key not in MARK_FILTERS and key not in ADMIN_FILTERS]
+    assert user is not None
+    disallowed = set(ADMIN_FILTERS)
+    if user.has_perm("viewer.recycle_archive"):
+        disallowed -= RECYCLE_FILTERS
+    if not user.has_perm("viewer.view_marks"):
+        disallowed |= MARK_FILTERS
+    return [key for key in ALL_FILTERS if key not in disallowed]
+
+
+def is_filter_public_safe(params: Mapping[str, typing.Any]) -> bool:
+    """Whether every filter/sort key in ``params`` is safe to evaluate for anonymous/public visitors."""
+    for key, value in params.items():
+        if value in ("", None):
+            continue
+        if key == "sort":
+            if str(value) not in archive_public_order_fields:
+                return False
+            continue
+        if key == "asc_desc":
+            if str(value) not in ("asc", "desc"):
+                return False
+            continue
+        if key not in PUBLIC_ARCHIVE_FILTERS:
+            return False
+    return True
+
+
+def disallowed_filter_keys(params: Mapping[str, typing.Any], user: "User | AnonymousUser | None") -> set[str]:
+    """Keys present in ``params`` that ``user`` is not permitted to use."""
+    allowed = set(allowed_filter_keys(user))
+    disallowed: set[str] = set()
+    for key, value in params.items():
+        if key in SORT_KEYS or value in ("", None):
+            continue
+        if key in ALL_FILTERS and key not in allowed:
+            disallowed.add(key)
+    return disallowed
+
+
+def _clean_sort_by(raw: typing.Any) -> str | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(parsed, list):
+        return None
+    cleaned_items = []
+    for item in parsed[:5]:
+        if not isinstance(item, dict):
+            continue
+        field_id = item.get("id")
+        if not isinstance(field_id, str) or field_id not in archive_sort_by_fields:
+            continue
+        cleaned_items.append({"id": field_id, "desc": bool(item.get("desc", False))})
+    if not cleaned_items:
+        return None
+    return json.dumps(cleaned_items, separators=(",", ":"))
 
 
 def tristate_filter(params: Mapping[str, typing.Any], key: str) -> bool | None:
@@ -119,13 +223,19 @@ def tristate_filter(params: Mapping[str, typing.Any], key: str) -> bool | None:
     return value not in ("", "0", "false", "off", "no")
 
 
-def clean_filter(params: Mapping[str, typing.Any], user: "User | AnonymousUser | None") -> dict[str, str]:
+def clean_filter(
+    params: Mapping[str, typing.Any],
+    user: "User | AnonymousUser | None",
+    *,
+    allowed_keys: typing.Collection[str] | None = None,
+) -> dict[str, str]:
     """Keep only the filters the user may use, with valid values. Empty values are dropped.
 
     :raises ValueError: for a number or date filter with an invalid value.
     """
-    allowed = set(allowed_filter_keys(user))
+    allowed = set(allowed_keys) if allowed_keys is not None else set(allowed_filter_keys(user))
     cleaned: dict[str, str] = {}
+    valid_gallery_statuses = {str(choice) for choice, _ in Gallery.StatusChoices.choices}
     for key in ALL_FILTERS:
         if key not in allowed or key not in params:
             continue
@@ -140,13 +250,20 @@ def clean_filter(params: Mapping[str, typing.Any], user: "User | AnonymousUser |
             continue
         if not value or (key in FLAG_FILTERS and value.lower() in ("0", "false", "off")):
             continue
-        if key in FLAG_FILTERS:
+        if key == "gallery__status":
+            if value == "0":
+                continue
+            if value not in valid_gallery_statuses:
+                raise ValueError(f"Filter 'gallery__status' must be a valid gallery status, got '{value}'.")
+        elif key in FLAG_FILTERS:
             value = "1"
         elif key in NUMBER_FILTERS:
             try:
-                float(value)
+                num_value = float(value)
             except ValueError:
                 raise ValueError(f"Filter '{key}' must be a number, got '{value}'.")
+            if key in RELATIVE_DAY_FILTERS and num_value <= 0:
+                raise ValueError(f"Filter '{key}' must be a positive number of days, got '{value}'.")
         elif key == "origin":
             if value not in {str(choice) for choice, _ in ArchiveManageEntry.ORIGIN_CHOICES}:
                 raise ValueError(f"Filter 'origin' must be one of the mark origins, got '{value}'.")
@@ -168,6 +285,9 @@ def clean_filter(params: Mapping[str, typing.Any], user: "User | AnonymousUser |
     asc_desc = str(params.get("asc_desc", "") or "")
     if asc_desc in ("asc", "desc"):
         cleaned["asc_desc"] = asc_desc
+    sort_by = _clean_sort_by(params.get("sort_by"))
+    if sort_by is not None:
+        cleaned["sort_by"] = sort_by
     return cleaned
 
 
@@ -288,15 +408,62 @@ def filter_recycled_and_file_deleted(
     return archives
 
 
-def filter_by_archive_group(archives: QuerySet[Archive], value: typing.Any) -> QuerySet[Archive]:
-    """Keep the archives in the archive group with this id, or the ones in no group for "none". Other values (empty,
-    not an id) don't filter."""
+def filter_by_archive_group(
+    archives: QuerySet[Archive],
+    value: typing.Any,
+    *,
+    can_view_recycled: bool = False,
+) -> QuerySet[Archive]:
+    """Keep the archives in the archive group with this id, or the ones in no static group for "none".
+
+    Dynamic archive groups are evaluated via ``viewer.services.archive_groups`` (without recursion, since dynamic groups
+    cannot reference other dynamic groups). Other values (empty, not an id) don't filter.
+    """
     value = str(value or "").strip()
     in_group = ArchiveGroupEntry.objects.filter(archive=OuterRef("pk"))
     if value == ARCHIVE_GROUP_NONE:
         return archives.exclude(Exists(in_group))
     if value.isdigit():
-        return archives.filter(Exists(in_group.filter(archive_group_id=int(value))))
+        group_id = int(value)
+        from viewer.models import ArchiveGroup
+
+        group = ArchiveGroup.objects.select_related("filter_preset").filter(pk=group_id).first()
+        if group is not None and group.is_dynamic:
+            from viewer.services.archive_groups import resolve_group_archives
+
+            dynamic_qs = resolve_group_archives(
+                group,
+                authenticated=True,
+                can_view_recycled_override=can_view_recycled,
+            )
+            return archives.filter(pk__in=dynamic_qs.values("pk"))
+        return archives.filter(Exists(in_group.filter(archive_group_id=group_id)))
+    return archives
+
+
+def apply_relative_date_filters(
+    archives: QuerySet[Archive], params: Mapping[str, typing.Any]
+) -> QuerySet[Archive]:
+    """Apply relative day-offset date filters (``created_within_days``, ``created_older_than_days``,
+    ``posted_within_days``, ``posted_older_than_days``) against the current time."""
+    now = django_tz.now()
+    for key, field_lookup in (
+        ("created_within_days", "create_date__gte"),
+        ("created_older_than_days", "create_date__lte"),
+        ("posted_within_days", "gallery__posted__gte"),
+        ("posted_older_than_days", "gallery__posted__lte"),
+    ):
+        raw = params.get(key)
+        if raw is None or raw == "":
+            continue
+        try:
+            days = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if days <= 0:
+            continue
+        cutoff = now - datetime.timedelta(days=days)
+        archives = archives.filter(**{field_lookup: cutoff})
     return archives
 
 
@@ -330,6 +497,8 @@ def filter_archives(
         flags["mark_filters"] = mark_filters
         flags["extra_file_filters"] = extra_file_filters
 
+    results = apply_relative_date_filters(results, params)
+
     if "diff-filesize" in params:
         results = (
             results.exclude(gallery__filesize__isnull=True)
@@ -350,7 +519,7 @@ def filter_archives(
 
     results = filter_recycled_and_file_deleted(results, params, can_view_recycled)
     results = cold_storage.filter_by_storage(results, params.get("storage"))
-    results = filter_by_archive_group(results, params.get("archive_group"))
+    results = filter_by_archive_group(results, params.get("archive_group"), can_view_recycled=can_view_recycled)
 
     if params.get("only_favorites") and favorites_user_id is not None:
         favorites = UserArchivePrefs.objects.filter(user_id=favorites_user_id, favorite_group__gt=0).values("archive")

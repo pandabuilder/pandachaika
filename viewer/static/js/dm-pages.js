@@ -1,5 +1,5 @@
 /*
- * Shared helpers for the streamlined admin/collaborator pages (see css/dm-pages.css).
+ * Chaika Deep Navy — shared UI helpers (see css/dm-pages.css).
  *
  *   DM.selection(...)   checkbox selection: select all, shift-click ranges, row highlight,
  *                       selection count and buttons that need a selection.

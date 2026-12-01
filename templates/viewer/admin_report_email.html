@@ -45,6 +45,10 @@
       <div style="margin-top:2px;color:#52606d;font-size:13px;">Archives by origin:
         {% for row in s.content.archives_by_origin %}{{ row.key }} {{ row.count }}{% if not forloop.last %} · {% endif %}{% endfor %}</div>
     {% endif %}
+    {% if s.content.watchlist %}
+      <div style="margin-top:6px;color:#52606d;font-size:13px;">Smart View watchlist (now):
+        {% for item in s.content.watchlist %}{{ item.name }} <strong>{{ item.count }}</strong>{% if not forloop.last %} · {% endif %}{% endfor %}</div>
+    {% endif %}
     {% endif %}
   </div>
   {% endif %}

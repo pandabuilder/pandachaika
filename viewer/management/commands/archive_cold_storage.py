@@ -7,9 +7,10 @@ from django.db.models import Q, QuerySet
 from django.utils import timezone as django_tz
 
 from core.base.s3 import S3Error
-from viewer.models import Archive
+from viewer.models import Archive, SavedFilterPreset
 from viewer.services import cold_storage
 from viewer.services.cold_storage import ColdStorageError, ColdStorageService, TransferResult
+from viewer.services.filter_presets import archives_for_preset
 from viewer.utils.actions import event_log
 
 
@@ -101,6 +102,10 @@ class Command(BaseCommand):
             "--pk-file",
             help="File with archive ids (one per line, '#' comments allowed), e.g. built from the access logs.",
         )
+        parser.add_argument(
+            "--preset",
+            help="Slug or id of a saved archive filter preset (Smart View) to select archives.",
+        )
         parser.add_argument("--limit", type=int, help="Process at most this many archives.")
         parser.add_argument("-n", "--dry-run", action="store_true", help="Only list what would be done.")
         parser.add_argument("--stop-on-error", action="store_true", help="Stop at the first archive that fails.")
@@ -138,11 +143,27 @@ class Command(BaseCommand):
         return pks
 
     @staticmethod
+    def _preset_queryset(options: dict[str, typing.Any]) -> QuerySet[Archive] | None:
+        raw = str(options.get("preset") or "").strip()
+        if not raw:
+            return None
+        qs = SavedFilterPreset.objects.filter(target=SavedFilterPreset.Target.ARCHIVE)
+        preset = qs.filter(slug=raw).first()
+        if preset is None and raw.isdigit():
+            preset = qs.filter(pk=int(raw)).first()
+        if preset is None:
+            raise CommandError(f"Archive filter preset '{raw}' not found.")
+        return archives_for_preset(preset)
+
+    @staticmethod
     def _cold_filter() -> Q:
         return cold_storage.cold_name_q()
 
     def _offload_queryset(self, options: dict[str, typing.Any]) -> QuerySet[Archive]:
         qs = cold_storage.offloadable(Archive.objects.all())
+        preset_qs = self._preset_queryset(options)
+        if preset_qs is not None:
+            qs = qs.filter(pk__in=preset_qs.values("pk"))
         pks = self._pks(options)
         if pks:
             qs = qs.filter(pk__in=pks)
@@ -245,9 +266,12 @@ class Command(BaseCommand):
 
     def handle_restore(self, options: dict[str, typing.Any]) -> None:
         pks = self._pks(options)
-        if not pks and not options["all"]:
-            raise CommandError("Pass --pk, --pk-file or --all.")
+        preset_qs = self._preset_queryset(options)
+        if not pks and preset_qs is None and not options["all"]:
+            raise CommandError("Pass --pk, --pk-file, --preset or --all.")
         qs = Archive.objects.filter(self._cold_filter())
+        if preset_qs is not None:
+            qs = qs.filter(pk__in=preset_qs.values("pk"))
         if pks:
             qs = qs.filter(pk__in=pks)
         qs = qs.order_by("pk")

@@ -296,6 +296,14 @@
         <div class="ar-subtitle">Event log by action (<a href="{% url 'viewer:activity-event-log' %}" class="link-info">activity log</a>)</div>
         {% for row in s.content.activity_by_action %}<span class="ar-chip">{{ row.key }}<strong>{{ row.count }}</strong></span>{% endfor %}
       {% endif %}
+      {% if s.content.watchlist %}
+        <div class="ar-subtitle"><i class="fas fa-bookmark text-info me-1"></i>Smart View Watchlist (now)</div>
+        {% for item in s.content.watchlist %}
+          <a href="{{ item.url }}" class="ar-chip text-decoration-none link-light" title="{% if item.description %}{{ item.description }} — {% endif %}{{ item.filter_description }}">
+            {{ item.name }}<strong class="{% if item.count %}text-warning{% else %}text-success{% endif %}">{{ item.count }}</strong>
+          </a>
+        {% endfor %}
+      {% endif %}
       {% endif %}
     </div>
   </div>

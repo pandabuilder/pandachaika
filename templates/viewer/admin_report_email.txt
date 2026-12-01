@@ -11,7 +11,8 @@ CONTENT
 {% else %}- Archives added: {{ s.content.archives_added }} ({{ s.content.archives_added_size|filesizeformat }}, {{ s.content.archives_added_public }} public)
 - Galleries added: {{ s.content.galleries_added }}{% if s.content.galleries_by_provider %} ({% for row in s.content.galleries_by_provider %}{{ row.key }}: {{ row.count }}{% if not forloop.last %}, {% endif %}{% endfor %}){% endif %}
 - Archives recycled: {{ s.content.archives_recycled }}
-- Event log entries: {{ s.content.activity_total }}
+- Event log entries: {{ s.content.activity_total }}{% if s.content.watchlist %}
+- Smart View watchlist (now): {% for item in s.content.watchlist %}{{ item.name }}: {{ item.count }}{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}
 {% endif %}{% endif %}{% if s.logs %}
 SERVER LOGS ({{ s.logs.min_level }} and above)
 {% if s.logs.error %}Could not be built: {{ s.logs.error }}

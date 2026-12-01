@@ -8,7 +8,13 @@ from django.http import HttpRequest, JsonResponse
 from django.urls import reverse
 
 from core.base.utilities import timestamp_or_null
-from viewer.models import Gallery
+from viewer.models import Gallery, SavedFilterPreset
+from viewer.services.filter_presets import (
+    get_usable_preset,
+    merge_preset_into_querydict,
+    preset_to_json,
+    visible_presets,
+)
 from viewer.services.gallery_selection import (
     MAX_GALLERY_IDS,
     allowed_filter_keys,
@@ -77,6 +83,8 @@ def gallery_picker_api(request: HttpRequest) -> JsonResponse:
         "autocomplete": {
             key: reverse(url_name) for key, url_name in AUTOCOMPLETE_URL_NAMES.items() if key in allowed_filters
         },
+        "presets": [preset_to_json(p, user) for p in visible_presets(user, SavedFilterPreset.Target.GALLERY)],
+        "presets_api_url": reverse("viewer:api-filter-presets"),
     }
 
     ids_param = request.GET.get("ids")
@@ -95,8 +103,11 @@ def gallery_picker_api(request: HttpRequest) -> JsonResponse:
             }
         )
 
+    active_preset = get_usable_preset(request.GET.get("preset"), user, SavedFilterPreset.Target.GALLERY)
+    effective_get = merge_preset_into_querydict(request.GET, active_preset)
+
     try:
-        cleaned = clean_filter(request.GET, user)
+        cleaned = clean_filter(effective_get, user)
     except ValueError as e:
         return JsonResponse({"error": str(e)}, status=400)
 
@@ -113,6 +124,7 @@ def gallery_picker_api(request: HttpRequest) -> JsonResponse:
     return JsonResponse(
         {
             **meta,
+            "active_preset": preset_to_json(active_preset, user) if active_preset else None,
             "filter": cleaned,
             "results": [_gallery_to_json(gallery) for gallery in page],
             "count": paginator.count,

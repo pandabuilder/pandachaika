@@ -52,9 +52,13 @@ def handle_delete_archive_group_entry(
         raise ApiError.not_found("ArchiveGroupEntry does not exist.")
     try:
         with transaction.atomic():
-            archive_group_entry = ArchiveGroupEntry.objects.select_for_update(of=("self",)).get(
-                pk=archive_group_entry_id
+            archive_group_entry = (
+                ArchiveGroupEntry.objects.select_related("archive_group")
+                .select_for_update(of=("self",))
+                .get(pk=archive_group_entry_id)
             )
+            if archive_group_entry.archive_group.is_dynamic:
+                raise ApiError.bad_request("Cannot delete manual entries on a dynamic archive group.")
 
             delete_number = archive_group_entry.delete()[0]
 

@@ -1,0 +1,380 @@
+{% comment %}
+Dynamic ArchiveGroup filter rule builder + Smart View link + live preview.
+Expects:
+  edit_form (with group_type & filter_preset fields)
+  current_dynamic_filter (dict of key -> value)
+  archive_presets_json (list of serialized archive presets)
+  static_groups (list of {id, title})
+  can_use_mark_filters, can_use_recycle_filters, can_use_storage_filter
+  exclude_group_id (optional int)
+{% endcomment %}
+<div id="ag-dynamic-section" class="ag-rule-panel mt-3{% if edit_form.group_type.value != 'dynamic' %} d-none{% endif %}"
+     data-preview-url="{% url 'viewer:api-archive-groups-preview-filter' %}"
+     data-exclude-group-id="{{ exclude_group_id|default:'' }}">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+    <div>
+      <span class="dm-lbl"><i class="fas fa-bolt text-info me-1"></i>Dynamic Membership Rules</span>
+      <div class="small dm-muted">Membership updates automatically whenever archives match the linked Smart View or custom rules below.</div>
+    </div>
+    <button type="button" class="btn btn-outline-info btn-sm" id="ag-preview-btn">
+      <i class="fas fa-sync-alt me-1"></i>Preview matches
+    </button>
+  </div>
+
+  <!-- Smart View Link -->
+  <div class="row g-2 align-items-end mb-3 pb-2 border-bottom" style="border-color: var(--pg-border-subtle) !important;">
+    <div class="col-md-8">
+      <label class="form-label dm-lbl" for="{{ edit_form.filter_preset.id_for_label }}">
+        <i class="fas fa-bookmark text-info me-1"></i>Linked Smart View (live)
+      </label>
+      {{ edit_form.filter_preset }}
+      <div class="form-text small">When linked, changes to the Smart View automatically update this group. Leave blank to define custom rules below.</div>
+    </div>
+    <div class="col-md-4 d-flex gap-2">
+      <button type="button" class="btn btn-outline-secondary btn-sm w-100" id="ag-copy-preset-btn"
+              title="Copy the selected Smart View's filter rules into the custom rule inputs and unlink">
+        <i class="fas fa-copy me-1"></i>Copy to custom rules
+      </button>
+    </div>
+  </div>
+
+  <!-- Custom filter inputs -->
+  <div id="ag-custom-rules-wrap">
+    <div id="ag-linked-preset-notice" class="alert alert-info py-2 px-3 small d-none mb-2">
+      <i class="fas fa-link me-1"></i>This group evaluates the linked Smart View live. Click <strong>Copy to custom rules</strong> above if you want to detach and customize it independently.
+    </div>
+
+    <div id="ag-custom-fields">
+      <div class="row g-2">
+        <div class="col-md-4">
+          <label class="form-label dm-lbl" for="df-title">Title / JPN title</label>
+          <input id="df-title" type="text" class="form-control form-control-sm ag-df-input" name="df_title"
+                 value="{{ current_dynamic_filter.title|default:'' }}" placeholder="Contains text...">
+        </div>
+        <div class="col-md-4">
+          <label class="form-label dm-lbl" for="df-tags">Tags</label>
+          <input id="df-tags" type="text" class="form-control form-control-sm ag-df-input" name="df_tags"
+                 value="{{ current_dynamic_filter.tags|default:'' }}" placeholder="artist:name, -tag, ^exact">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label dm-lbl" for="df-sort">Default sort</label>
+          <select id="df-sort" class="form-select form-select-sm ag-df-input" name="df_sort">
+            <option value="">Default (create date)</option>
+            <option value="create_date"{% if current_dynamic_filter.sort == 'create_date' %} selected{% endif %}>Create date</option>
+            <option value="posted"{% if current_dynamic_filter.sort == 'posted' %} selected{% endif %}>Posted date</option>
+            <option value="public_date"{% if current_dynamic_filter.sort == 'public_date' %} selected{% endif %}>Public date</option>
+            <option value="last_modified"{% if current_dynamic_filter.sort == 'last_modified' %} selected{% endif %}>Last modified</option>
+            <option value="title"{% if current_dynamic_filter.sort == 'title' %} selected{% endif %}>Title</option>
+            <option value="title_jpn"{% if current_dynamic_filter.sort == 'title_jpn' %} selected{% endif %}>Title JPN</option>
+            <option value="rating"{% if current_dynamic_filter.sort == 'rating' %} selected{% endif %}>Rating</option>
+            <option value="filecount"{% if current_dynamic_filter.sort == 'filecount' %} selected{% endif %}>Pages</option>
+            <option value="filesize"{% if current_dynamic_filter.sort == 'filesize' %} selected{% endif %}>Size</option>
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label dm-lbl" for="df-asc-desc">Order</label>
+          <select id="df-asc-desc" class="form-select form-select-sm ag-df-input" name="df_asc_desc">
+            <option value="desc"{% if current_dynamic_filter.asc_desc != 'asc' %} selected{% endif %}>Descending</option>
+            <option value="asc"{% if current_dynamic_filter.asc_desc == 'asc' %} selected{% endif %}>Ascending</option>
+          </select>
+        </div>
+
+        <div class="col-sm-6 col-md-3">
+          <label class="form-label dm-lbl" for="df-category">Category</label>
+          <input id="df-category" type="text" class="form-control form-control-sm ag-df-input" name="df_category"
+                 value="{{ current_dynamic_filter.category|default:'' }}" placeholder="e.g. Doujinshi, Manga">
+        </div>
+        <div class="col-sm-6 col-md-3">
+          <label class="form-label dm-lbl" for="df-provider">Provider</label>
+          <input id="df-provider" type="text" class="form-control form-control-sm ag-df-input" name="df_provider"
+                 value="{{ current_dynamic_filter.provider|default:'' }}" placeholder="e.g. panda, fakku">
+        </div>
+        <div class="col-sm-6 col-md-3">
+          <label class="form-label dm-lbl" for="df-source-type">Source type</label>
+          <input id="df-source-type" type="text" class="form-control form-control-sm ag-df-input" name="df_source_type"
+                 value="{{ current_dynamic_filter.source_type|default:'' }}">
+        </div>
+        <div class="col-sm-6 col-md-3">
+          <label class="form-label dm-lbl" for="df-reason">Reason</label>
+          <input id="df-reason" type="text" class="form-control form-control-sm ag-df-input" name="df_reason"
+                 value="{{ current_dynamic_filter.reason|default:'' }}">
+        </div>
+
+        <div class="col-sm-6 col-md-3">
+          <label class="form-label dm-lbl" for="df-uploader">Uploader</label>
+          <input id="df-uploader" type="text" class="form-control form-control-sm ag-df-input" name="df_uploader"
+                 value="{{ current_dynamic_filter.uploader|default:'' }}">
+        </div>
+        <div class="col-sm-6 col-md-3">
+          <label class="form-label dm-lbl" for="df-archive-group">Static group filter</label>
+          <select id="df-archive-group" class="form-select form-select-sm ag-df-input" name="df_archive_group">
+            <option value="">Any</option>
+            <option value="none"{% if current_dynamic_filter.archive_group == 'none' %} selected{% endif %}>Not in any static group</option>
+            {% for sg in static_groups %}
+              <option value="{{ sg.id }}"{% if current_dynamic_filter.archive_group == sg.id|stringformat:'s' %} selected{% endif %}>{{ sg.title }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-6 col-md-3">
+          <label class="form-label dm-lbl" for="df-posted-within">Posted within (days)</label>
+          <input id="df-posted-within" type="number" min="1" step="any" class="form-control form-control-sm ag-df-input"
+                 name="df_posted_within_days" value="{{ current_dynamic_filter.posted_within_days|default:'' }}" placeholder="e.g. 30">
+        </div>
+        <div class="col-6 col-md-3">
+          <label class="form-label dm-lbl" for="df-created-within">Added within (days)</label>
+          <input id="df-created-within" type="number" min="1" step="any" class="form-control form-control-sm ag-df-input"
+                 name="df_created_within_days" value="{{ current_dynamic_filter.created_within_days|default:'' }}" placeholder="e.g. 7">
+        </div>
+
+        <div class="col-6 col-md-2">
+          <label class="form-label dm-lbl" for="df-filecount-from">Min pages</label>
+          <input id="df-filecount-from" type="number" min="0" class="form-control form-control-sm ag-df-input"
+                 name="df_filecount_from" value="{{ current_dynamic_filter.filecount_from|default:'' }}">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label dm-lbl" for="df-filecount-to">Max pages</label>
+          <input id="df-filecount-to" type="number" min="0" class="form-control form-control-sm ag-df-input"
+                 name="df_filecount_to" value="{{ current_dynamic_filter.filecount_to|default:'' }}">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label dm-lbl" for="df-rating-from">Min rating</label>
+          <input id="df-rating-from" type="number" min="0" max="5" step="0.1" class="form-control form-control-sm ag-df-input"
+                 name="df_rating_from" value="{{ current_dynamic_filter.rating_from|default:'' }}">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label dm-lbl" for="df-rating-to">Max rating</label>
+          <input id="df-rating-to" type="number" min="0" max="5" step="0.1" class="form-control form-control-sm ag-df-input"
+                 name="df_rating_to" value="{{ current_dynamic_filter.rating_to|default:'' }}">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label dm-lbl" for="df-posted-from">Posted from</label>
+          <input id="df-posted-from" type="date" class="form-control form-control-sm ag-df-input"
+                 name="df_posted_from" value="{{ current_dynamic_filter.posted_from|default:'' }}">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label dm-lbl" for="df-posted-to">Posted to</label>
+          <input id="df-posted-to" type="date" class="form-control form-control-sm ag-df-input"
+                 name="df_posted_to" value="{{ current_dynamic_filter.posted_to|default:'' }}">
+        </div>
+
+        {% if can_use_storage_filter or can_use_mark_filters %}
+          <div class="col-sm-6 col-md-3">
+            <label class="form-label dm-lbl" for="df-filename">Filename</label>
+            <input id="df-filename" type="text" class="form-control form-control-sm ag-df-input"
+                   name="df_filename" value="{{ current_dynamic_filter.filename|default:'' }}">
+          </div>
+        {% endif %}
+        {% if can_use_storage_filter %}
+          <div class="col-sm-6 col-md-3">
+            <label class="form-label dm-lbl" for="df-storage">Storage</label>
+            <select id="df-storage" class="form-select form-select-sm ag-df-input" name="df_storage">
+              <option value="">Any</option>
+              <option value="local"{% if current_dynamic_filter.storage == 'local' %} selected{% endif %}>Local disk</option>
+              <option value="cold"{% if current_dynamic_filter.storage == 'cold' %} selected{% endif %}>Cold storage</option>
+            </select>
+          </div>
+        {% endif %}
+        {% if can_use_mark_filters %}
+          <div class="col-sm-6 col-md-3">
+            <label class="form-label dm-lbl" for="df-mark-reason">Mark reason</label>
+            <input id="df-mark-reason" type="text" class="form-control form-control-sm ag-df-input"
+                   name="df_mark_reason" value="{{ current_dynamic_filter.mark_reason|default:'' }}">
+          </div>
+        {% endif %}
+      </div>
+
+      <!-- Quick flags -->
+      <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+        <span class="dm-lbl">Flags</span>
+        <div class="dm-toggles">
+          <input id="df-public" class="btn-check ag-df-input" type="checkbox" name="df_public" value="1"{% if current_dynamic_filter.public == '1' %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="df-public">Public only</label>
+          <input id="df-non-public" class="btn-check ag-df-input" type="checkbox" name="df_non_public" value="1"{% if current_dynamic_filter.non_public == '1' %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="df-non-public">Private only</label>
+          <input id="df-extracted" class="btn-check ag-df-input" type="checkbox" name="df_extracted" value="1"{% if current_dynamic_filter.extracted == '1' %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="df-extracted">Extracted</label>
+          <input id="df-hidden" class="btn-check ag-df-input" type="checkbox" name="df_hidden" value="1"{% if current_dynamic_filter.hidden == '1' %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="df-hidden">Hidden gallery</label>
+          <input id="df-expunged" class="btn-check ag-df-input" type="checkbox" name="df_expunged" value="1"{% if current_dynamic_filter.expunged == '1' %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="df-expunged">Expunged gallery</label>
+          {% if can_use_mark_filters %}
+            <input id="df-marked" class="btn-check ag-df-input" type="checkbox" name="df_marked" value="1"{% if current_dynamic_filter.marked == '1' %} checked{% endif %}>
+            <label class="btn btn-outline-secondary" for="df-marked">Marked</label>
+          {% endif %}
+          {% if can_use_recycle_filters %}
+            <input id="df-recycled" class="btn-check ag-df-input" type="checkbox" name="df_recycled" value="1"{% if current_dynamic_filter.recycled == '1' %} checked{% endif %}>
+            <label class="btn btn-outline-secondary" for="df-recycled">Recycled</label>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live Preview -->
+  <div class="ag-preview-box mt-3" id="ag-preview-box">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+      <span class="dm-lbl">Live Match Preview</span>
+      <span id="ag-preview-status" class="small dm-muted">Click "Preview matches" or edit a rule to evaluate.</span>
+    </div>
+    <div id="ag-preview-error" class="alert alert-danger py-1 px-2 small d-none mb-2"></div>
+    <div id="ag-preview-thumbs" class="ag-preview-thumbs"></div>
+  </div>
+</div>
+
+{{ archive_presets_json|json_script:"ag-presets-data" }}
+<script>
+(function() {
+  const section = document.getElementById('ag-dynamic-section');
+  if (!section) return;
+  const typeSelect = document.getElementById('{{ edit_form.group_type.id_for_label }}');
+  const presetSelect = document.getElementById('{{ edit_form.filter_preset.id_for_label }}');
+  const publicCheckbox = document.getElementById('{{ edit_form.public.id_for_label }}');
+  const customFields = document.getElementById('ag-custom-fields');
+  const linkedNotice = document.getElementById('ag-linked-preset-notice');
+  const copyBtn = document.getElementById('ag-copy-preset-btn');
+  const previewBtn = document.getElementById('ag-preview-btn');
+  const previewStatus = document.getElementById('ag-preview-status');
+  const previewError = document.getElementById('ag-preview-error');
+  const previewThumbs = document.getElementById('ag-preview-thumbs');
+  const staticSection = document.getElementById('ag-static-entries-card');
+  const presetsEl = document.getElementById('ag-presets-data');
+  const presets = presetsEl ? JSON.parse(presetsEl.textContent) : [];
+  const presetsById = Object.fromEntries(presets.map(p => [String(p.id), p]));
+
+  function getCookie(name) {
+    const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+
+  function updateVisibility() {
+    const isDynamic = typeSelect && typeSelect.value === 'dynamic';
+    section.classList.toggle('d-none', !isDynamic);
+    if (staticSection) staticSection.classList.toggle('d-none', isDynamic);
+
+    const hasPreset = presetSelect && presetSelect.value !== '';
+    if (linkedNotice) linkedNotice.classList.toggle('d-none', !hasPreset);
+    if (customFields) {
+      customFields.style.opacity = hasPreset ? '0.5' : '1';
+      customFields.querySelectorAll('input, select').forEach(el => {
+        el.disabled = hasPreset;
+      });
+    }
+    if (copyBtn) copyBtn.disabled = !hasPreset;
+  }
+
+  function collectFilterParams() {
+    const params = {};
+    section.querySelectorAll('.ag-df-input').forEach(el => {
+      const key = el.name.replace(/^df_/, '');
+      if (el.type === 'checkbox') {
+        if (el.checked) params[key] = '1';
+      } else if (el.value && el.value.trim() !== '') {
+        params[key] = el.value.trim();
+      }
+    });
+    return params;
+  }
+
+  function applyFilterParamsToInputs(params) {
+    section.querySelectorAll('.ag-df-input').forEach(el => {
+      const key = el.name.replace(/^df_/, '');
+      const val = params[key];
+      if (el.type === 'checkbox') {
+        el.checked = val === '1' || val === true;
+      } else {
+        el.value = val !== undefined && val !== null ? String(val) : '';
+      }
+    });
+  }
+
+  async function runPreview() {
+    if (!typeSelect || typeSelect.value !== 'dynamic') return;
+    previewStatus.textContent = 'Evaluating...';
+    previewError.classList.add('d-none');
+    const payload = {
+      public: !!(publicCheckbox && publicCheckbox.checked),
+      exclude_group_id: section.dataset.excludeGroupId || null,
+      filter_preset_id: presetSelect && presetSelect.value ? Number(presetSelect.value) : null,
+      filter_params: collectFilterParams(),
+    };
+    try {
+      const resp = await fetch(section.dataset.previewUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRFToken': getCookie('csrftoken'),
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.valid) {
+        previewStatus.textContent = 'Invalid filter';
+        previewError.textContent = data.error || 'Could not evaluate filter.';
+        previewError.classList.remove('d-none');
+        previewThumbs.innerHTML = '';
+        return;
+      }
+      previewStatus.innerHTML = '<strong class="text-info">' + data.count + '</strong> matching archive(s) — <span class="dm-dim">' +
+        (data.filter_description || 'all archives').replace(/</g, '&lt;') + '</span>';
+      previewThumbs.innerHTML = '';
+      (data.sample || []).forEach(item => {
+        const a = document.createElement('a');
+        a.href = item.url;
+        a.className = 'ag-preview-item';
+        a.target = '_blank';
+        if (item.thumbnail) {
+          const img = document.createElement('img');
+          img.src = item.thumbnail;
+          img.alt = '';
+          a.appendChild(img);
+        }
+        const span = document.createElement('span');
+        span.textContent = item.title;
+        span.title = item.title;
+        a.appendChild(span);
+        previewThumbs.appendChild(a);
+      });
+    } catch (e) {
+      previewStatus.textContent = 'Preview failed';
+      previewError.textContent = String(e);
+      previewError.classList.remove('d-none');
+    }
+  }
+
+  if (typeSelect) {
+    typeSelect.addEventListener('change', () => {
+      updateVisibility();
+      if (typeSelect.value === 'dynamic') runPreview();
+    });
+  }
+  if (presetSelect) {
+    presetSelect.addEventListener('change', () => {
+      updateVisibility();
+      runPreview();
+    });
+  }
+  if (publicCheckbox) {
+    publicCheckbox.addEventListener('change', () => {
+      if (typeSelect && typeSelect.value === 'dynamic') runPreview();
+    });
+  }
+  if (copyBtn) {
+    copyBtn.addEventListener('click', () => {
+      const p = presetSelect ? presetsById[presetSelect.value] : null;
+      if (!p) return;
+      presetSelect.value = '';
+      updateVisibility();
+      applyFilterParamsToInputs(p.filter_params || {});
+      runPreview();
+    });
+  }
+  if (previewBtn) {
+    previewBtn.addEventListener('click', runPreview);
+  }
+
+  updateVisibility();
+  if (typeSelect && typeSelect.value === 'dynamic') {
+    runPreview();
+  }
+})();
+</script>

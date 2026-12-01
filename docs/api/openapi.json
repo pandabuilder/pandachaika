@@ -455,6 +455,42 @@
             "description": "Filter, same as the search page."
           },
           {
+            "name": "posted_within_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter, same as the search page."
+          },
+          {
+            "name": "posted_older_than_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter, same as the search page."
+          },
+          {
+            "name": "created_within_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter, same as the search page."
+          },
+          {
+            "name": "created_older_than_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter, same as the search page."
+          },
+          {
             "name": "source_type",
             "in": "query",
             "required": false,
@@ -2231,6 +2267,42 @@
           },
           {
             "name": "posted_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter, same as the search page."
+          },
+          {
+            "name": "posted_within_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter, same as the search page."
+          },
+          {
+            "name": "posted_older_than_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter, same as the search page."
+          },
+          {
+            "name": "created_within_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter, same as the search page."
+          },
+          {
+            "name": "created_older_than_days",
             "in": "query",
             "required": false,
             "schema": {
@@ -4904,6 +4976,42 @@
             "description": "Filter, same as the search page."
           },
           {
+            "name": "posted_within_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter, same as the search page."
+          },
+          {
+            "name": "posted_older_than_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter, same as the search page."
+          },
+          {
+            "name": "created_within_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter, same as the search page."
+          },
+          {
+            "name": "created_older_than_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter, same as the search page."
+          },
+          {
             "name": "source_type",
             "in": "query",
             "required": false,
@@ -5187,10 +5295,7 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "title",
-                  "details",
-                  "position",
-                  "archive_group_entries"
+                  "title"
                 ],
                 "properties": {
                   "title": {
@@ -5205,6 +5310,52 @@
                   },
                   "position": {
                     "type": "integer"
+                  },
+                  "public": {
+                    "type": "boolean"
+                  },
+                  "group_type": {
+                    "type": "string",
+                    "enum": [
+                      "static",
+                      "dynamic"
+                    ]
+                  },
+                  "filter_params": {
+                    "type": "object",
+                    "description": "Archive filter rules (dynamic groups only)."
+                  },
+                  "filter_preset_id": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "description": "Linked Archive Smart View ID (dynamic groups only)."
+                  },
+                  "display_options": {
+                    "type": "object",
+                    "description": "Default detail page display settings.",
+                    "properties": {
+                      "view": {
+                        "type": "string",
+                        "enum": [
+                          "grid",
+                          "list",
+                          "extended"
+                        ]
+                      },
+                      "per_page": {
+                        "type": "integer",
+                        "enum": [
+                          24,
+                          48,
+                          96
+                        ]
+                      },
+                      "show_thumbnails": {
+                        "type": "boolean"
+                      }
+                    }
                   },
                   "archive_group_entries": {
                     "type": "array",
@@ -5302,10 +5453,7 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "title",
-                  "details",
-                  "position",
-                  "archive_group_entries"
+                  "title"
                 ],
                 "properties": {
                   "title": {
@@ -5320,6 +5468,52 @@
                   },
                   "position": {
                     "type": "integer"
+                  },
+                  "public": {
+                    "type": "boolean"
+                  },
+                  "group_type": {
+                    "type": "string",
+                    "enum": [
+                      "static",
+                      "dynamic"
+                    ]
+                  },
+                  "filter_params": {
+                    "type": "object",
+                    "description": "Archive filter rules (dynamic groups only)."
+                  },
+                  "filter_preset_id": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "description": "Linked Archive Smart View ID (dynamic groups only)."
+                  },
+                  "display_options": {
+                    "type": "object",
+                    "description": "Default detail page display settings.",
+                    "properties": {
+                      "view": {
+                        "type": "string",
+                        "enum": [
+                          "grid",
+                          "list",
+                          "extended"
+                        ]
+                      },
+                      "per_page": {
+                        "type": "integer",
+                        "enum": [
+                          24,
+                          48,
+                          96
+                        ]
+                      },
+                      "show_thumbnails": {
+                        "type": "boolean"
+                      }
+                    }
                   },
                   "archive_group_entries": {
                     "type": "array",

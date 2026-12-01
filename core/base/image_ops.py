@@ -1,4 +1,6 @@
-from PIL import Image, ImageOps
+from collections.abc import Callable
+
+from PIL import ExifTags, Image, ImageOps
 import numpy as np
 
 
@@ -30,3 +32,33 @@ def img_to_thumbnail(im: Image.Image, width: float = 250, height: float = 362.5)
     im.thumbnail((width, height), Image.Resampling.LANCZOS)
 
     return im
+
+
+def downscale_upright(im: Image.Image, get_box: Callable[[int, int], tuple[float, float]]) -> Image.Image:
+    """Downscale an image to RGB with its EXIF orientation applied. It can modify the image it receives.
+
+    get_box receives the upright width and height, and returns the maximum ones. RGB and grayscale images are rotated
+    after the resize: exif_transpose() decodes (and by default copies) the whole image, so calling it first keeps
+    thumbnail() from decoding big JPEGs directly at a smaller scale.
+    """
+    # Some formats (TIFF) apply the orientation when they're loaded. JPEG doesn't, and must not be loaded yet.
+    if im.format != "JPEG":
+        im.load()
+
+    if im.mode not in ("RGB", "L"):
+        # Palette images can't be resized with Lanczos, so these need to be converted first.
+        ImageOps.exif_transpose(im, in_place=True)
+        im = im.convert("RGB")
+        im.thumbnail(get_box(*im.size), Image.Resampling.LANCZOS)
+        return im
+
+    width, height = im.size
+    if im.getexif().get(ExifTags.Base.Orientation, 1) in (5, 6, 7, 8):
+        # Rotated by 90 degrees: the upright width is the stored height.
+        max_width, max_height = get_box(height, width)
+        box = (max_height, max_width)
+    else:
+        box = get_box(width, height)
+    im.thumbnail(box, Image.Resampling.LANCZOS)
+    ImageOps.exif_transpose(im, in_place=True)
+    return im if im.mode == "RGB" else im.convert("RGB")

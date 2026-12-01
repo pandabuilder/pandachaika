@@ -11,9 +11,38 @@ if typing.TYPE_CHECKING:
 
 
 class ArchiveGroup(models.Model):
+    class GroupType(models.TextChoices):
+        STATIC = "static", "Static"
+        DYNAMIC = "dynamic", "Dynamic"
+
     title = models.CharField(max_length=500, blank=False, null=False)
     title_slug = models.SlugField(unique=True)
     details = models.TextField(blank=True, null=True, default="")
+    group_type = models.CharField(
+        max_length=16,
+        choices=GroupType.choices,
+        default=GroupType.STATIC,
+        db_index=True,
+        help_text="Static groups hold manually added archives; dynamic groups evaluate a filter rule or Smart View.",
+    )
+    filter_params = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Archive filter rules for dynamic groups (same schema as archive Smart Views).",
+    )
+    filter_preset = models.ForeignKey(
+        "viewer.SavedFilterPreset",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="archive_groups",
+        help_text="Optional linked archive Smart View. When set on a dynamic group, its filter rules are evaluated live (filter_params keeps a fallback snapshot).",
+    )
+    display_options = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Default display settings for the group detail page (view: grid/list/extended, per_page, show_thumbnails).",
+    )
     archives: models.ManyToManyField = models.ManyToManyField(
         "viewer.Archive",
         related_name="archive_groups",
@@ -34,17 +63,56 @@ class ArchiveGroup(models.Model):
     def __str__(self) -> str:
         return self.title
 
+    @property
+    def is_dynamic(self) -> bool:
+        return self.group_type == self.GroupType.DYNAMIC
+
+    @property
+    def is_static(self) -> bool:
+        return self.group_type == self.GroupType.STATIC
+
+    @property
+    def default_view(self) -> str:
+        opts = self.display_options if isinstance(self.display_options, dict) else {}
+        view = str(opts.get("view") or "grid")
+        return view if view in ("grid", "list", "extended") else "grid"
+
+    @property
+    def default_per_page(self) -> int:
+        opts = self.display_options if isinstance(self.display_options, dict) else {}
+        try:
+            val = int(opts.get("per_page") or 48)
+        except (TypeError, ValueError):
+            return 48
+        return val if val in (24, 48, 96) else 48
+
+    @property
+    def default_show_thumbnails(self) -> bool:
+        opts = self.display_options if isinstance(self.display_options, dict) else {}
+        val = opts.get("show_thumbnails")
+        return True if val is None else bool(val)
+
+    @property
+    def effective_filter_params(self) -> dict[str, str]:
+        if not self.is_dynamic:
+            return {}
+        if self.filter_preset_id is not None and self.filter_preset is not None:
+            raw = self.filter_preset.filter_params or {}
+            return {str(k): str(v) for k, v in raw.items() if v not in ("", None)}
+        raw = self.filter_params or {}
+        return {str(k): str(v) for k, v in raw.items() if v not in ("", None)}
+
     def get_absolute_url(self) -> str:
         return reverse("viewer:archive-group", args=[str(self.title_slug)])
 
     def save(self, *args: typing.Any, **kwargs: typing.Any) -> None:
         if not self.title_slug:
 
-            slug_candidate = slugify(self.title, allow_unicode=True)
+            slug_candidate = slugify(self.title, allow_unicode=True) or "archive-group"
             for i in itertools.count(1):
                 if not ArchiveGroup.objects.filter(title_slug=slug_candidate).exists():
                     break
-                slug_candidate = slugify("{}-{}".format(self.title, i), allow_unicode=True)
+                slug_candidate = slugify("{}-{}".format(self.title, i), allow_unicode=True) or f"archive-group-{i}"
 
             self.title_slug = slug_candidate
         super().save(*args, **kwargs)
@@ -55,6 +123,12 @@ class ArchiveGroup(models.Model):
             data["title"] = self.title
         if self.details:
             data["details"] = self.details
+        if self.is_dynamic:
+            data["group_type"] = self.group_type
+            if self.filter_params:
+                data["filter_params"] = self.filter_params
+            if self.filter_preset_id:
+                data["filter_preset_id"] = self.filter_preset_id
         if not data:
             return ""
         return json.dumps(data, ensure_ascii=False)

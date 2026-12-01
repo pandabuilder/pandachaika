@@ -40,16 +40,10 @@
 
      */
     function toggleArchive() {
-        const reduceBtn = document.getElementById("btn-reduce-archive");
-        if (reduceBtn && reduceBtn.href) {
-            window.location.assign(reduceBtn.href);
-            return;
-        }
-        const extractBtn = document.getElementById("btn-extract-archive");
-        if (extractBtn && extractBtn.href) {
-            window.location.assign(extractBtn.href);
-            return;
-        }
+        // Buttons that submit a form: there's only one of them, for the action that applies to the archive.
+        const button = document.getElementById("btn-reduce-archive") || document.getElementById("btn-extract-archive");
+        if (button)
+            button.click();
     }
     function openViewer() {
 	    const button = document.getElementById("view-online");

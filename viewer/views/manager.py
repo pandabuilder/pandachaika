@@ -28,6 +28,16 @@ from viewer.models import (
     GalleryMatch,
     FoundGallery,
     ArchiveTag,
+    SavedFilterPreset,
+)
+from viewer.services.filter_presets import (
+    can_create_preset,
+    can_edit_preset,
+    can_share_preset,
+    get_usable_preset,
+    merge_preset_into_querydict,
+    preset_to_json,
+    visible_presets,
 )
 from viewer.utils.actions import event_log
 from viewer.utils.general import PAGE_SIZE_OPTIONS, page_size, safe_redirect_back
@@ -577,13 +587,19 @@ def archives_not_matched_with_gallery(request: HttpRequest) -> HttpResponse:
 
 def wanted_galleries(request: HttpRequest) -> HttpResponse:
     p = request.POST
-    get = request.GET
 
     is_staff = request.user.is_staff
     has_view_perm = request.user.has_perm("viewer.view_wantedgallery")
     has_add_perm = request.user.has_perm("viewer.add_wantedgallery")
     is_collaborator_or_staff = is_staff or has_view_perm
     can_add = is_staff or has_add_perm
+
+    active_preset = (
+        get_usable_preset(request.GET.get("preset"), request.user, SavedFilterPreset.Target.WANTED)
+        if is_collaborator_or_staff
+        else None
+    )
+    get = merge_preset_into_querydict(request.GET, active_preset)
 
     title = get.get("title", "")
     tags = get.get("tags", "")
@@ -810,6 +826,9 @@ def wanted_galleries(request: HttpRequest) -> HttpResponse:
             "with_matches": base_wanted.filter(possible_matches__isnull=False).distinct().count(),
         }
 
+    wanted_presets = visible_presets(request.user, SavedFilterPreset.Target.WANTED) if is_collaborator_or_staff else []
+    preset_items = [preset_to_json(preset, request.user) for preset in wanted_presets]
+
     d = {
         "results": results_page,
         "form": form,
@@ -819,6 +838,12 @@ def wanted_galleries(request: HttpRequest) -> HttpResponse:
         "stats": stats,
         "limit": limit,
         "per_page_options": PAGE_SIZE_OPTIONS,
+        "fg": get,
+        "active_preset": active_preset,
+        "preset_items": preset_items,
+        "can_create_presets": is_collaborator_or_staff and can_create_preset(request.user, SavedFilterPreset.Target.WANTED),
+        "can_share_presets": is_collaborator_or_staff and can_share_preset(request.user, SavedFilterPreset.Target.WANTED),
+        "can_edit_active_preset": active_preset is not None and can_edit_preset(active_preset, request.user),
     }
     return render(request, "viewer/wanted_galleries.html", d)
 

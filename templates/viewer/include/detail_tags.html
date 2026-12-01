@@ -1,0 +1,11 @@
+{% comment %}Tags grouped by scope, linked to their search: tag_lists (viewer.utils.tags.sort_tags), url_name, url_mode.{% endcomment %}
+{% for scope, tags in tag_lists %}
+  <div class="dt-tag-row">
+    <span class="dm-lbl">{{ scope|default:"misc" }}</span>
+    <div class="dt-tag-list">
+      {% for tag in tags %}
+        <a href="{% url url_name url_mode tag %}" class="dm-chip dm-chip-link">{% if scope %}{{ tag.name }}{% else %}{{ tag }}{% endif %}</a>
+      {% endfor %}
+    </div>
+  </div>
+{% endfor %}
