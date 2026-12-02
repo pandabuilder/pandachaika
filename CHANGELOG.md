@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Image download button on `/archive/<pk>/image-data-list/`**: The dedicated Download column is gone; each row now has a small download button next to the inline preview (eye) button in the File Name column.
+
 ## [1.8.0] - 2026-12-01
 
 ### Added

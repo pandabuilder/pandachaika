@@ -220,6 +220,20 @@ class ImageDownloadTests(TestCase):
             if os.path.exists(tmp_path):
                 os.unlink(tmp_path)
 
+    def test_image_data_list_page_hides_extracted_badge_for_anonymous(self):
+        archive, _, tmp_path = self._create_archive_with_zip()
+        try:
+            archive.image_set.update(extracted=True)
+            url = reverse("viewer:image-data-list", args=[archive.pk])
+
+            self.assertContains(self.auth_client.get(url), 'title="Extracted to disk"')
+            self.assertNotContains(self.anon_client.get(url), "Extracted to disk")
+        finally:
+            # No files were extracted, so reset the flag before tearDown removes the archive
+            archive.image_set.update(extracted=False)
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+
     def test_image_data_list_page_logged_in_shows_download_option(self):
         archive, raw_bytes, tmp_path = self._create_archive_with_zip()
         try:
@@ -228,17 +242,17 @@ class ImageDownloadTests(TestCase):
             download_url = reverse("viewer:image-download", args=[image.pk])
             view_url = reverse("viewer:image-view", args=[image.pk])
 
-            # Authenticated user should see Download header, download link, and view link for File Name
+            # Authenticated user should see the download button and view link in the File Name column
             auth_response = self.auth_client.get(url)
             self.assertEqual(auth_response.status_code, 200)
-            self.assertContains(auth_response, ">Download</th>")
+            self.assertContains(auth_response, 'title="Download original image"')
             self.assertContains(auth_response, download_url)
             self.assertContains(auth_response, view_url)
 
-            # Anonymous user should NOT see Download header, download link, or view link
+            # Anonymous user should NOT see the download button, download link, or view link
             anon_response = self.anon_client.get(url)
             self.assertEqual(anon_response.status_code, 200)
-            self.assertNotContains(anon_response, ">Download</th>")
+            self.assertNotContains(anon_response, "Download original image")
             self.assertNotContains(anon_response, download_url)
             self.assertNotContains(anon_response, view_url)
 
