@@ -59,7 +59,7 @@ class Transmission(TorrentClient):
                     self.expected_torrent_extension = name_split[1]
 
             # The info hash is stable across client restarts, unlike the session-scoped numeric id.
-            return True, torr.hashString or str(torr.id)
+            return True, torr.hash_string or str(torr.id)
 
         except transmission_rpc.TransmissionError as e:
             self.error = e.message
@@ -148,7 +148,7 @@ class Transmission(TorrentClient):
 
         results: list[tuple[TorrentKey, float]] = []
         for torr in torrents:
-            for torrent_id in (torr.id, (torr.hashString or "").lower()):
+            for torrent_id in (torr.id, (torr.hash_string or "").lower()):
                 if torrent_id in torrent_id_map:
                     results.append((torrent_id_map[torrent_id], torr.progress))
                     break

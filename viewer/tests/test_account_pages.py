@@ -68,7 +68,10 @@ class ProfileFormTests(TestCase):
         profile = Profile.objects.get(user=self.user)
         self.assertEqual(self.user.email, "me@example.com")
         self.assertTrue(profile.notify_new_submissions)
-        self.assertFalse(profile.notify_wanted_gallery_found)
+
+    def test_links_to_the_notification_channels(self):
+        response = self.client.get(self.url)
+        self.assertContains(response, reverse("viewer:notification-settings"))
 
     def test_private_archive_notification_is_shown_disabled_and_not_saved(self):
         response = self.client.get(self.url)

@@ -150,6 +150,7 @@ def change_profile(request: AuthenticatedHttpRequest) -> HttpResponse:
         "new_token": new_token,
         "recent_events": own_events.prefetch_related("content_object", "content_type")[:6],
         "events_last_month": own_events.filter(create_date__gte=now - timedelta(days=30)).count(),
+        "notification_channel_count": request.user.notification_channels.filter(enabled=True).count(),
     }
     response = render(request, "viewer/accounts/user_profile.html", context)
     if new_token:

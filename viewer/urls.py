@@ -29,6 +29,7 @@ from viewer.views import (
     auto_updater,
     wanted_funnel,
     filter_presets,
+    notifications,
 )
 
 from viewer.views.api import legacy as api_legacy
@@ -112,6 +113,7 @@ urlpatterns = [
     path("archive/<int:pk>/public/", archive.public, name="archive-public"),
     path("archive/<int:pk>/private/", archive.private, name="archive-private"),
     path("archive/<int:pk>/calc-imgs-sha1/", archive.calculate_images_sha1, name="archive-calc-imgs-sha1"),
+    path("archive/<int:pk>/fill-image-data/", archive.fill_image_data, name="archive-fill-image-data"),
     path("archive/<int:pk>/check-convert-type/", archive.check_and_convert_filetype, name="check-convert-type"),
     path("archive/<int:pk>/clone-plus/", archive.clone_plus, name="archive-clone-plus"),
     path("archive/<int:pk>/split/", archive.split, name="archive-split"),
@@ -185,6 +187,22 @@ urlpatterns = [
     path("logout/", head.viewer_logout, name="logout"),
     path("password/", head.change_password, name="change-password"),
     path("profile/", head.change_profile, name="change-profile"),
+    path("profile/notifications/", notifications.notification_settings, name="notification-settings"),
+    path(
+        "profile/notifications/new/<str:kind>/",
+        notifications.notification_channel_edit,
+        name="notification-channel-new",
+    ),
+    path(
+        "profile/notifications/<int:pk>/edit/",
+        notifications.notification_channel_edit,
+        name="notification-channel-edit",
+    ),
+    path(
+        "profile/notifications/<int:pk>/<str:action>/",
+        notifications.notification_channel_action,
+        name="notification-channel-action",
+    ),
     path("session-settings/", head.session_settings, name="session-settings"),
     path("img/<int:pk>/", head.image_url, name="image-url"),
     path("about/", head.about, name="about"),

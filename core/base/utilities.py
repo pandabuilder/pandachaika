@@ -37,7 +37,6 @@ if typing.TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-PUSHOVER_API_URL = "https://api.pushover.net/1/messages.json"
 WAYBACK_API_URL = "https://web.archive.org/cdx/search/cdx"
 
 ZIP_CONTAINER_REGEX = re.compile(r"(\.zip|\.cbz)$", re.IGNORECASE)
@@ -1079,30 +1078,6 @@ class StandardFormatter(logging.Formatter):
         s = super(StandardFormatter, self).format(record)
         s += "[0m"
         return s
-
-
-def send_pushover_notification(
-    user_key: str,
-    token: str,
-    message: str,
-    title: str = "Alert",
-    sound: str = "",
-    device: str = "",
-    attachment: str = "",
-) -> bool:
-
-    payload = {"token": token, "user": user_key, "message": message, "title": title, "sound": sound, "device": device}
-
-    if attachment:
-        files = {"attachment": open(attachment, "rb")}
-        r = requests.post(PUSHOVER_API_URL, data=payload, files=files)
-    else:
-        r = requests.post(PUSHOVER_API_URL, data=payload)
-
-    if r.status_code == 200:
-        return True
-    else:
-        return False
 
 
 def request_with_retries(

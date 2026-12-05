@@ -319,6 +319,7 @@ def _active_admin_tools_tasks() -> dict[str, TaskQueue]:
     wanted_local_aliases = client.get_task_type_aliases("wanted_local_search_worker")
     crawler_aliases = client.get_task_type_aliases("web_crawler")
     reconcile_aliases = client.get_task_type_aliases("reconcile_downloads_worker")
+    media_cleanup_aliases = client.get_task_type_aliases("media_cleanup_worker")
 
     active_tasks = client.get_active_tasks_by_types(
         (
@@ -330,6 +331,7 @@ def _active_admin_tools_tasks() -> dict[str, TaskQueue]:
             "wanted_local_search_worker",
             "web_crawler",
             "reconcile_downloads_worker",
+            "media_cleanup_worker",
         )
     )
     found: dict[str, TaskQueue] = {}
@@ -375,6 +377,8 @@ def _active_admin_tools_tasks() -> dict[str, TaskQueue]:
                 _record("update_missing_thumbnails", task)
         elif task.task_type in reconcile_aliases:
             _record("reconcile_downloads", task)
+        elif task.task_type in media_cleanup_aliases:
+            _record("cleanup_media_dirs", task)
     return found
 
 
@@ -401,6 +405,20 @@ def tools(request: HttpRequest, tool: str = "main", tool_arg: str = "") -> HttpR
             event_action="RECONCILE_DOWNLOADS",
         )
         return task_action_response(request, task, target_url, "Queued download reconciliation.")
+    elif tool == "cleanup_media_dirs":
+        active_task = client.get_active_task_by_type("media_cleanup_worker")
+        if active_task is not None:
+            return task_action_response(
+                request, active_task, target_url, "Media folder cleanup is already running.", messages.ERROR
+            )
+        task = client.enqueue(
+            args=[],
+            task_type="media_cleanup_worker",
+            override_options=crawler_settings,
+            user=request.user,
+            event_action="CLEANUP_MEDIA_DIRS",
+        )
+        return task_action_response(request, task, target_url, "Queued media folder cleanup.")
     elif tool == "retry_failed":
         task = client.enqueue(
             args=["--retry-failed"], task_type="web_crawler", override_options=crawler_settings, user=request.user
@@ -841,8 +859,8 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
         status_logs = status_logs.filter(logger_name__icontains=log_filter_logger)
 
     if log_filter_level:
-        int_level = logging.getLevelName(log_filter_level)
-        if isinstance(int_level, int):
+        int_level = logging.getLevelNamesMapping().get(log_filter_level)
+        if int_level is not None:
             status_logs = status_logs.filter(level__gte=int_level)
 
     log_filter_context_str = request.GET.get("context", "0")

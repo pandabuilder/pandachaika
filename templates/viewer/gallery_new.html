@@ -203,7 +203,8 @@
                 <tr>
                   <th class="ps-3" style="width: 60px;">#</th>
                   <th style="width: 200px;">Posted date</th>
-                  <th class="pe-3">Gallery</th>
+                  <th>Gallery</th>
+                  <th class="pe-3" style="width: 240px;">Status</th>
                 </tr>
               </thead>
               <tbody>
@@ -212,12 +213,25 @@
                     <tr{% if gallery_chained.pk == gallery.pk %} class="dt-current-item"{% endif %}>
                       <td class="ps-3 dm-muted">{{ forloop.counter }}</td>
                       <td class="text-nowrap">{{ gallery_chained.posted|date:"DATETIME_FORMAT"|default:"-" }}</td>
-                      <td class="pe-3 dm-wrap">
+                      <td class="dm-wrap">
                         {% if gallery_chained.pk == gallery.pk %}
                           <span class="fw-semibold">{{ gallery_chained }}</span>
                           <span class="badge dm-badge-outline text-info ms-1">Current</span>
                         {% else %}
                           <a href="{% url 'viewer:gallery' gallery_chained.id %}">{{ gallery_chained }}</a>
+                        {% endif %}
+                      </td>
+                      <td class="pe-3">
+                        {% with chained_status=gallery_chained.status statuses=gallery_chained.StatusChoices %}
+                          <span class="badge dm-badge-outline {% if chained_status == statuses.NORMAL %}text-success{% elif chained_status == statuses.DENIED %}text-warning{% elif chained_status == statuses.DELETED %}text-danger{% else %}text-secondary{% endif %}">{{ gallery_chained.get_status_display }}</span>
+                        {% endwith %}
+                        {% if gallery_chained.expunged %}<span class="badge dm-badge-outline text-danger">Expunged</span>{% endif %}
+                        {% if user.is_authenticated %}
+                          {% if gallery_chained.active_archive_count %}
+                            <span class="badge dm-badge-outline text-info" title="Archives not in the recycle bin">{{ gallery_chained.active_archive_count }} archive{{ gallery_chained.active_archive_count|pluralize }}</span>
+                          {% else %}
+                            <span class="badge dm-badge-outline text-secondary" title="Archives not in the recycle bin">No archives</span>
+                          {% endif %}
                         {% endif %}
                       </td>
                     </tr>

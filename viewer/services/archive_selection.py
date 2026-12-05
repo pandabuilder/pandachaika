@@ -10,7 +10,8 @@ import json
 import typing
 from collections.abc import Mapping
 
-from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet
+from django.db.models import CharField, Count, Exists, F, OuterRef, Q, QuerySet
+from django.db.models.functions import Coalesce, Length
 import django.utils.timezone as django_tz
 
 from viewer.models import Archive, ArchiveGroupEntry, ArchiveManageEntry, ArchiveTag, Gallery, UserArchivePrefs
@@ -69,8 +70,11 @@ FLAG_FILTERS = [
     "public",
     "hidden",
     "expunged",
+    "gallery_deleted",
+    "gallery_denied",
     "extracted",
     "downloading",
+    "not_downloading",
     "only_favorites",
     "diff-filesize",
     "gallery-other-archives",
@@ -467,6 +471,36 @@ def apply_relative_date_filters(
     return archives
 
 
+def gallery_has_newer_version() -> Exists:
+    """Whether a newer version of the archive's gallery is known, so the gallery isn't the most current one of its
+    chain and the archive may be replaceable. For ``filter``/``annotate`` on archives.
+
+    A newer version is a gallery whose parent is this one, or a later gallery (by gid) of the same version chain, the
+    galleries grouped by their first gallery like ``Gallery.get_gallery_chain``. The chain still finds it when a
+    version in between was never added, or when the parent link is missing.
+    """
+    first_gid = Coalesce(
+        OuterRef("gallery__first_gallery_gid"),
+        OuterRef("gallery__first_gallery__gid"),
+        OuterRef("gallery__gid"),
+        output_field=CharField(),
+    )
+    first_pk = Coalesce(OuterRef("gallery__first_gallery_id"), OuterRef("gallery_id"))
+    # gids are numbers stored as text: a longer gid is a larger one.
+    gid_length = Length(OuterRef("gallery__gid"))
+    later_in_chain = (
+        Q(provider=OuterRef("gallery__provider"))
+        & (Q(first_gallery_gid=first_gid) | Q(first_gallery=first_pk))
+        & (Q(gid_length__gt=gid_length) | Q(gid_length=gid_length, gid__gt=OuterRef("gallery__gid")))
+    )
+    newer = (
+        Gallery.objects.annotate(gid_length=Length("gid"))
+        .filter(Q(parent_gallery=OuterRef("gallery")) | later_in_chain)
+        .exclude(pk=OuterRef("gallery"))
+    )
+    return Exists(newer)
+
+
 def filter_archives(
     params: Mapping[str, typing.Any],
     can_view_recycled: bool = False,
@@ -479,9 +513,10 @@ def filter_archives(
     "recycled" and "file_deleted": "1" for only those archives, "any" to ignore the filter, absent or "0" to exclude
     them. ``flags`` receives whether mark and extra file filters were used. "only_favorites" keeps the archives that
     ``favorites_user_id`` marked as favorite, and is ignored without it. "archive_group" keeps the archives in that
-    group (by id), or the ones in no group with "none". "gallery-has-child" keeps the archives whose gallery has a child
-    gallery (a newer version, ``Gallery.parent_gallery``). "storage" keeps the "local" or the "cold"
-    (offloaded) archives; it doesn't check who asks, callers drop it for users who can't use the cold storage.
+    group (by id), or the ones in no group with "none". "gallery-has-child" keeps the archives whose gallery has a newer
+    version (``gallery_has_newer_version``). "gallery_deleted" and "gallery_denied" keep the archives
+    whose gallery has that status; with both, the archives whose gallery has either one. "storage" keeps the "local"
+    or the "cold" (offloaded) archives; it doesn't check who asks, callers drop it for users who can't use the cold storage.
     """
     query: dict[str, typing.Any] = {"sort": "create_date", "asc_desc": "desc"}
     for key, value in params.items():
@@ -513,9 +548,18 @@ def filter_archives(
         results = results.filter(gallery__isnull=False).filter(Exists(other_archives))
 
     if "gallery-has-child" in params:
-        # A newer version of the gallery is known (a gallery whose parent is this one): the archive may be replaceable.
-        children = Gallery.objects.filter(parent_gallery=OuterRef("gallery")).exclude(pk=OuterRef("gallery"))
-        results = results.filter(gallery__isnull=False).filter(Exists(children))
+        results = results.filter(gallery__isnull=False).filter(gallery_has_newer_version())
+
+    gallery_statuses = [
+        status
+        for key, status in (
+            ("gallery_deleted", Gallery.StatusChoices.DELETED),
+            ("gallery_denied", Gallery.StatusChoices.DENIED),
+        )
+        if params.get(key)
+    ]
+    if gallery_statuses:
+        results = results.filter(gallery__status__in=gallery_statuses)
 
     results = filter_recycled_and_file_deleted(results, params, can_view_recycled)
     results = cold_storage.filter_by_storage(results, params.get("storage"))
@@ -527,6 +571,9 @@ def filter_archives(
 
     if "downloading" in params:
         results = results.filter(crc32="")
+
+    if "not_downloading" in params:
+        results = results.exclude(crc32="")
 
     if "no-custom-tags" in params:
         results = results.annotate(

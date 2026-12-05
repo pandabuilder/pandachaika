@@ -81,7 +81,7 @@ class Command(BaseCommand):
                     provider_name = getattr(constants, "provider_name")
                     self.register_provider_from_constants(constants, provider_name)
         if options["delete"]:
-            providers = Provider.objects.all(name__in=options["delete"])
+            providers = Provider.objects.filter(name__in=options["delete"])
             self.stdout.write("Deleting {} providers.".format(providers.count()))
             providers.delete()
         if options["show"]:

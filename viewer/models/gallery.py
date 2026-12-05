@@ -19,7 +19,7 @@ from django.core.exceptions import ValidationError
 from django.core.files import File
 from django.db import models, transaction
 from django.db.models import CharField, Count, F, Q, QuerySet, Value
-from django.db.models.functions import Concat, Replace
+from django.db.models.functions import Concat, Length, Replace
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 from django.templatetags.static import static
@@ -35,6 +35,7 @@ from viewer.models.change_log import GALLERY_TRACKED_FIELDS, TrackedChangesMixin
 from viewer.models.common import EMPTY_TITLE, ItemProperties
 from viewer.models.tag import Tag
 from viewer.services import CompareObjectsService, ElasticsearchIndexMixin
+from viewer.services.media_cleanup import delete_file_and_empty_dirs
 from viewer.utils.tags import sort_tags, sort_tags_str
 
 if typing.TYPE_CHECKING:
@@ -296,7 +297,6 @@ class GalleryManager(models.Manager["Gallery"]):
                     ).first()
                     if gallery_parent:
                         values["parent_gallery"] = gallery_parent
-                    del values["parent_gallery_gid"]
                 if "first_gallery_gid" in values:
                     gallery_first = Gallery.objects.filter(
                         gid=values["first_gallery_gid"], provider=gallery_data.provider
@@ -342,6 +342,14 @@ class GalleryManager(models.Manager["Gallery"]):
         ).exclude(pk=gallery.pk).update(first_gallery=gallery)
 
     @staticmethod
+    def link_updates_to_parent(gallery: "Gallery") -> None:
+        """Point the galleries that name this gallery as their parent (the version they update) at it, now that it
+        is here."""
+        Gallery.objects.filter(
+            provider=gallery.provider, parent_gallery_gid=gallery.gid, parent_gallery__isnull=True
+        ).exclude(pk=gallery.pk).update(parent_gallery=gallery)
+
+    @staticmethod
     def add_from_values(gallery_data: GalleryData) -> "Gallery":
         tags = gallery_data.tags
 
@@ -364,7 +372,6 @@ class GalleryManager(models.Manager["Gallery"]):
             ).first()
             if gallery_parent:
                 values["parent_gallery"] = gallery_parent
-            del values["parent_gallery_gid"]
         if "first_gallery_gid" in values:
             gallery_first = Gallery.objects.filter(gid=values["first_gallery_gid"], provider=values["provider"]).first()
             if gallery_first:
@@ -374,6 +381,7 @@ class GalleryManager(models.Manager["Gallery"]):
             gallery = Gallery(**values)
             gallery.save()
             GalleryManager.link_newer_to_first(gallery)
+            GalleryManager.link_updates_to_parent(gallery)
 
             if gallery_data.extra_provider_data:
                 for gallery_provider_data in gallery_data.extra_provider_data:
@@ -441,7 +449,6 @@ class GalleryManager(models.Manager["Gallery"]):
             ).first()
             if gallery_parent:
                 values["parent_gallery"] = gallery_parent
-            del values["parent_gallery_gid"]
         if "first_gallery_gid" in values:
             gallery_first = Gallery.objects.filter(gid=values["first_gallery_gid"], provider=values["provider"]).first()
             if gallery_first:
@@ -450,6 +457,7 @@ class GalleryManager(models.Manager["Gallery"]):
         with transaction.atomic(), batched_changes():
             gallery, _ = self.update_or_create(defaults=values, gid=values["gid"], provider=values["provider"])
             GalleryManager.link_newer_to_first(gallery)
+            GalleryManager.link_updates_to_parent(gallery)
 
             if gallery_data.extra_provider_data:
                 for gallery_provider_data in gallery_data.extra_provider_data:
@@ -549,6 +557,9 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
     parent_gallery = models.ForeignKey(
         "self", blank=True, null=True, on_delete=models.SET_NULL, related_name="children_galleries"
     )
+    # The provider's id for the parent gallery (the version this one updates), kept so the parent can be linked when
+    # it's added after this gallery. Galleries saved before it existed only have it when the parent wasn't linked.
+    parent_gallery_gid = models.CharField(max_length=200, blank=True, null=True)
     category = models.CharField(max_length=20, blank=True, null=True, default="")
     uploader = models.CharField(max_length=50, blank=True, null=True, default="")
     comment = models.TextField(blank=True, default="")
@@ -685,6 +696,12 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
                 name="gallery_first_gid_idx",
                 condition=Q(first_gallery_gid__isnull=False),
             ),
+            # Only galleries that update another one have a value.
+            models.Index(
+                fields=["parent_gallery_gid"],
+                name="gallery_parent_gid_idx",
+                condition=Q(parent_gallery_gid__isnull=False),
+            ),
         ]
 
     def get_chain_first_gid(self) -> str:
@@ -705,7 +722,7 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         gallery_filters = Q(pk=self.pk) | Q(gid=first_gid) | Q(first_gallery_gid=first_gid) | Q(first_gallery=self)
         if self.first_gallery_id:
             gallery_filters |= Q(pk=self.first_gallery_id) | Q(first_gallery=self.first_gallery_id)
-        return Gallery.objects.filter(gallery_filters, provider=self.provider).order_by("gid")
+        return Gallery.objects.filter(gallery_filters, provider=self.provider).order_by(Length("gid"), "gid")
 
     def get_es_last_in_chain(self) -> bool:
         last_in_chain = self.get_gallery_chain().last()
@@ -848,7 +865,7 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             gallery_contains_gids=list(self.gallery_contains.all().values_list("gid", flat=True)),
             magazine_gid=self.magazine.gid if self.magazine else None,
             magazine_chapters_gids=list(self.magazine_chapters.all().values_list("gid", flat=True)),
-            parent_gallery_gid=self.parent_gallery.gid if self.parent_gallery else None,
+            parent_gallery_gid=self.parent_gallery_gid or (self.parent_gallery.gid if self.parent_gallery else None),
             first_gallery_gid=self.first_gallery_gid or (self.first_gallery.gid if self.first_gallery else None),
             category=self.category,
             posted=self.posted,
@@ -907,7 +924,7 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
                 )
 
     def delete(self, *args: typing.Any, **kwargs: typing.Any) -> tuple[int, dict[str, int]]:
-        self.thumbnail.delete(save=False)
+        delete_file_and_empty_dirs(self.thumbnail)
         self.remove_wanted_relations()
         prev_pk = self.pk
         deleted = super(Gallery, self).delete(*args, **kwargs)
@@ -1284,7 +1301,7 @@ class GallerySubmitEntry(models.Model):
 @receiver(post_delete, sender=Gallery)
 def thumbnail_post_delete_handler(sender: typing.Any, **kwargs: typing.Any) -> None:
     gallery = kwargs["instance"]
-    gallery.thumbnail.delete(save=False)
+    delete_file_and_empty_dirs(gallery.thumbnail)
 
 
 def upload_mention_handler(instance: "Mention", filename: str) -> str:

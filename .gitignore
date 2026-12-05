@@ -36,3 +36,6 @@ docker-compose.local.yml
 !.agents/AGENTS.md
 !.agents/skills/
 /test-results/
+
+# Thumbnails written by tests/dev runs into the repo root
+/images/

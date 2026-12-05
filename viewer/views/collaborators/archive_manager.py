@@ -41,7 +41,7 @@ from viewer.models import (
 )
 from viewer.utils.requests import double_check_auth
 from viewer.services import cold_storage
-from viewer.services.archive_selection import filter_archives
+from viewer.services.archive_selection import filter_archives, gallery_has_newer_version
 from viewer.services.elasticsearch_index import ElasticsearchIndexService
 from viewer.services.filter_presets import (
     can_create_preset,
@@ -447,6 +447,27 @@ def manage_archives(request: HttpRequest) -> HttpResponse:
                 if not json_request:
                     messages.success(request, message)
         elif (
+            "fill_image_data" in p
+            and actual_user.is_authenticated
+            and actual_user.has_perm("viewer.publish_archive")
+        ):
+            eligible_pks = list(archives.exclude(zipped="").values_list("pk", flat=True))
+            if eligible_pks:
+                task = client.enqueue(
+                    args=eligible_pks,
+                    task_type="fill_image_data_worker",
+                    user=actual_user,
+                    reason=user_reason,
+                    event_action="FILL_IMAGE_DATA",
+                )
+                queued_task_ids.append(task.pk)
+                message = "Queued filling the missing image data for {} archive(s)".format(len(eligible_pks))
+                if user_reason:
+                    message += ", reason: {}".format(user_reason)
+                logger.info("User {}: {}".format(actual_user.username, message))
+                if not json_request:
+                    messages.success(request, message)
+        elif (
             "extract_contextual_info" in p
             and actual_user.is_authenticated
             and (actual_user.is_staff or actual_user.has_perm("viewer.extract_contextual_info"))
@@ -560,6 +581,8 @@ def manage_archives(request: HttpRequest) -> HttpResponse:
         results = results.prefetch_related("tags", *archive_manage_json_prefetches())
         if can_view_recycled:
             results = results.select_related("recycle_entry", "recycle_entry__user")
+    else:
+        results = results.annotate(gallery_has_newer_version=gallery_has_newer_version())
 
     if actual_user.has_perm("viewer.view_marks"):
         results = results.prefetch_related(

@@ -650,8 +650,8 @@ class WebCrawler(object):
 
                         single_gallery = Gallery.objects.update_or_create_from_values(gallery_data)
                         for archive in single_gallery.archive_set.all():
-                            archive.set_titles_from_gallery(archive.gallery)
-                            archive.set_tags_from_gallery(archive.gallery)
+                            archive.set_titles_from_gallery(single_gallery)
+                            archive.set_tags_from_gallery(single_gallery)
 
     def update_galleries_missing_thumbnails(self, args, current_settings):
         galleries = Gallery.objects.filter(Q(thumbnail_url="") | Q(thumbnail="")).order_by("id")
@@ -680,7 +680,7 @@ class WebCrawler(object):
                         gallery = Gallery.objects.update_or_create_from_values(gallery_data)
 
                         for archive in gallery.archive_set.all():
-                            archive.set_titles_from_gallery(archive.gallery)
-                            archive.set_tags_from_gallery(archive.gallery)
+                            archive.set_titles_from_gallery(gallery)
+                            archive.set_tags_from_gallery(gallery)
         else:
             logger.info("No galleries with missing thumbnail after applying filters")

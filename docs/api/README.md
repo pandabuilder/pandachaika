@@ -281,7 +281,7 @@ Detailed endpoint references and request/response examples are organized into th
 | Documentation File | Topic | Available Command Parameters |
 | :--- | :--- | :--- |
 | **[galleries.md](galleries.md)** | Galleries & Provider Metadata | `gid`, `gids`, `gallery`, `gd`, `gt`, `g`, `gc`, `gs`, `gsp`, `match` |
-| **[archives.md](archives.md)** | Archives, Images & Downloads | `archive`, `archives`, `at`, `ah`, `aof`, `aid`, `sha1`, `qa`, `q`, `as`, `archive-wanted-image` |
+| **[archives.md](archives.md)** | Archives, Images & Downloads | `archive`, `archives`, `at`, `ah`, `aof`, `aid`, `sha1`, `qa`, `q`, `as` |
 | **[wanted_galleries.md](wanted_galleries.md)** | Wanted Galleries & Tracking | `wanted-gallery`, `wanted-galleries`, `wanted-galleries-search`, `wanted-tags` |
 | **[archive_groups.md](archive_groups.md)** | Archive Groups & Collections | `archive-group`, `archive-group-entry`, `archive-group-entry-archive` |
 | **[admin_report.md](admin_report.md)** | Staff Admin Report JSON | `/admin-report/?format=json` |
@@ -327,7 +327,6 @@ Below is the complete list of available commands on `/api/v1/` (and the legacy `
 | `archive-group` | ArchiveGroup | `?archive-group=<id>` | Single archive group with ordered entries |
 | `archive-group-entry` | ArchiveGroupEntry | `?archive-group-entry=<id>` | Single archive group entry |
 | `archive-group-entry-archive` | ArchiveGroupEntry | `?archive-group-entry-archive=<id>` | Archive formatted as a group entry |
-| `archive-wanted-image` | Image Match | `?archive-wanted-image=<id>` | Image similarity matching against wanted images *(auth required)* |
 | `wanted-gallery` | WantedGallery | `?wanted-gallery=<id>[&include_found_galleries]` | Single wanted gallery |
 | `wanted-galleries` | WantedGallery | `?wanted-galleries=<id>&wanted-galleries=<id>...` | Multiple wanted galleries |
 | `wanted-galleries-search` | WantedGallery | `?wanted-galleries-search=[&...filters]` | Filtered search of wanted galleries |

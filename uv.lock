@@ -782,6 +782,12 @@ wheels = [
 ]
 
 [[package]]
+name = "flatbencode"
+version = "0.2.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/96/3d/ed36c2a94bef2ff1b7fc62ba932fa2eb4db3f7ea30c89da01b1c64ecbb8c/flatbencode-0.2.1.tar.gz", hash = "sha256:77397d5d0108835404f6f7cad640d403c7025a11812afc7e1df4b0f92589ba77", size = 3234, upload-time = "2016-10-22T11:12:34.225Z" }
+
+[[package]]
 name = "gunicorn"
 version = "27.0.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1265,7 +1271,7 @@ wheels = [
 
 [[package]]
 name = "pandagallery"
-version = "0.0.1"
+version = "1.9.0"
 source = { virtual = "." }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -1279,6 +1285,7 @@ dependencies = [
     { name = "django-vite" },
     { name = "elasticsearch" },
     { name = "feedparser" },
+    { name = "flatbencode" },
     { name = "gunicorn", marker = "sys_platform != 'win32'" },
     { name = "imagehash" },
     { name = "numpy" },
@@ -1333,6 +1340,7 @@ requires-dist = [
     { name = "django-vite", specifier = "==3.2.0" },
     { name = "elasticsearch", specifier = "==8.19.3" },
     { name = "feedparser", specifier = "==6.0.14" },
+    { name = "flatbencode", specifier = "==0.2.1" },
     { name = "gunicorn", marker = "sys_platform != 'win32'", specifier = "==27.0.1" },
     { name = "imagehash", specifier = "==4.3.2" },
     { name = "numpy", specifier = "==2.5.5" },

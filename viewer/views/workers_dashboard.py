@@ -66,6 +66,7 @@ KNOWN_TASK_TYPES: list[tuple[str, str, str]] = [
     ("archive_batch_worker", "Archive Batch", "Applies bulk archive state, metadata, group, and match changes"),
     ("gallery_batch_worker", "Gallery Batch", "Applies bulk gallery status, deletion, and match-group changes"),
     ("reconcile_downloads_worker", "Reconcile Downloads", "Reconciles archives and downloads against disk and staging"),
+    ("media_cleanup_worker", "Media Folder Cleanup", "Removes the empty folders left under the generated media folders"),
     ("update_provider_wanted_worker", "Provider Wanted", "Creates wanted galleries from provider artist/group lists"),
     ("send_email_worker", "Email Delivery", "Sends notification emails asynchronously"),
 ]

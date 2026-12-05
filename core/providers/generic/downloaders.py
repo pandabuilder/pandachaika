@@ -15,7 +15,7 @@ from core.base.utilities import (
     calc_crc32,
     remove_archive_extensions,
 )
-from core.downloaders.torrent import get_torrent_client
+from core.downloaders.torrent import get_torrent_client, parse_torrent_metadata
 
 from core.downloaders.handlers import BaseDownloader, BaseGalleryDLDownloader
 from viewer.models import Archive
@@ -63,17 +63,15 @@ class GenericTorrentDownloader(BaseDownloader):
 
             result, torrent_id = client.add_torrent(torrent_data, download_dir=os.path.join(self.settings.torrent["download_dir"], str(self.gallery.gid)))
             if client.expected_torrent_name == "":
-                from core.libs.bencoding import Decoder
-
                 try:
                     if client.convert_to_base64 and isinstance(torrent_data, str):
-                        torrent_metadata = Decoder(base64.decodebytes(torrent_data.encode("utf-8"))).decode()
+                        raw_torrent = base64.decodebytes(torrent_data.encode("utf-8"))
                     else:
-                        torrent_data = cast(bytes, torrent_data)
-                        torrent_metadata = Decoder(torrent_data).decode()
-                    client.expected_torrent_name = os.path.splitext(torrent_metadata[b"info"][b"name"])[0]
-                    client.expected_torrent_extension = os.path.splitext(torrent_metadata[b"info"][b"name"])[1]
-                except (RuntimeError, EOFError):
+                        raw_torrent = cast(bytes, torrent_data)
+                    torrent_metadata = parse_torrent_metadata(raw_torrent)
+                    client.expected_torrent_name = torrent_metadata.name
+                    client.expected_torrent_extension = torrent_metadata.extension
+                except (ValueError, TypeError):
                     self.return_code = 0
                     logger.error("Error decoding torrent data: {!r}".format(torrent_data))
                     return

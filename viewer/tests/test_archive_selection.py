@@ -16,6 +16,7 @@ from viewer.models import (
     ArchiveManageEntry,
     ArchiveRecycleEntry,
     ArchiveTag,
+    Gallery,
     Tag,
     UserArchivePrefs,
 )
@@ -169,6 +170,7 @@ class FilterArchivesTests(TestCase):
     def test_filters_apply(self):
         self.assertEqual(self.ids(filter_archives({"title": "normal"})), {self.normal.pk})
         self.assertEqual(self.ids(filter_archives({"downloading": "1"})), {self.downloading.pk})
+        self.assertEqual(self.ids(filter_archives({"not_downloading": "1"})), {self.normal.pk})
         self.assertEqual(self.ids(filter_archives({"filesize_from": "15"})), {self.downloading.pk})
 
     def test_archive_group(self):
@@ -212,6 +214,26 @@ class FilterArchivesTests(TestCase):
         self.assertEqual(self.ids(filter_archives({"expunged": "1"})), {expunged_archive.pk})
         manager = make_user("m_expunged", "manage_archive")
         self.assertEqual(clean_filter({"expunged": "on"}, manager), {"expunged": "1"})
+
+    def test_gallery_deleted_and_denied_filters(self):
+        deleted_archive = ArchiveFactory.create(
+            gallery=GalleryFactory.create(status=Gallery.StatusChoices.DELETED), title="Deleted gallery archive"
+        )
+        denied_archive = ArchiveFactory.create(
+            gallery=GalleryFactory.create(status=Gallery.StatusChoices.DENIED), title="Denied gallery archive"
+        )
+        ArchiveFactory.create(gallery=GalleryFactory.create(status=Gallery.StatusChoices.NORMAL), title="Normal")
+
+        self.assertEqual(self.ids(filter_archives({"gallery_deleted": "1"})), {deleted_archive.pk})
+        self.assertEqual(self.ids(filter_archives({"gallery_denied": "1"})), {denied_archive.pk})
+        self.assertEqual(
+            self.ids(filter_archives({"gallery_deleted": "1", "gallery_denied": "1"})),
+            {deleted_archive.pk, denied_archive.pk},
+        )
+        manager = make_user("m_gallery_status", "manage_archive")
+        self.assertEqual(
+            clean_filter({"gallery_deleted": "on", "gallery_denied": "off"}, manager), {"gallery_deleted": "1"}
+        )
 
     def test_excluded_reason(self):
         self.normal.reason = "backup"
@@ -361,6 +383,55 @@ class ArchiveManagerListingTests(TestCase):
         data = json.loads(self.client.get(url, {"json": "1", "expunged": "1"}).content)
         self.assertEqual([r["id"] for r in data["results"]], [expunged_archive.pk])
         self.assertTrue(data["results"][0]["gallery"]["expunged"])
+
+    def test_listing_filters_by_deleted_gallery_and_shows_badge(self):
+        deleted_archive = ArchiveFactory.create(
+            gallery=GalleryFactory.create(status=Gallery.StatusChoices.DELETED), title="Deleted gallery one"
+        )
+        ArchiveFactory.create(gallery=GalleryFactory.create(), title="Normal one")
+        url = reverse("viewer:manage-archives")
+
+        self.client.force_login(make_user("manager", "manage_archive"))
+        response = self.client.get(url, {"gallery_deleted": "1"})
+        self.assertEqual([a.pk for a in response.context["results"]], [deleted_archive.pk])
+        self.assertContains(response, "Gallery deleted</span>")
+        self.assertContains(response, 'name="gallery_deleted" value="1" autocomplete="off" checked')
+
+    def test_listing_filters_by_newer_gallery_version_and_shows_badge(self):
+        parent = GalleryFactory.create()
+        old_version = ArchiveFactory.create(gallery=parent, title="Old version")
+        newest = ArchiveFactory.create(gallery=GalleryFactory.create(parent_gallery=parent), title="Newest version")
+        url = reverse("viewer:manage-archives")
+
+        self.client.force_login(make_user("manager", "manage_archive"))
+        response = self.client.get(url, {"gallery-has-child": "1"})
+        self.assertEqual([a.pk for a in response.context["results"]], [old_version.pk])
+        self.assertContains(response, 'name="gallery-has-child" value="1" autocomplete="off" checked')
+        self.assertContains(response, "Newer version</a>", count=1)
+
+        response = self.client.get(url, {"title": "Newest version"})
+        self.assertEqual([a.pk for a in response.context["results"]], [newest.pk])
+        self.assertNotContains(response, "Newer version</a>")
+
+    def test_newer_gallery_version_found_through_the_chain(self):
+        # v1 and v3 are here, v2 never was: v3's parent isn't, so only the chain tells v1 is outdated. 99 -> 100 checks
+        # that gids are compared as numbers.
+        v1 = GalleryFactory.create(gid="99", provider="panda")
+        v3 = GalleryFactory.create(gid="300", provider="panda", first_gallery_gid="99", parent_gallery_gid="200")
+        v4 = GalleryFactory.create(gid="400", provider="panda", first_gallery_gid="99", first_gallery=v1)
+        other_provider = GalleryFactory.create(gid="999", provider="other", first_gallery_gid="99")
+        first_archive = ArchiveFactory.create(gallery=v1, title="First version")
+        middle_archive = ArchiveFactory.create(gallery=v3, title="Middle version")
+        ArchiveFactory.create(gallery=v4, title="Newest version")
+        other_archive = ArchiveFactory.create(gallery=other_provider, title="Other provider")
+        url = reverse("viewer:manage-archives")
+
+        self.client.force_login(make_user("manager", "manage_archive"))
+        response = self.client.get(url, {"gallery-has-child": "1"})
+        # The other provider's gallery shares the first gid but isn't in the panda chain, and is newest in its own.
+        self.assertEqual({a.pk for a in response.context["results"]}, {first_archive.pk, middle_archive.pk})
+        self.assertContains(response, "Newer version</a>", count=2)
+        self.assertNotIn(other_archive.pk, {a.pk for a in response.context["results"]})
 
     def test_run_for_all_uses_the_listing_filters(self):
         shared = GalleryFactory.create()

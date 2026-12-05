@@ -11,6 +11,7 @@ from PIL import Image as PImage
 from django.conf import settings
 
 from core.base.utilities import get_images_from_zip
+from viewer.services.media_cleanup import remove_archive_extracted_dirs
 
 if typing.TYPE_CHECKING:
     from viewer.models import Archive, Image
@@ -67,6 +68,7 @@ class ArchiveExtractionService:
 
             Image.objects.bulk_update(extracted_images, ["image", "thumbnail", "extracted"])
 
+        remove_archive_extracted_dirs(archive.pk)
         archive.extracted = False
         archive.simple_save()
 
@@ -90,6 +92,7 @@ class ArchiveExtractionService:
 
             Image.objects.bulk_update(extracted_images, ["image", "thumbnail", "extracted"])
 
+        remove_archive_extracted_dirs(archive.pk)
         archive.extracted = False
         archive.simple_save()
         return True

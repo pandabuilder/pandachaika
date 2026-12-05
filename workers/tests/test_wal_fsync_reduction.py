@@ -306,6 +306,7 @@ class ArchiveDownloadQueueChurnTests(SimpleTestCase):
         cfg.monitored_links.enable = False
         cfg.retention.enabled = False
         cfg.admin_report.enable = False
+        cfg.notifications.enable = False
 
         ctx = WorkerContext()
         fake_state = SimpleNamespace(last_run=None, name="sched")

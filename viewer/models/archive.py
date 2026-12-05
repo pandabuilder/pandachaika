@@ -1,4 +1,3 @@
-import base64
 import io
 import json
 import logging
@@ -42,12 +41,11 @@ from viewer.models.common import EMPTY_TITLE, IMAGE_PHASH_BLACK, IMAGE_PHASH_WHI
 from viewer.models.gallery import Gallery
 from viewer.models.tag import SortedTagList, Tag
 from viewer.services import CompareObjectsService, ElasticsearchIndexMixin
-from viewer.utils import image_processing
+from viewer.services.media_cleanup import delete_file_and_empty_dirs, remove_archive_extracted_dirs
 from viewer.utils.tags import sort_tags, sort_tags_str
 
 if typing.TYPE_CHECKING:
     from core.base.setup import CloningImageToolSettings
-    from viewer.models.wanted import WantedImage
 
 logger = logging.getLogger(__name__)
 
@@ -549,7 +547,8 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             for img in results:
                 img.image.delete(save=False)
                 img.thumbnail.delete(save=False)
-        self.thumbnail.delete(save=False)
+        remove_archive_extracted_dirs(self.pk)
+        delete_file_and_empty_dirs(self.thumbnail)
         if not self.is_cold_stored:
             self.zipped.delete(save=False)
         if not preserve_image_data:
@@ -588,7 +587,8 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             for img in results:
                 img.image.delete(save=False)
                 img.thumbnail.delete(save=False)
-        self.thumbnail.delete(save=False)
+        remove_archive_extracted_dirs(self.pk)
+        delete_file_and_empty_dirs(self.thumbnail)
         self.image_set.all().delete()
         self.extracted = False
         self.simple_save()
@@ -622,6 +622,11 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         from viewer.services.archive_thumbnail import ArchiveThumbnailService
 
         return ArchiveThumbnailService.get_available_thumbnail_plus_size(self)
+
+    def fill_missing_image_data(self, compute_phash: bool | None = None) -> dict[str, int] | None:
+        from viewer.services.archive_hashing import ArchiveHashingService
+
+        return ArchiveHashingService.fill_missing_image_data(self, compute_phash=compute_phash)
 
     def calculate_sha1_and_data_for_images(
         self,
@@ -977,7 +982,6 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         self.create_sha1_similarity_mark(excluded_archives, use_recycled_archives=use_recycled_archives)
         self.create_phash_similarity_mark(excluded_archives, use_recycled_archives=use_recycled_archives, match_similar_tags=settings.CRAWLER_SETTINGS.auto_match_phash_tags_archives)
         self.create_phash_gallery_similarity_mark()
-        self.create_wanted_image_similarity_mark()
 
     def create_sha1_similarity_mark(self, excluded_archives: list[int] | None = None, use_recycled_archives: bool = False) -> None:
         images_from_archive = self.image_set.filter(sha1__isnull=False)
@@ -1212,102 +1216,6 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             ArchiveManageEntry.objects.filter(
                 archive=self, mark_reason="phash_tags_similarity", mark_user__isnull=True
             ).delete()
-
-    def create_wanted_image_similarity_mark(self) -> None:
-        from viewer.models.wanted import FoundWantedImageOnArchive, WantedImage
-        if (
-            image_processing.CAN_USE_IMAGE_MATCH
-            and settings.CRAWLER_SETTINGS.auto_match_wanted_images
-            and self.thumbnail
-        ):
-
-            wanted_images = WantedImage.objects.filter(active=True)
-
-            if wanted_images:
-                img_thumbnail, img_gray = image_processing.get_image_thumbnail_and_grayscale(self)
-
-                per_archives_comment = []
-
-                highest_priority = 0.0
-
-                for wanted_image in wanted_images:
-                    found_match, n_good_matches, im_result = image_processing.compare_wanted_with_image(
-                        img_gray, img_thumbnail, wanted_image
-                    )
-                    if found_match:
-                        if wanted_image.mark_priority > highest_priority:
-                            highest_priority = wanted_image.mark_priority
-
-                        found_image, created = FoundWantedImageOnArchive.objects.get_or_create(
-                            wanted_image=wanted_image,
-                            archive=self,
-                            defaults={
-                                "comment": str(django_tz.now())
-                            },
-                        )
-
-                        if im_result is not None:
-                            found_image.save_result_image(im_result)
-
-                        per_archives_comment.append(
-                            "Image: (popover-img):({})({}) found {} (popover-img):(features)({})".format(
-                                wanted_image.image_name,
-                                wanted_image.get_image_url(),
-                                n_good_matches,
-                                found_image.get_image_url(),
-                            )
-                        )
-
-                if per_archives_comment:
-                    mark_comment = "\n".join(per_archives_comment)
-
-                    manager_entry, _ = ArchiveManageEntry.objects.update_or_create(
-                        archive=self,
-                        mark_reason="wanted_images_found",
-                        defaults={
-                            "mark_comment": mark_comment,
-                            "mark_priority": highest_priority,
-                            "mark_check": True,
-                            "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                        },
-                    )
-                    return
-
-        ArchiveManageEntry.objects.filter(
-            archive=self, mark_reason="wanted_images_found", mark_user__isnull=True
-        ).delete()
-
-    def get_wanted_images_similarity_mark(self) -> tuple[int, list[tuple["WantedImage", int, bool, bytes | None]]]:
-        from viewer.models.wanted import WantedImage
-
-        per_wanted_data = []
-
-        if image_processing.CAN_USE_IMAGE_MATCH and self.thumbnail:
-
-            wanted_images = WantedImage.objects.filter(active=True)
-
-            if wanted_images:
-                img_thumbnail, img_gray = image_processing.get_image_thumbnail_and_grayscale(self)
-
-                for wanted_image in wanted_images:
-                    found_match, n_good_matches, im_result = image_processing.compare_wanted_with_image(
-                        img_gray, img_thumbnail, wanted_image, skip_minimum=True
-                    )
-                    # if found_match:
-                    if im_result is not None:
-                        buffered = io.BytesIO()
-                        im_result.save(buffered, format="JPEG")
-                        img_str: bytes | None = base64.b64encode(buffered.getvalue())
-                    else:
-                        img_str = None
-
-                    per_wanted_data.append((wanted_image, n_good_matches, found_match, img_str))
-
-                return 0, per_wanted_data
-            else:
-                return -2, per_wanted_data
-        else:
-            return -1, per_wanted_data
 
     def recalc_filesize(self) -> None:
         if os.path.isfile(self.zipped.path):

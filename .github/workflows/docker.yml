@@ -31,14 +31,14 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Reads the most recent released version from CHANGELOG.md (the first `## [X.Y.Z]` heading, skipping `[Unreleased]`).
+      # Reads the most recent released version from CHANGELOG.md (the first `## [X.Y.Z]` heading, skipping `[Unreleased]`),
+      # with the same script as the git tag and release (release.yml, GitLab's `release` job).
       # The numbered tag is only pushed if it does not exist in the registry yet, so a release tag always points to the
       # first build of that version and is not overwritten by later commits that are still under `[Unreleased]`.
       - name: Read release version from CHANGELOG
         id: changelog
         run: |
-          version=$(sed -nE 's/^## \[([0-9]+\.[0-9]+\.[0-9]+[^]]*)\].*/\1/p' CHANGELOG.md | head -n1)
-          if [ -z "$version" ]; then
+          if ! version=$(sh .ci/changelog-release.sh version); then
             echo "::error file=CHANGELOG.md::No released version heading (## [X.Y.Z]) found"
             exit 1
           fi

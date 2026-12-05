@@ -96,6 +96,7 @@ class GlobalInfo:
         ("auto_wanted", "Parses providers for new galleries to create wanted galleries entries", "scheduler"),
         ("auto_updater", "Queues metadata updates of galleries, on each provider's auto updater schedule", "scheduler"),
         ("timed_admin_reporter", "Emails the admin report to the staff users who enabled it", "scheduler"),
+        ("notification_dispatcher", "Sends the queued notifications (Pushover, webhooks, email)", "scheduler"),
     ]
 
 
@@ -121,6 +122,7 @@ from core.base.config_models import (
     MangaExtractorSettings,
     MatchParamsSettings,
     MonitoredLinksSettings,
+    NotificationSettings,
     PandaGalleryConfig,
     PushoverSettings,
     RetentionSettings,
@@ -218,7 +220,6 @@ class Settings:
     auto_hash_images = _ModelField[bool]("general_model")
     auto_phash_images = _ModelField[bool]("general_model")
     process_pool_workers = _ModelField[int]("general_model")
-    auto_match_wanted_images = _ModelField[bool]("general_model")
     auto_match_phash_tags_archives = _ModelField[bool]("general_model")
     default_wanted_publisher = _ModelField[str]("general_model")
     default_wanted_categories = _ModelField[list[str]]("general_model")
@@ -314,6 +315,7 @@ class Settings:
         self.backlog_search = BacklogSearchSettings()
         self.autoupdater = AutoUpdaterSettings()
         self.pushover = PushoverSettings()
+        self.notifications = NotificationSettings()
         self.mail_logging = MailSettings()
         self.elasticsearch = ElasticSearchSettings()
         self.gallery_dl = GalleryDLSettings()
@@ -815,6 +817,7 @@ class Settings:
             ("auto_wanted", self.auto_wanted),
             ("backlog_search", self.backlog_search),
             ("pushover", self.pushover),
+            ("notifications", self.notifications),
             ("mail_logging", self.mail_logging),
             ("elasticsearch", self.elasticsearch),
             ("gallery_dl", self.gallery_dl),

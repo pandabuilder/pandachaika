@@ -43,7 +43,6 @@ from viewer.views.api.handlers.get import (
     handle_get_archive_group,
     handle_get_archive_group_entry,
     handle_get_archive_group_entry_archive,
-    handle_get_archive_wanted_image,
     handle_get_wanted_gallery,
     handle_get_wanted_galleries,
     handle_get_wanted_galleries_search,
@@ -139,6 +138,12 @@ INCLUDE_DOWNLOADS = Param(
     "include_downloads",
     "Include download status and progress (download_status) for each archive. "
     "Requires authentication and viewer.download_history.",
+    type="boolean",
+)
+INCLUDE_DELETED = Param(
+    "include_deleted",
+    "Also return deleted galleries (only normal ones otherwise), e.g. to copy every gallery to another instance. "
+    "Requires authentication.",
     type="boolean",
 )
 DOWNLOADING_ONLY = Param(
@@ -471,7 +476,7 @@ GET_COMMANDS: list[Command] = [
         handle_get_gs,
         "Filtered gallery search with archives",
         TAG_GALLERIES,
-        params=GALLERY_FILTERS,
+        params=(*GALLERY_FILTERS, INCLUDE_DELETED),
     ),
     Command(
         "GET",
@@ -481,6 +486,7 @@ GET_COMMANDS: list[Command] = [
         TAG_GALLERIES,
         params=(
             *GALLERY_FILTERS,
+            INCLUDE_DELETED,
             Param("page", type="integer"),
             Param("count", "Page size: 24, 48 (default), 100, 200 or 300.", "integer"),
         ),
@@ -524,14 +530,6 @@ GET_COMMANDS: list[Command] = [
         "Archive formatted as an archive group entry",
         TAG_GROUPS,
         key_param=_id("archive-group-entry-archive", "Archive"),
-    ),
-    Command(
-        "GET",
-        "archive-wanted-image",
-        handle_get_archive_wanted_image,
-        "Match an archive's images against wanted images",
-        TAG_WANTED,
-        key_param=_id("archive-wanted-image", "Archive"),
     ),
     Command(
         "GET",

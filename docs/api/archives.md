@@ -28,7 +28,6 @@ All endpoints use the public JSON API at `/api/` (or `/jsearch/`, or slashless `
 | `?qa=` | `GET` | Filtered archive search returning compact objects |
 | `?q=<query>` | `GET` | Simple text/tag search returning compact objects |
 | `?as=` | `GET` | Archive search returning associated galleries with archives (sync/download) |
-| `?archive-wanted-image=<id>` | `GET` | Image match similarity against active wanted images *(auth required)* |
 | `?archive=<id>` | `DELETE` | Queue deletion of an archive by ID *(auth & `viewer.delete_archive` required)* |
 
 ---
@@ -407,44 +406,6 @@ Returns an array of Gallery objects with all matching archives attached:
 
 ---
 
-## 11. Wanted Image Match Similarity (`archive-wanted-image`)
-
-Runs feature matching and image similarity algorithms between images in this archive and all active `WantedImage` records.
-
-- **Endpoint**: `/api/`
-- **Method**: `GET`
-- **Query Parameters**: `?archive-wanted-image=<id>`
-- **Permissions**: Requires an **authenticated user**.
-
-### Example Request
-```bash
-curl "https://example.chaika.moe/api/?archive-wanted-image=42" \
-  -H "Authorization: Bearer YOUR_API_TOKEN"
-```
-
-### Response
-```json
-{
-  "archive": {
-    "id": 42,
-    "title": "Example Archive",
-    "download": "https://example.chaika.moe/archive/42/download/"
-  },
-  "matches": [
-    {
-      "url": "https://example.chaika.moe/wanted-image/10/",
-      "name": "Target Illustration",
-      "minimum_features": 50,
-      "good_matches": 72,
-      "found_match": true,
-      "found_image": "data:image/jpeg;base64,/9j/4AAQSkZJRg..."
-    }
-  ]
-}
-```
-
----
-
 ## Archive Filter Parameters
 
 These query parameters can be passed to `qa` and `as`:
@@ -477,7 +438,7 @@ These query parameters can be passed to `qa` and `as`:
 
 ---
 
-## 12. Delete Single Archive (`DELETE ?archive=<id>`)
+## 11. Delete Single Archive (`DELETE ?archive=<id>`)
 
 Queues a background `delete_archive_worker` task to delete an archive by its internal primary key.
 

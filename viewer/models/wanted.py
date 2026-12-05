@@ -1,25 +1,15 @@
 import logging
-import os
 import typing
-import uuid
 from collections import Counter, defaultdict
 from datetime import date, datetime
-from os.path import join as pjoin
 
-from PIL import Image as PImage
-from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex
-from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q, QuerySet
 from django.urls import reverse
 import django.utils.timezone as django_tz
 
-from core.base.image_ops import img_to_thumbnail
 from core.base.types import GalleryData
-from core.base.utilities import (
-    sha1_from_file_object,
-)
 from viewer.models.tag import SortedTagList
 from viewer.utils.elasticsearch import (
     add_gallery_data_to_match_index,
@@ -404,173 +394,15 @@ class GalleryMatch(models.Model):
         ordering = ["-match_accuracy"]
 
 
-
-def upload_wanted_image_handler(instance: "WantedImage", filename: str) -> str:
-    return "images/wanted_images/{uuid}_{file}".format(
-        file=filename,
-        uuid=uuid.uuid4(),
-    )
+# The WantedImage and FoundWantedImageOnArchive models were removed, but their historical migrations
+# (0171_wantedimage, 0179_foundwantedimageonarchive) still reference these upload_to callables by path.
+def upload_wanted_image_handler(instance: typing.Any, filename: str) -> str:
+    return "images/wanted_images/{file}".format(file=filename)
 
 
-def upload_wanted_image_thumbnail_handler(instance: "WantedImage", filename: str) -> str:
+def upload_wanted_image_thumbnail_handler(instance: typing.Any, filename: str) -> str:
     return "images/wanted_images/{id}/tn/{file}".format(id=instance.id, file=filename)
 
 
-class WantedImage(models.Model):
-
-    image = models.ImageField(
-        upload_to=upload_wanted_image_handler, max_length=500, height_field="image_height", width_field="image_width"
-    )
-    active = models.BooleanField(default=True)
-    image_name = models.CharField(max_length=500, blank=True, null=True)
-    image_height = models.PositiveIntegerField(null=True)
-    image_width = models.PositiveIntegerField(null=True)
-    image_format = models.CharField(max_length=50, blank=True, null=True)
-    image_mode = models.CharField(max_length=50, blank=True, null=True)
-    image_size = models.PositiveIntegerField(null=True)
-    thumbnail_height = models.PositiveIntegerField(blank=True, null=True)
-    thumbnail_width = models.PositiveIntegerField(blank=True, null=True)
-    thumbnail = models.ImageField(
-        upload_to=upload_wanted_image_thumbnail_handler,
-        blank=True,
-        null=True,
-        max_length=500,
-        height_field="thumbnail_height",
-        width_field="thumbnail_width",
-    )
-    sha1 = models.CharField(max_length=50, blank=True, null=True)
-    match_threshold = models.FloatField(default=0.8, validators=[MaxValueValidator(1.0), MinValueValidator(0.0)])
-
-    minimum_features = models.PositiveIntegerField(
-        default=0,
-    )
-
-    restrict_by_homogeneity = models.BooleanField(default=False)
-
-    match_height = models.PositiveIntegerField(blank=True, null=True)
-    match_width = models.PositiveIntegerField(blank=True, null=True)
-    mark_priority = models.FloatField(blank=True, default=1.0)
-
-    # def delete_plus_files(self) -> None:
-    #     self.image.delete(save=False)
-    #     self.thumbnail.delete(save=False)
-    #     self.delete()
-
-    def __str__(self) -> str:
-        if self.image_name:
-            return self.image_name
-        elif self.image.name:
-            return self.image.name
-        else:
-            return ''
-
-    # def get_absolute_url(self) -> str:
-    #     return reverse('viewer:wanted-image', args=[str(self.id)])
-
-    def get_image_url(self) -> str:
-        return self.image.url
-
-    def delete(self, *args: typing.Any, **kwargs: typing.Any) -> tuple[int, dict[str, int]]:
-        self.image.delete(save=False)
-        self.thumbnail.delete(save=False)
-        return super(WantedImage, self).delete(*args, **kwargs)
-
-    def save(self, *args: typing.Any, **kwargs: typing.Any) -> None:
-        super(WantedImage, self).save(*args, **kwargs)
-        if self.image and os.path.isfile(self.image.path):
-            im = PImage.open(self.image.path)
-            self.image_format = im.format
-            self.image_mode = im.mode
-            self.image_size = self.image.size
-            if not self.image_name:
-                self.image_name = self.image.name
-            self.sha1 = sha1_from_file_object(self.image.path)
-            super(WantedImage, self).save(*args, **kwargs)
-        if not self.thumbnail:
-            self.regen_thumbnail()
-
-    def regen_thumbnail(self):
-        if self.image and os.path.isfile(self.image.path):
-            im = PImage.open(self.image.path)
-            size = im.size
-            thumb_img_name = upload_wanted_image_thumbnail_handler(self, os.path.basename(self.image.name))
-            if not self.match_width or not self.match_height:
-                to_use_width = size[0]
-                to_use_height = size[1]
-            else:
-                to_use_width = self.match_width
-                to_use_height = self.match_height
-            im = img_to_thumbnail(im, to_use_width, to_use_height)
-            thumb_fn = pjoin(settings.MEDIA_ROOT, thumb_img_name)
-            os.makedirs(os.path.dirname(thumb_fn), exist_ok=True)
-            im.save(thumb_fn, "JPEG")
-            im_size = im.size
-            im.close()
-            self.thumbnail = thumb_img_name
-            if im_size:
-                self.thumbnail_width, self.thumbnail_height = im_size
-            super(WantedImage, self).save()
-
-    def simple_save(self, *args: typing.Any, **kwargs: typing.Any) -> None:
-        super(WantedImage, self).save(*args, **kwargs)
-
-
-def upload_found_wanted_image_thumbnail_handler(instance: "FoundWantedImageOnArchive", filename: str) -> str:
-    return "images/wanted_images_result/{id}/{filename}".format(
-        id=instance.id,
-        filename=filename,
-    )
-
-
-
-class FoundWantedImageOnArchive(models.Model):
-
-    wanted_image = models.ForeignKey(WantedImage, on_delete=models.CASCADE)
-    archive = models.ForeignKey("viewer.Archive", on_delete=models.CASCADE)
-
-    comment = models.CharField(max_length=250, blank=True, null=True)
-
-    result_image_height = models.PositiveIntegerField(blank=True, null=True)
-    result_image_width = models.PositiveIntegerField(blank=True, null=True)
-    result_image = models.ImageField(
-        upload_to=upload_found_wanted_image_thumbnail_handler,
-        blank=True,
-        null=True,
-        max_length=500,
-        height_field="result_image_height",
-        width_field="result_image_width",
-    )
-
-    def __str__(self) -> str:
-        if self.result_image.name:
-            return self.result_image.name
-        else:
-            return ''
-
-    def get_image_url(self) -> str:
-        return self.result_image.url
-
-    def delete(self, *args: typing.Any, **kwargs: typing.Any) -> tuple[int, dict[str, int]]:
-        self.result_image.delete(save=False)
-        return super(FoundWantedImageOnArchive, self).delete(*args, **kwargs)
-
-    def save(self, *args: typing.Any, **kwargs: typing.Any) -> None:
-        super(FoundWantedImageOnArchive, self).save(*args, **kwargs)
-
-    def save_result_image(self, result_image: PImage.Image) -> None:
-        size = result_image.size
-        img_name = upload_found_wanted_image_thumbnail_handler(self, "result_image.jpg")
-        to_use_width = size[0]
-        to_use_height = size[1]
-        im = img_to_thumbnail(result_image, to_use_width, to_use_height)
-        thumb_fn = pjoin(settings.MEDIA_ROOT, img_name)
-        os.makedirs(os.path.dirname(thumb_fn), exist_ok=True)
-        im.save(thumb_fn, "JPEG")
-        self.result_image.name = img_name
-        super(FoundWantedImageOnArchive, self).save()
-
-    def simple_save(self, *args: typing.Any, **kwargs: typing.Any) -> None:
-        super(FoundWantedImageOnArchive, self).save(*args, **kwargs)
-
-
-
+def upload_found_wanted_image_thumbnail_handler(instance: typing.Any, filename: str) -> str:
+    return "images/wanted_images_result/{id}/{filename}".format(id=instance.id, filename=filename)

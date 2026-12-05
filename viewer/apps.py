@@ -9,6 +9,7 @@ class ViewerConfig(AppConfig):
 
     def ready(self) -> None:
         from . import handlers  # noqa: F401
+        from .notifications import receivers  # noqa: F401
 
         settings.PROVIDER_CONTEXT.register_providers(settings.PROVIDERS)
         if "PANDA_CONFIG_DIR" in os.environ:

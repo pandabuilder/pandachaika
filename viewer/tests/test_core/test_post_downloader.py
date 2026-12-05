@@ -665,8 +665,9 @@ class PostDownloaderFTPTest(TestCase):
 
     @patch("requests.Session")
     def test_qbittorrent_add_torrent_success(self, mock_session_cls):
+        import flatbencode
+
         from core.downloaders.torrent.qbittorrent import qBittorrent
-        from core.libs.bencoding import Encoder
 
         mock_session = MagicMock()
         mock_session_cls.return_value = mock_session
@@ -684,7 +685,7 @@ class PostDownloaderFTPTest(TestCase):
                 b"pieces": b"12345678901234567890",
             },
         }
-        torrent_bytes = bytes(Encoder(torrent_payload).encode())
+        torrent_bytes = flatbencode.encode(torrent_payload)
 
         client = qBittorrent(address="http://localhost:8080")
         client.session = mock_session
@@ -707,8 +708,9 @@ class PostDownloaderFTPTest(TestCase):
 
     @patch("requests.Session")
     def test_qbittorrent_add_torrent_duplicate(self, mock_session_cls):
+        import flatbencode
+
         from core.downloaders.torrent.qbittorrent import qBittorrent
-        from core.libs.bencoding import Encoder
 
         mock_session = MagicMock()
         mock_session_cls.return_value = mock_session
@@ -725,7 +727,7 @@ class PostDownloaderFTPTest(TestCase):
                 b"pieces": b"12345678901234567890",
             },
         }
-        torrent_bytes = bytes(Encoder(torrent_payload).encode())
+        torrent_bytes = flatbencode.encode(torrent_payload)
 
         client = qBittorrent(address="http://localhost:8080")
         client.session = mock_session
@@ -824,6 +826,65 @@ class PostDownloaderFTPTest(TestCase):
 
         unknown = get_torrent_client({"client": "unknown_client"})
         self.assertIsNone(unknown)
+
+    def test_parse_torrent_metadata(self):
+        import hashlib
+        import flatbencode
+
+        from core.downloaders.torrent import parse_torrent_metadata
+
+        # Single-file torrent with non-ASCII name and comment containing literal "4:info"
+        info_single = {
+            b"name": "テスト作品.cbz".encode("utf-8"),
+            b"length": 4096,
+            b"piece length": 2048,
+            b"pieces": b"\x00" * 20,
+        }
+        raw_single = flatbencode.encode(
+            {
+                b"comment": b"contains 4:info trap",
+                b"info": info_single,
+            }
+        )
+        meta_single = parse_torrent_metadata(raw_single)
+        expected_hash = hashlib.sha1(flatbencode.encode(info_single)).hexdigest().lower()
+        self.assertEqual(meta_single.info_hash, expected_hash)
+        self.assertEqual(meta_single.name, "テスト作品")
+        self.assertEqual(meta_single.extension, ".cbz")
+        self.assertEqual(meta_single.total_size, 4096)
+
+        # Multi-file torrent preserves folder name with dots and sums file lengths
+        info_multi = {
+            b"name": b"Release v1.0",
+            b"piece length": 2048,
+            b"pieces": b"\x01" * 20,
+            b"files": [
+                {b"length": 1000, b"path": [b"01.jpg"]},
+                {b"length": 2500, b"path": [b"02.jpg"]},
+            ],
+        }
+        meta_multi = parse_torrent_metadata(flatbencode.encode({b"info": info_multi}))
+        self.assertEqual(meta_multi.name, "Release v1.0")
+        self.assertEqual(meta_multi.extension, "")
+        self.assertEqual(meta_multi.total_size, 3500)
+
+        # Multi-file structure with a single nested file extracts that file's name and extension
+        info_single_nested = {
+            b"name": b"WrapperDir",
+            b"piece length": 2048,
+            b"pieces": b"\x02" * 20,
+            b"files": [{b"length": 512, b"path": [b"sub", b"book.zip"]}],
+        }
+        meta_nested = parse_torrent_metadata(flatbencode.encode({b"info": info_single_nested}))
+        self.assertEqual(meta_nested.name, "book")
+        self.assertEqual(meta_nested.extension, ".zip")
+        self.assertEqual(meta_nested.total_size, 512)
+
+        # Invalid or incomplete bencode raises ValueError
+        with self.assertRaises(ValueError):
+            parse_torrent_metadata(b"not-valid-bencode")
+        with self.assertRaises(ValueError):
+            parse_torrent_metadata(flatbencode.encode({b"announce": b"http://example.com"}))
 
     @patch("zipfile.ZipFile")
     def test_archive_save_with_unsupported_zip_compression(self, mock_zipfile):

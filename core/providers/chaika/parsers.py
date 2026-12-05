@@ -2,9 +2,9 @@
 import copy
 import logging
 import typing
-import urllib
+import urllib.parse
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 import re
 from urllib.parse import urljoin
@@ -338,6 +338,8 @@ class Parser(BaseParser):
                     continue
                 gallery["posted"] = datetime.fromtimestamp(int(gallery["posted"]), timezone.utc)
                 gallery_data = ChaikaGalleryData(**gallery)
+                # An update keeps this instance's status (deleted, denied), it's only copied when creating a gallery.
+                gallery_data.status = None
                 # Chaika serves its own copy of the thumbnail. As in crawl_urls, don't store its local path/URL
                 # in the Gallery, the thumbnail is downloaded from there in after_gallery_update.
                 if gallery_data.thumbnail:
@@ -376,6 +378,82 @@ class Parser(BaseParser):
                 )
         return super().do_get_gallery_discard_reason(gallery_id=gallery_id, link=link, gallery=gallery)
 
+    @staticmethod
+    def _gallery_data_from_api_dicts(dict_list: Iterable[dict[str, typing.Any]]) -> list[ChaikaGalleryData]:
+        """Gallery data from the galleries returned by the API (gd, gs, gsp)."""
+        galleries_data: list[ChaikaGalleryData] = []
+        for gal_dict in dict_list:
+            if "result" in gal_dict:
+                continue
+            gal_dict["posted"] = datetime.fromtimestamp(int(gal_dict["posted"]), timezone.utc)
+            galleries_data.append(ChaikaGalleryData(**gal_dict))
+        return galleries_data
+
+    @staticmethod
+    def _is_paginated_api_search(url: str) -> bool:
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query, keep_blank_values=True)
+        return "gsp" in query
+
+    def _api_search_pages(self, url: str) -> Iterator[list[ChaikaGalleryData]]:
+        """The galleries of each page of a paginated API search (gsp), from the page in the URL (the first one if
+        it isn't set) to the last one, or to provider.stop_page_number. Pages are read as they are processed, to
+        copy a whole instance without keeping all its galleries in memory."""
+        parsed = urllib.parse.urlparse(url)
+        query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+        try:
+            current_page = max(1, int(query.get("page", ["1"])[0]))
+        except ValueError:
+            current_page = 1
+
+        while True:
+            query["page"] = [str(current_page)]
+            page_url = urllib.parse.urlunparse(parsed._replace(query=urllib.parse.urlencode(query, doseq=True)))
+
+            response = self.web_request_function(
+                page_url,
+                construct_request_dict(self.settings, self.own_settings),
+                post=False,
+            )
+            if not response:
+                logger.error("Did not get a response from URL: {}".format(page_url))
+                self._note_run_stop(MonitoredLinkRun.StopReason.NO_RESPONSE)
+                return
+            try:
+                json_decoded = response.json()
+            except (ValueError, KeyError):
+                logger.error("Could not parse response to JSON: {}".format(response.text))
+                self._note_run_stop(MonitoredLinkRun.StopReason.NO_RESPONSE)
+                return
+            if not isinstance(json_decoded, dict) or "galleries" not in json_decoded:
+                logger.error("Unexpected response from paginated search URL: {}".format(page_url))
+                self._note_run_stop(MonitoredLinkRun.StopReason.NO_RESPONSE)
+                return
+
+            if self.link_run is not None:
+                self.link_run.pages_crawled += 1
+            logger.info(
+                "Paginated search page {} of {} ({} galleries in total).".format(
+                    json_decoded.get("number", current_page),
+                    json_decoded.get("num_pages", "?"),
+                    json_decoded.get("count", "?"),
+                )
+            )
+
+            yield self._gallery_data_from_api_dicts(json_decoded["galleries"])
+
+            if not json_decoded.get("has_next"):
+                logger.info("Got to last page: {}.".format(current_page))
+                self._note_run_stop(MonitoredLinkRun.StopReason.END_OF_RESULTS)
+                return
+            if self.own_settings.stop_page_number is not None and current_page >= self.own_settings.stop_page_number:
+                logger.info(
+                    "Got to stop page number: {}, "
+                    "ending (setting: provider.stop_page_number).".format(self.own_settings.stop_page_number)
+                )
+                self._note_run_stop(MonitoredLinkRun.StopReason.STOP_PAGE)
+                return
+            current_page += 1
+
     def crawl_urls(
         self,
         urls: list[str],
@@ -391,28 +469,23 @@ class Parser(BaseParser):
 
         for url in urls:
 
-            galleries_gids = []
-
-            dict_list = []
             request_dict = construct_request_dict(self.settings, self.own_settings)
-            total_galleries_filtered: list[ChaikaGalleryData] = []
+            pages: Iterable[list[ChaikaGalleryData]]
 
             if "/archive/" in url or "/gallery/" in url:
                 api_dicts = self.fetch_gallery_dicts_from_link(url, request_dict)
                 if api_dicts is None:
                     continue
-                dict_list.extend(api_dicts)
+                pages = [self._gallery_data_from_api_dicts(api_dicts)]
             elif "/es-gallery-json/" in url:
                 parse_results = self.crawl_elastic_json_paginated(url)
                 if parse_results:
-                    galleries_gids.extend([x.gid for x in parse_results])
-                    total_galleries_filtered.extend(parse_results)
-
                     logger.info(
-                        "Provided JSON URL for provider ({}), found {} links".format(
-                            self.name, len(total_galleries_filtered)
-                        )
+                        "Provided JSON URL for provider ({}), found {} links".format(self.name, len(parse_results))
                     )
+                pages = [parse_results]
+            elif self._is_paginated_api_search(url):
+                pages = self._api_search_pages(url)
             else:
                 response = self.web_request_function(
                     url,
@@ -430,6 +503,7 @@ class Parser(BaseParser):
                     logger.error("Could not parse response to JSON: {}".format(response.text))
                     continue
 
+                dict_list = []
                 if isinstance(json_decoded, dict):
                     if "galleries" in json_decoded:
                         dict_list = json_decoded["galleries"]
@@ -437,128 +511,15 @@ class Parser(BaseParser):
                         dict_list.append(json_decoded)
                 elif isinstance(json_decoded, list):
                     dict_list = json_decoded
+                pages = [self._gallery_data_from_api_dicts(dict_list)]
 
-            found_galleries = set()
             gallery_wanted_lists: dict[str, list["WantedGallery"]] = preselected_wanted_matches or defaultdict(list)
-
-            for gal_dict in dict_list:
-                if "result" in gal_dict:
-                    continue
-                galleries_gids.append(gal_dict["gid"])
-                gal_dict["posted"] = datetime.fromtimestamp(int(gal_dict["posted"]), timezone.utc)
-                gallery_data = ChaikaGalleryData(**gal_dict)
-                total_galleries_filtered.append(gallery_data)
-
-            in_database_count = 0
-            for galleries_gid_group in list(chunks(galleries_gids, 900)):
-                for found_gallery in Gallery.objects.filter(gid__in=galleries_gid_group):
-                    in_database_count += 1
-                    discard_approved, discard_message = self.discard_gallery_by_internal_checks(
-                        gallery=found_gallery, link=found_gallery.get_link()
-                    )
-
-                    if discard_approved:
-                        if not self.settings.silent_processing:
-                            logger.info("{} Real GID: {}".format(discard_message, found_gallery.gid))
-                        found_galleries.add(found_gallery.gid)
-
             gallery_data_list: list[ChaikaGalleryData] = []
 
-            logger.info("Already found galleries: {}".format(len(found_galleries)))
-
-            evaluated_count = 0
-            banned_count = 0
-            accepted_count = 0
-            for count, gallery in enumerate(total_galleries_filtered, start=1):
-
-                if gallery.gid in found_galleries:
-                    continue
-                evaluated_count += 1
-
-                banned_result, banned_reasons = self.general_utils.discard_by_gallery_data(
-                    gallery.tags, gallery.uploader, gallery_data=gallery
+            for page_galleries in pages:
+                gallery_data_list.extend(
+                    self._process_crawled_galleries(page_galleries, wanted_filters, wanted_only, gallery_wanted_lists)
                 )
-
-                if banned_result:
-                    banned_count += 1
-                    if self.gallery_callback:
-                        self.gallery_callback(None, gallery.link, "banned_data")
-
-                    if not self.settings.silent_processing:
-                        logger.info(
-                            "Skipping gallery link {}, discarded reasons: {}".format(gallery.title, banned_reasons)
-                        )
-                    continue
-
-                if wanted_filters:
-                    self.compare_gallery_with_wanted_filters(
-                        gallery, gallery.link, wanted_filters, gallery_wanted_lists
-                    )
-
-                    if wanted_only and not gallery_wanted_lists[gallery.gid]:
-                        continue
-
-                accepted_count += 1
-                logger.info(
-                    "Gallery {} of {}: Gallery {} (Real GID: {}) will be processed.".format(
-                        count, len(total_galleries_filtered), gallery.title, gallery.gid
-                    )
-                )
-
-                if self.settings.add_as_deleted:
-                    gallery.status = Gallery.StatusChoices.DELETED
-                    gallery.public = False
-                    gallery.dl_type = "info"
-                    if self.settings.gallery_reason:
-                        gallery.reason = self.settings.gallery_reason
-
-                # We predownload the thumbnail for not wanted to avoid adding
-                # too much code to parsers to deal with an existing Gallery
-                if not wanted_only:
-
-                    if gallery.thumbnail:
-                        original_thumbnail_url = gallery.thumbnail_url
-                        chaika_thumbnail_url = gallery.thumbnail
-
-                        gallery.thumbnail_url = ""
-                        gallery.thumbnail = ""
-
-                        gallery_obj = Gallery.objects.update_or_create_from_values(gallery)
-
-                        gallery_obj.thumbnail_url = chaika_thumbnail_url
-
-                        gallery_obj.fetch_thumbnail(force_provider=self.name)
-
-                        gallery_obj.thumbnail_url = original_thumbnail_url
-
-                        gallery_obj.save()
-                    else:
-                        gallery_obj = Gallery.objects.update_or_create_from_values(gallery)
-
-                    if self.settings.add_as_deleted:
-                        # Already created with all its metadata, there's nothing left for the downloaders to do.
-                        self.notify_gallery(gallery_obj, gallery.link, "success")
-                        continue
-
-                if wanted_only:
-                    gallery_data_list.append(gallery)
-                else:
-                    # we don't force providers if the link already has an own archive to download
-                    if gallery.archives:
-                        archive_galleries: list[GalleryData] = []
-                        for archive in gallery.archives:
-                            archive_gallery = copy.copy(gallery)
-                            archive_gallery.temp_archive = archive
-                            archive_galleries.append(archive_gallery)
-                        self.pass_gallery_data_to_downloaders(archive_galleries, gallery_wanted_lists)
-
-            if self.link_run is not None:
-                # Chaika already returns the metadata, every gallery not discarded by the database check is evaluated.
-                self.link_run.links_to_process += len(total_galleries_filtered)
-                self.link_run.links_in_database += in_database_count
-                self.link_run.links_evaluated += evaluated_count
-                self.link_run.links_banned += banned_count
-                self.link_run.links_accepted += accepted_count
 
             if wanted_only:
 
@@ -579,6 +540,141 @@ class Parser(BaseParser):
 
                 if self.settings.workers.web_queue:
                     self.settings.workers.web_queue.enqueue_args_list(gallery_links, override_options=self.settings)
+
+    def _process_crawled_galleries(
+        self,
+        total_galleries_filtered: list[ChaikaGalleryData],
+        wanted_filters,
+        wanted_only: bool,
+        gallery_wanted_lists: dict[str, list["WantedGallery"]],
+    ) -> list[ChaikaGalleryData]:
+        """Create the galleries read from chaika that aren't in the database, and pass their archives to the
+        downloaders. Returns the galleries to enqueue by their own link, when wanted_only."""
+
+        # (provider, gid): galleries from several real providers could share a gid.
+        gids_by_provider: dict[str, list[str]] = defaultdict(list)
+        for gallery in total_galleries_filtered:
+            gids_by_provider[gallery.provider].append(gallery.gid)
+
+        found_galleries: set[tuple[str, str]] = set()
+        in_database_count = 0
+        for provider, provider_gids in gids_by_provider.items():
+            for galleries_gid_group in list(chunks(provider_gids, 900)):
+                for found_gallery in Gallery.objects.filter(provider=provider, gid__in=galleries_gid_group):
+                    in_database_count += 1
+                    discard_approved, discard_message = self.discard_gallery_by_internal_checks(
+                        gallery=found_gallery, link=found_gallery.get_link()
+                    )
+
+                    if discard_approved:
+                        if not self.settings.silent_processing:
+                            logger.info("{} Real GID: {}".format(discard_message, found_gallery.gid))
+                        found_galleries.add((found_gallery.provider, found_gallery.gid))
+
+        gallery_data_list: list[ChaikaGalleryData] = []
+
+        logger.info("Already found galleries: {}".format(len(found_galleries)))
+
+        evaluated_count = 0
+        banned_count = 0
+        accepted_count = 0
+        for count, gallery in enumerate(total_galleries_filtered, start=1):
+
+            if (gallery.provider, gallery.gid) in found_galleries:
+                continue
+            evaluated_count += 1
+
+            banned_result, banned_reasons = self.general_utils.discard_by_gallery_data(
+                gallery.tags, gallery.uploader, gallery_data=gallery
+            )
+
+            if banned_result:
+                banned_count += 1
+                if self.gallery_callback:
+                    self.gallery_callback(None, gallery.link, "banned_data")
+
+                if not self.settings.silent_processing:
+                    logger.info("Skipping gallery link {}, discarded reasons: {}".format(gallery.title, banned_reasons))
+                continue
+
+            if wanted_filters:
+                self.compare_gallery_with_wanted_filters(gallery, gallery.link, wanted_filters, gallery_wanted_lists)
+
+                if wanted_only and not gallery_wanted_lists[gallery.gid]:
+                    continue
+
+            accepted_count += 1
+            logger.info(
+                "Gallery {} of {}: Gallery {} (Real GID: {}) will be processed.".format(
+                    count, len(total_galleries_filtered), gallery.title, gallery.gid
+                )
+            )
+
+            if not self.own_settings.keep_source_status:
+                # Created with the default status (normal), not the one in the crawled instance.
+                gallery.status = None
+
+            if self.settings.add_as_deleted:
+                gallery.status = Gallery.StatusChoices.DELETED
+                gallery.public = False
+                gallery.dl_type = "info"
+                if self.settings.gallery_reason:
+                    gallery.reason = self.settings.gallery_reason
+
+            # We predownload the thumbnail for not wanted to avoid adding
+            # too much code to parsers to deal with an existing Gallery
+            if not wanted_only:
+
+                if gallery.thumbnail:
+                    original_thumbnail_url = gallery.thumbnail_url
+                    chaika_thumbnail_url = gallery.thumbnail
+
+                    gallery.thumbnail_url = ""
+                    gallery.thumbnail = ""
+
+                    gallery_obj = Gallery.objects.update_or_create_from_values(gallery)
+
+                    gallery_obj.thumbnail_url = chaika_thumbnail_url
+
+                    gallery_obj.fetch_thumbnail(force_provider=self.name)
+
+                    gallery_obj.thumbnail_url = original_thumbnail_url
+
+                    gallery_obj.save()
+                else:
+                    gallery_obj = Gallery.objects.update_or_create_from_values(gallery)
+
+                # Already created with all its metadata, there's nothing left for the downloaders to do: added as
+                # deleted, deleted in the crawled instance (with keep_source_status), or metadata only.
+                if (
+                    self.settings.add_as_deleted
+                    or gallery.status == Gallery.StatusChoices.DELETED
+                    or self.own_settings.metadata_only
+                ):
+                    self.notify_gallery(gallery_obj, gallery.link, "success")
+                    continue
+
+            if wanted_only:
+                gallery_data_list.append(gallery)
+            else:
+                # we don't force providers if the link already has an own archive to download
+                if gallery.archives:
+                    archive_galleries: list[GalleryData] = []
+                    for archive in gallery.archives:
+                        archive_gallery = copy.copy(gallery)
+                        archive_gallery.temp_archive = archive
+                        archive_galleries.append(archive_gallery)
+                    self.pass_gallery_data_to_downloaders(archive_galleries, gallery_wanted_lists)
+
+        if self.link_run is not None:
+            # Chaika already returns the metadata, every gallery not discarded by the database check is evaluated.
+            self.link_run.links_to_process += len(total_galleries_filtered)
+            self.link_run.links_in_database += in_database_count
+            self.link_run.links_evaluated += evaluated_count
+            self.link_run.links_banned += banned_count
+            self.link_run.links_accepted += accepted_count
+
+        return gallery_data_list
 
 
 API = (Parser,)

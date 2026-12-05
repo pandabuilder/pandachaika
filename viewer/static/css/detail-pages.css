@@ -392,8 +392,166 @@ html.hide-regular-viewer #regular-viewer-container { display: none; }
 
 /* --- Modals and popovers --- */
 #popup .modal-content { background: var(--pg-bg-card) !important; color: var(--pg-text-primary) !important; border: 1px solid var(--pg-border); }
+#popup .modal-header { background: var(--pg-bg-card-header); border-color: var(--pg-border); }
 #popup .modal-footer { border-color: var(--pg-border); }
 #popup .form-control { background: var(--pg-bg-darkest); color: var(--pg-text-primary); border-color: var(--pg-border); }
+
+/* --- Delete archive modal / standalone view --- */
+.da-summary {
+  background: var(--pg-bg-inset);
+  border: 1px solid var(--pg-border-subtle);
+  border-radius: 6px;
+  padding: 0.65rem 0.85rem;
+}
+.da-summary-title {
+  font-weight: 600;
+  color: var(--pg-text-primary);
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.da-summary-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin-top: 0.3rem;
+  font-size: 0.8rem;
+  color: var(--pg-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.da-summary-meta a {
+  color: var(--pg-accent-blue);
+  overflow-wrap: anywhere;
+}
+.da-path {
+  display: block;
+  margin-top: 0.45rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 4px;
+  background: var(--pg-bg-darkest);
+  border: 1px solid var(--pg-border-subtle);
+  color: #90caf9;
+  font-size: 0.78rem;
+  word-break: break-all;
+}
+.da-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.da-preset-btn {
+  --bs-btn-color: var(--pg-text-primary);
+  --bs-btn-bg: var(--pg-bg-inset);
+  --bs-btn-border-color: var(--pg-border);
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-hover-bg: #003a78;
+  --bs-btn-hover-border-color: var(--pg-accent-blue);
+  --bs-btn-active-color: #ffffff;
+  --bs-btn-active-bg: #1b5cad;
+  --bs-btn-active-border-color: var(--pg-accent-blue);
+  --bs-btn-disabled-color: var(--pg-text-dim);
+  --bs-btn-disabled-bg: transparent;
+  --bs-btn-disabled-border-color: var(--pg-border-subtle);
+  font-size: 0.82rem;
+}
+.da-preset-btn.active {
+  color: #ffffff;
+  background-color: #1b5cad;
+  border-color: var(--pg-accent-blue);
+}
+.da-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.da-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+  background: var(--pg-bg-inset);
+  border: 1px solid var(--pg-border-subtle);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.da-option:hover {
+  background: var(--pg-bg-hover);
+  border-color: var(--pg-border);
+}
+.da-option .form-check-input {
+  flex-shrink: 0;
+  margin-top: 0.2rem;
+  background-color: var(--pg-bg-darkest);
+  border-color: var(--pg-border);
+  cursor: pointer;
+}
+.da-option .form-check-input:checked {
+  background-color: #1b5cad;
+  border-color: var(--pg-accent-blue);
+}
+.da-option.da-option-danger .form-check-input:checked {
+  background-color: #b02a37;
+  border-color: #f86c7d;
+}
+.da-option.da-option-warning .form-check-input:checked {
+  background-color: #b8860b;
+  border-color: #ffc107;
+}
+.da-option:has(.form-check-input:checked) {
+  background: var(--pg-bg-selected);
+  border-color: var(--pg-accent-blue);
+}
+.da-option.da-option-danger:has(.form-check-input:checked) {
+  background: rgba(139, 26, 43, 0.28);
+  border-color: #f86c7d;
+}
+.da-option.da-option-warning:has(.form-check-input:checked) {
+  background: rgba(255, 193, 7, 0.1);
+  border-color: rgba(255, 193, 7, 0.55);
+}
+.da-option-body {
+  min-width: 0;
+  flex: 1;
+}
+.da-option-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--pg-text-primary);
+  line-height: 1.3;
+}
+.da-option-desc {
+  margin-top: 0.15rem;
+  font-size: 0.78rem;
+  color: var(--pg-text-secondary);
+  line-height: 1.35;
+}
+.da-badge-warning {
+  background: rgba(255, 193, 7, 0.14);
+  color: #ffd666;
+  border: 1px solid rgba(255, 193, 7, 0.35);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.da-badge-danger {
+  background: rgba(248, 108, 125, 0.16);
+  color: #ff9aa8;
+  border: 1px solid rgba(248, 108, 125, 0.4);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.da-badge-source {
+  background: rgba(54, 176, 249, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(54, 176, 249, 0.35);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
 .popover {
   --bs-popover-bg: var(--pg-bg-card);
   --bs-popover-border-color: var(--pg-border);

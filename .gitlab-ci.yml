@@ -19,6 +19,11 @@ workflow:
   rules:
     # Manually started, scheduled, API-triggered and downstream pipelines always run.
     - if: $CI_PIPELINE_SOURCE =~ /^(web|schedule|api|trigger|pipeline|parent_pipeline)$/
+    # A CHANGELOG-only push to the default branch can be a release, which the `release` job tags.
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths:
+          - CHANGELOG.md
     - changes:
         paths:
           - "*/**/*"
@@ -122,6 +127,48 @@ deploy-prod:
       -o StrictHostKeyChecking=yes
       -o UserKnownHostsFile=~/.ssh/known_hosts
       "$PROD_DEPLOY_TARGET"
+  tags:
+    - django
+    - panda
+
+# Creates the `vX.Y.Z` tag and GitLab release for the most recent released version in CHANGELOG.md (see
+# `.ci/changelog-release.sh`), with that version's section as release notes, once the tests pass. A CHANGELOG change
+# that only adds to `[Unreleased]` finds the release already there and does nothing. GitHub's release.yml does the
+# same with the same script, so both tags point to the same commit.
+release:
+  stage: deploy
+  image: alpine:3
+  dependencies: []
+  resource_group: release
+  variables:
+    # Full history, to find the commit that added the version heading.
+    GIT_DEPTH: "0"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths:
+          - CHANGELOG.md
+  before_script:
+    - apk add --no-cache curl git jq
+    - if [ -n "${INTERNAL_CA_CERT:-}" ]; then cat "$INTERNAL_CA_CERT" >> /etc/ssl/certs/ca-certificates.crt; fi
+  script:
+    - |
+      version=$(sh .ci/changelog-release.sh version)
+      tag="v${version}"
+      api="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases"
+      status=$(curl -sS -o /dev/null -w '%{http_code}' -H "JOB-TOKEN: ${CI_JOB_TOKEN}" "${api}/$(printf %s "$tag" | jq -sRr @uri)")
+      case "$status" in
+        200) echo "Release ${tag} already exists"; exit 0 ;;
+        404) ;;
+        *) echo "Could not check whether release ${tag} exists (HTTP ${status})"; exit 1 ;;
+      esac
+      sha=$(sh .ci/changelog-release.sh commit)
+      sh .ci/changelog-release.sh notes > release-notes.md
+      # `ref` creates the tag at the release commit; if the tag already exists (pushed from GitHub), it is used as is.
+      jq -n --arg tag "$tag" --arg ref "$sha" --rawfile notes release-notes.md \
+        '{tag_name: $tag, ref: $ref, name: $tag, description: $notes}' |
+        curl -sS --fail-with-body -o /dev/null -H "JOB-TOKEN: ${CI_JOB_TOKEN}" -H 'Content-Type: application/json' --data @- "$api"
+      echo "Created release ${tag} at ${sha}"
   tags:
     - django
     - panda

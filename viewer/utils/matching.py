@@ -193,11 +193,14 @@ def match_gallery_group_internal(
     string_attributes_to_match: Iterable[str] = ("title", ),
 ) -> None:
 
+    provider_list = tuple(providers)
+    string_attributes = tuple(string_attributes_to_match)
+
     galleries_per_provider: dict[str, QuerySet[Gallery]] = {}
     galleries_attribute_id_type_per_provider: dict[str, list[tuple[str, str, str]]] = {}
 
-    if providers:
-        for provider in providers:
+    if provider_list:
+        for provider in provider_list:
             galleries_per_provider[provider] = Gallery.objects.eligible_for_use(provider__contains=provider)
     else:
         galleries_per_provider["all"] = Gallery.objects.eligible_for_use()
@@ -205,15 +208,15 @@ def match_gallery_group_internal(
     for provider, galleries in galleries_per_provider.items():
         galleries_attribute_id_type_per_provider[provider] = list()
         for gallery in galleries:
-            if gallery.title and "title" in string_attributes_to_match:
+            if gallery.title and "title" in string_attributes:
                 galleries_attribute_id_type_per_provider[provider].append(
                     (replace_illegal_name(gallery.title), str(gallery.pk), "title")
                 )
-            if gallery.title_jpn and "title" in string_attributes_to_match:
+            if gallery.title_jpn and "title" in string_attributes:
                 galleries_attribute_id_type_per_provider[provider].append(
                     (replace_illegal_name(gallery.title_jpn), str(gallery.pk), "title")
                 )
-            if gallery.comment and "comment" in string_attributes_to_match:
+            if gallery.comment and "comment" in string_attributes:
                 galleries_attribute_id_type_per_provider[provider].append(
                     (replace_illegal_name(gallery.comment), str(gallery.pk), "comment")
                 )
@@ -227,7 +230,7 @@ def match_gallery_group_internal(
 
         for provider, galleries_attribute_id_type in galleries_attribute_id_type_per_provider.items():
 
-            for attribute_match in string_attributes_to_match:
+            for attribute_match in string_attributes:
                 adj_attribute = get_title_from_path(getattr(first_gallery, attribute_match))
 
                 if adj_attribute:
@@ -258,8 +261,8 @@ def match_gallery_group_internal(
                         )
 
         if match_by_filesize and first_gallery.filesize is not None and first_gallery.filesize > 0:
-            if providers:
-                galleries_same_size = Gallery.objects.filter(filesize=first_gallery.filesize, provider__in=providers).exclude(pk=first_gallery.pk)
+            if provider_list:
+                galleries_same_size = Gallery.objects.filter(filesize=first_gallery.filesize, provider__in=provider_list).exclude(pk=first_gallery.pk)
             else:
                 galleries_same_size = Gallery.objects.filter(filesize=first_gallery.filesize).exclude(pk=first_gallery.pk)
             if galleries_same_size.exists():
@@ -301,7 +304,7 @@ def match_gallery_group_internal(
                         if not gallery_object:
                             continue
 
-                        if providers and gallery_object and gallery_object.provider not in providers:
+                        if provider_list and gallery_object and gallery_object.provider not in provider_list:
                             continue
 
                         GalleryGroupPossibleMatches.objects.update_or_create(

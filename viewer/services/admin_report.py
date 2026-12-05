@@ -356,7 +356,7 @@ def _logs_section(options: ReportOptions, crawler_settings: Any) -> dict[str, An
     logs = StatusLog.objects.filter(_in_window("create_datetime", options), level__gte=options.min_log_level)
 
     by_level = {
-        logging.getLevelName(row["key"]): row["count"]
+        logging.getLevelName(int(row["key"])): row["count"]
         for row in _count_by(logs, "level")
     }
 
@@ -374,7 +374,7 @@ def _logs_section(options: ReportOptions, crawler_settings: Any) -> dict[str, An
         if group is None:
             groups[key] = {
                 "logger_name": row["logger_name"],
-                "level": logging.getLevelName(row["level"]),
+                "level": logging.getLevelName(int(row["level"])),
                 "level_number": row["level"],
                 "message": _first_line(row["msg"]),
                 "count": row["count"],

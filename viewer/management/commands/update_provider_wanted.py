@@ -59,7 +59,7 @@ class Command(BaseCommand):
         if options["wanted_providers"]:
             providers = Provider.objects.filter(slug__in=options["wanted_providers"])
         else:
-            providers = []
+            providers = Provider.objects.none()
 
         artists = []
 

@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 import contextvars
 from datetime import datetime, timezone
@@ -476,7 +476,7 @@ class ElasticsearchIndexService:
         *,
         chunk_size: int = DEFAULT_BULK_CHUNK_SIZE,
         refresh: bool | str | None = None,
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Collect ES index/delete operations inside this block and flush them via bulk API on commit.
 
         Nested blocks join the outermost batch. Operations inside rolled-back transactions/savepoints

@@ -313,7 +313,15 @@ Recommended for web interfaces and large queries. Supports standard pagination:
   - `gsp`: (flag) Triggers paginated search.
   - `page`: (integer, default `1`) Current page number.
   - `count`: (integer, default `48`) Items per page. Allowed values: `24`, `48`, `100`, `200`, `300`.
+  - `include_deleted`: (boolean, authenticated only) Also return deleted galleries. Also accepted by `gs`.
   - Additional filters from [Gallery Search Filter Parameters](#gallery-search-filter-parameters).
+
+Authenticated requests also get each gallery's `status` (`1` normal, `5` deleted), in `gs`, `gsp` and `gd`.
+
+To copy every gallery of an instance to another one, the other instance crawls (chaika provider, with
+`providers.chaika.general.url` set to this instance and `metadata_only: true`) a search sorted by creation date; the
+chaika provider reads every page:
+`https://example.chaika.moe/api/?gsp=&sort=create_date&asc_desc=asc&count=300&include_deleted=1`
 
 #### Example Request
 ```bash

@@ -140,8 +140,16 @@
           <label class="btn btn-outline-secondary" for="f-hidden" title="The archive's gallery is hidden">Hidden gallery</label>
           <input id="f-expunged" class="btn-check" type="checkbox" name="expunged" value="1" autocomplete="off"{% if fg.expunged == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-expunged" title="The archive's gallery is expunged">Expunged gallery</label>
+          <input id="f-gallery-deleted" class="btn-check" type="checkbox" name="gallery_deleted" value="1" autocomplete="off"{% if fg.gallery_deleted == '1' %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="f-gallery-deleted" title="The archive's gallery is marked as deleted (with Denied gallery: either status)">Deleted gallery</label>
+          <input id="f-gallery-denied" class="btn-check" type="checkbox" name="gallery_denied" value="1" autocomplete="off"{% if fg.gallery_denied == '1' %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="f-gallery-denied" title="The archive's gallery is marked as denied (with Deleted gallery: either status)">Denied gallery</label>
+          <input id="f-has-child" class="btn-check" type="checkbox" name="gallery-has-child" value="1" autocomplete="off"{% if "gallery-has-child" in fg %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="f-has-child" title="The archive's gallery is part of a chain and isn't its most current version: a newer version of it is known">Newer version</label>
           <input id="f-downloading" class="btn-check" type="checkbox" name="downloading" value="1" autocomplete="off"{% if fg.downloading == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-downloading" title="No CRC32 yet">Downloading</label>
+          <input id="f-not-downloading" class="btn-check" type="checkbox" name="not_downloading" value="1" autocomplete="off"{% if fg.not_downloading == '1' %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="f-not-downloading" title="Has a CRC32 (download finished)">Not downloading</label>
           <input id="f-extracted" class="btn-check" type="checkbox" name="extracted" value="1" autocomplete="off"{% if fg.extracted == '1' %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-extracted">Extracted</label>
           <input id="f-favorites" class="btn-check" type="checkbox" name="only_favorites" value="1" autocomplete="off"{% if fg.only_favorites == '1' %} checked{% endif %}>
@@ -340,6 +348,9 @@
                     {% endif %}
                     {% if archive.gallery and archive.gallery.hidden %}<span class="badge bg-dark border border-secondary" title="The gallery is hidden">Hidden</span>{% endif %}
                     {% if archive.gallery and archive.gallery.expunged %}<span class="badge bg-danger" title="The gallery is expunged">Expunged</span>{% endif %}
+                    {% if archive.gallery and archive.gallery.is_deleted %}<span class="badge bg-danger" title="The gallery is marked as deleted">Gallery deleted</span>
+                    {% elif archive.gallery and archive.gallery.is_denied %}<span class="badge bg-warning text-dark" title="The gallery is marked as denied">Gallery denied</span>{% endif %}
+                    {% if archive.gallery_has_newer_version %}<a class="badge bg-warning text-dark text-decoration-none" href="{% url 'viewer:gallery' archive.gallery.pk %}" title="A newer version of the gallery is known: see Galleries in Chain on the gallery page">Newer version</a>{% endif %}
                     {% if archive.extracted %}<span class="badge bg-info text-dark">Extracted</span>{% endif %}
                     {% if not archive.crc32 %}<span class="badge bg-warning text-dark" title="No CRC32 yet">Downloading</span>{% endif %}
                     {% if archive.binned %}<span class="badge bg-danger" title="In the Recycle Bin">Recycled</span>{% endif %}
@@ -424,6 +435,11 @@
           {% if perms.viewer.mark_similar_archive %}
             <button type="submit" name="mark_similar" class="btn btn-sm btn-outline-info" data-dm-needs-selection disabled title="Create marks pointing to similar archives">
               <i class="fas fa-clone me-1"></i>Mark similar
+            </button>
+          {% endif %}
+          {% if perms.viewer.publish_archive %}
+            <button type="submit" name="fill_image_data" class="btn btn-sm btn-outline-info" data-dm-needs-selection disabled title="Calculate only the missing image data: SHA1, size, dimensions, format, mode (and pHash if auto_phash_images is on)">
+              <i class="fas fa-fill-drip me-1"></i>Fill image data
             </button>
           {% endif %}
           {% if perms.viewer.expand_archive %}

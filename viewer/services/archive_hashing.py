@@ -201,20 +201,7 @@ class ArchiveHashingService:
                 ItemProperties.objects.bulk_update(props_to_update, ["value"])
 
         if process_archive_statistics and archive_stats_calc is not None and archive_statistics is not None:
-            archive_statistics.filesize_average = archive_stats_calc.mean("filesize")
-            archive_statistics.height_average = archive_stats_calc.mean("height")
-            archive_statistics.width_average = archive_stats_calc.mean("width")
-            archive_statistics.height_mode = archive_stats_calc.mode("height")
-            archive_statistics.width_mode = archive_stats_calc.mode("width")
-            archive_statistics.height_stddev = archive_stats_calc.stddev("height")
-            archive_statistics.width_stddev = archive_stats_calc.stddev("width")
-            archive_statistics.is_horizontal_mode = archive_stats_calc.mode("is_horizontal") or False
-            archive_statistics.image_mode_mode = archive_stats_calc.mode("image_mode")
-            archive_statistics.file_type_mode = archive_stats_calc.mode("file_type")
-            archive_statistics.file_type_match = archive_stats_calc.eq_to_value(
-                "file_type", archive_statistics.file_type_mode
-            )
-            archive_statistics.save()
+            cls._save_archive_statistics(archive_statistics, archive_stats_calc)
 
         if process_other_data and archive.archivefileentry_set.exists():
             for file_entry in archive.archivefileentry_set.all():
@@ -224,6 +211,183 @@ class ArchiveHashingService:
 
         my_zip.close()
         return True
+
+    @staticmethod
+    def _save_archive_statistics(archive_statistics: typing.Any, calc: ArchiveStatisticsCalculator) -> None:
+        archive_statistics.filesize_average = calc.mean("filesize")
+        archive_statistics.height_average = calc.mean("height")
+        archive_statistics.width_average = calc.mean("width")
+        archive_statistics.height_mode = calc.mode("height")
+        archive_statistics.width_mode = calc.mode("width")
+        archive_statistics.height_stddev = calc.stddev("height")
+        archive_statistics.width_stddev = calc.stddev("width")
+        archive_statistics.is_horizontal_mode = calc.mode("is_horizontal") or False
+        archive_statistics.image_mode_mode = calc.mode("image_mode")
+        archive_statistics.file_type_mode = calc.mode("file_type")
+        archive_statistics.file_type_match = calc.eq_to_value("file_type", archive_statistics.file_type_mode)
+        archive_statistics.save()
+
+    @staticmethod
+    def image_missing_fields(image: typing.Any) -> list[str]:
+        """Names of the file data fields that aren't set on the image."""
+        missing = [
+            field
+            for field in ("sha1", "image_format", "image_mode", "image_name")
+            if not getattr(image, field)
+        ]
+        missing.extend(
+            field
+            for field in ("image_size", "original_width", "original_height")
+            if getattr(image, field) is None
+        )
+        return missing
+
+    @classmethod
+    def fill_missing_image_data(cls, archive: "Archive", compute_phash: bool | None = None) -> dict[str, int] | None:
+        """Calculate only the image data that is missing: SHA1, size, dimensions, format, mode, name, and pHash.
+
+        pHash is only calculated when ``compute_phash`` is true, which defaults to the ``auto_phash_images``
+        setting. Images that already have all their data aren't read from the zip. Returns the number of images
+        updated and pHashes added, or None when the archive has no file.
+        """
+        if not archive.zipped.name or not os.path.isfile(archive.zipped.path):
+            return None
+
+        from viewer.models import ArchiveStatistics, Image, ItemProperties
+
+        if compute_phash is None:
+            compute_phash = bool(settings.CRAWLER_SETTINGS.auto_phash_images)
+
+        image_type = ContentType.objects.get_for_model(Image)
+        images = list(archive.image_set.all().order_by("archive_position"))
+        has_phash: set[int] = set()
+        if compute_phash and images:
+            has_phash = set(
+                ItemProperties.objects.filter(
+                    content_type=image_type,
+                    object_id__in=[image.pk for image in images],
+                    tag="hash-compare",
+                    name="phash",
+                ).values_list("object_id", flat=True)
+            )
+
+        missing_by_pk = {image.pk: cls.image_missing_fields(image) for image in images}
+        needs_phash = {image.pk for image in images if compute_phash and image.pk not in has_phash}
+        has_statistics = ArchiveStatistics.objects.filter(archive=archive).exists()
+        result = {"images": 0, "phash": 0}
+
+        if not images or (not needs_phash and not any(missing_by_pk.values()) and has_statistics):
+            return result
+
+        activity_cb = getattr(archive, "_activity_callback", None)
+        try:
+            my_zip = zipfile.ZipFile(archive.zipped.path, "r")
+        except (zipfile.BadZipFile, NotImplementedError, zlib.error, OSError) as e:
+            logger.error("Error opening zipfile for archive: %s on file: %s: %s", archive, archive.zipped.path, e)
+            return None
+
+        images_to_update: list[Image] = []
+        phash_tasks: list[tuple[str, str, str | None]] = []
+        phash_task_images: list[Image] = []
+        archive_stats_calc = ArchiveStatisticsCalculator()
+
+        with my_zip:
+            filtered_files = get_images_from_zip(my_zip)
+            for (image_filename, nested_zip_filename, _), image in zip(filtered_files, images):
+                if callable(activity_cb):
+                    activity_cb()
+
+                if image.pk in needs_phash:
+                    phash_tasks.append((archive.zipped.path, image_filename, nested_zip_filename))
+                    phash_task_images.append(image)
+
+                missing = missing_by_pk.get(image.pk) or []
+                if missing:
+                    try:
+                        cls._fill_image_fields(my_zip, image, image_filename, nested_zip_filename, missing)
+                        images_to_update.append(image)
+                    except (zipfile.BadZipFile, NotImplementedError, zlib.error, OSError, KeyError) as e:
+                        logger.error(
+                            "Error reading image %s from archive: %s on file: %s: %s",
+                            image_filename,
+                            archive,
+                            archive.zipped.path,
+                            e,
+                        )
+
+                archive_stats_calc.set_values(
+                    filesize=image.image_size,
+                    height=image.original_height,
+                    width=image.original_width,
+                    image_mode=image.image_mode,
+                    is_horizontal=image.image_width / image.image_height > 1
+                    if image.image_width and image.image_height
+                    else False,
+                    file_type=os.path.splitext(image_filename)[1],
+                )
+
+        if images_to_update:
+            Image.objects.bulk_update(
+                images_to_update,
+                ["sha1", "image_size", "original_height", "original_width", "image_format", "image_mode", "image_name"],
+            )
+            result["images"] = len(images_to_update)
+
+        if phash_tasks:
+            from core.base.process_pool import calculate_phash_for_zip_members_in_pool
+
+            phash_results = calculate_phash_for_zip_members_in_pool(phash_tasks)
+            props_to_create = [
+                ItemProperties(
+                    content_type=image_type,
+                    object_id=image.pk,
+                    tag="hash-compare",
+                    name="phash",
+                    value=phash_results[image_filename],
+                )
+                for (_, image_filename, _), image in zip(phash_tasks, phash_task_images)
+                if phash_results.get(image_filename)
+            ]
+            if props_to_create:
+                ItemProperties.objects.bulk_create(
+                    props_to_create,
+                    update_conflicts=True,
+                    unique_fields=["content_type", "object_id", "name"],
+                    update_fields=["value", "tag"],
+                )
+            result["phash"] = len(props_to_create)
+
+        if images_to_update or not has_statistics:
+            archive_statistics, _ = ArchiveStatistics.objects.get_or_create(archive=archive)
+            cls._save_archive_statistics(archive_statistics, archive_stats_calc)
+
+        return result
+
+    @staticmethod
+    def _fill_image_fields(
+        my_zip: zipfile.ZipFile,
+        image: typing.Any,
+        image_filename: str,
+        nested_zip_filename: str | None,
+        missing: list[str],
+    ) -> None:
+        """Read one image from the zip and set only the fields listed in ``missing``."""
+        from viewer.models import Image
+
+        if nested_zip_filename is None:
+            file_size = my_zip.getinfo(image_filename).file_size
+            data = my_zip.read(image_filename)
+        else:
+            with my_zip.open(nested_zip_filename) as current_zip:
+                with zipfile.ZipFile(io.BytesIO(current_zip.read())) as my_nested_zip:
+                    file_size = my_nested_zip.getinfo(image_filename).file_size
+                    data = my_nested_zip.read(image_filename)
+
+        calculated = Image(image_size=file_size, image_name=os.path.basename(image_filename))
+        calculated.set_attributes_from_image(io.BytesIO(data), file_size, os.path.basename(image_filename))
+        calculated.sha1 = sha1_from_file_object(io.BytesIO(data))
+        for field in missing:
+            setattr(image, field, getattr(calculated, field))
 
     @classmethod
     def hash_images_with_function(

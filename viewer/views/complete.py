@@ -375,11 +375,23 @@ class GalleryFieldAutocomplete(ListView):
         raise NotImplementedError
 
 
+class _FieldAutocompleteProtocol(typing.Protocol):
+    @staticmethod
+    def get_result_value(result: str | None) -> str: ...
+
+    @staticmethod
+    def get_result_label(result: str | None) -> str: ...
+
+    def choices_for_request(self) -> Iterable[str | None]: ...
+
+    def get_results(self, context: dict[str, Any]) -> list[dict[str, str]]: ...
+
+
 class GalleryFieldJSONAutocompleteMixin:
 
     limit_choices = 10
 
-    def get_results(self, context):
+    def get_results(self: _FieldAutocompleteProtocol, context: dict[str, Any]) -> list[dict[str, str]]:
         """Return data for the 'results' key of the response."""
         return [
             {
@@ -389,7 +401,7 @@ class GalleryFieldJSONAutocompleteMixin:
             } for result in self.choices_for_request()
         ]
 
-    def render_to_response(self, context: dict[str, Any], **response_kwargs: Any) -> HttpResponse:
+    def render_to_response(self: _FieldAutocompleteProtocol, context: dict[str, Any], **response_kwargs: Any) -> HttpResponse:
         """Return a JSON response in Select2 format."""
 
         return http.JsonResponse(
@@ -970,8 +982,8 @@ class WantedGallerySelectAutocomplete(autocomplete.AlightQuerySetView):
 class ArchiveFieldJSONAutocompleteMixin(GalleryFieldJSONAutocompleteMixin):
     """JSON (Select2 format) version of the archive field autocompletes, for the admin widgets. Drops empty values."""
 
-    def get_results(self, context):
-        return [result for result in super().get_results(context) if result["id"]]
+    def get_results(self: _FieldAutocompleteProtocol, context: dict[str, Any]) -> list[dict[str, str]]:
+        return [result for result in GalleryFieldJSONAutocompleteMixin.get_results(self, context) if result["id"]]
 
 
 class SourceJSONAutocomplete(ArchiveFieldJSONAutocompleteMixin, SourceAutocomplete):

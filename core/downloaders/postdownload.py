@@ -55,6 +55,12 @@ class FTPData:
     current_ftp_dir: str | None = None
 
 
+class TransferResult(StrEnum):
+    PROCESSED = "processed"  # Moved into media storage and run through process_downloaded_archive.
+    INCOMPLETE = "incomplete"  # Found, but the external program has not finished writing it.
+    NOT_FOUND = "not_found"  # Nothing matching in the download folder.
+
+
 class PostDownloader(object):
 
     def __init__(self, settings: "Settings", web_queue=None) -> None:
@@ -739,12 +745,6 @@ def download_kind(method_or_match_type: str | None) -> str | None:
     if method_or_match_type.startswith(HATH):
         return HATH
     return None
-
-
-class TransferResult(StrEnum):
-    PROCESSED = "processed"  # Moved into media storage and run through process_downloaded_archive.
-    INCOMPLETE = "incomplete"  # Found, but the external program has not finished writing it.
-    NOT_FOUND = "not_found"  # Nothing matching in the download folder.
 
 
 @dataclass

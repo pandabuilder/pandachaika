@@ -195,14 +195,14 @@ class DownloadTransferTest(TestCase):
 
         client = Transmission()
         client.trans = MagicMock()
-        added = MagicMock(id=7, hashString="a" * 40)
+        added = MagicMock(id=7, hash_string="a" * 40)
         added.name = "Title"
         added.get_files.return_value = []
         client.trans.add_torrent.return_value = added
         self.assertEqual(client.add_torrent(b"data"), (True, "a" * 40))
 
-        by_hash = MagicMock(id=7, hashString="a" * 40, progress=50.0)
-        legacy = MagicMock(id=3, hashString="b" * 40, progress=20.0)
+        by_hash = MagicMock(id=7, hash_string="a" * 40, progress=50.0)
+        legacy = MagicMock(id=3, hash_string="b" * 40, progress=20.0)
         client.trans.get_torrents.return_value = [by_hash, legacy]
         results = client.get_download_progress([("A" * 40, "new"), ("3", "old")])
         self.assertEqual(sorted(results), [("new", 50.0), ("old", 20.0)])

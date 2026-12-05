@@ -4299,6 +4299,15 @@
               "type": "string"
             },
             "description": "asc or desc."
+          },
+          {
+            "name": "include_deleted",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Also return deleted galleries (only normal ones otherwise), e.g. to copy every gallery to another instance. Requires authentication."
           }
         ],
         "responses": {
@@ -4749,6 +4758,15 @@
               "type": "string"
             },
             "description": "asc or desc."
+          },
+          {
+            "name": "include_deleted",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Also return deleted galleries (only normal ones otherwise), e.g. to copy every gallery to another instance. Requires authentication."
           },
           {
             "name": "page",
@@ -5904,61 +5922,6 @@
         "parameters": [
           {
             "name": "archive-group-entry-archive",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            },
-            "description": "Archive ID."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": [
-                    "object",
-                    "array"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        },
-        "security": [
-          {},
-          {
-            "bearerAuth": []
-          },
-          {
-            "sessionAuth": []
-          }
-        ],
-        "x-token-scope": "read"
-      }
-    },
-    "/api/v1/?archive-wanted-image": {
-      "get": {
-        "operationId": "get_archive_wanted_image",
-        "tags": [
-          "Wanted galleries"
-        ],
-        "summary": "Match an archive's images against wanted images",
-        "description": "Anonymous callers only see public data.",
-        "parameters": [
-          {
-            "name": "archive-wanted-image",
             "in": "query",
             "required": true,
             "schema": {

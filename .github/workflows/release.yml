@@ -1,0 +1,44 @@
+name: Create GitHub release from CHANGELOG
+
+# Creates the `vX.Y.Z` tag and GitHub release for the most recent released version in CHANGELOG.md (see
+# `.ci/changelog-release.sh`), with that version's section as release notes. A CHANGELOG change that only adds to
+# `[Unreleased]` finds the release already there and does nothing. GitLab's `release` job does the same with the same
+# script, so both tags point to the same commit.
+on:
+  push:
+    branches: ['master']
+    paths: ['CHANGELOG.md']
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          # Full history, to find the commit that added the version heading.
+          fetch-depth: 0
+      - name: Create release for the latest CHANGELOG version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sh .ci/changelog-release.sh version)
+          tag="v${version}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::notice::Release ${tag} already exists"
+            exit 0
+          fi
+          sha=$(sh .ci/changelog-release.sh commit)
+          sh .ci/changelog-release.sh notes > "$RUNNER_TEMP/notes.md"
+          flags=()
+          case "$version" in *-*) flags+=(--prerelease) ;; esac
+          # If the tag already exists (pushed from GitLab), the release uses it and `--target` is ignored.
+          gh release create "$tag" --target "$sha" --title "$tag" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
+          echo "::notice::Created release ${tag} at ${sha}"

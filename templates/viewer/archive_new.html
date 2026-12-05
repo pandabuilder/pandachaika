@@ -281,7 +281,7 @@
                   {% if mark.mark_extra %}<div class="font-monospace dm-muted">{{ mark.mark_extra }}</div>{% endif %}
                 </div>
                 <div class="dt-mark-actions">
-                  <button type="button" class="btn btn-sm btn-outline-info" data-mark-expand aria-expanded="false">Expand</button>
+                  <button type="button" class="btn btn-sm btn-outline-info d-none" data-mark-expand aria-expanded="false">Expand</button>
                   {% if perms.viewer.edit_system_marks %}
                     {% if not mark.mark_user or mark.mark_user.pk == 1 %}
                       {% if mark.is_indexed %}
@@ -399,6 +399,8 @@
               {% if perms.viewer.publish_archive %}
                 {% url 'viewer:archive-calc-imgs-sha1' archive.pk as sha1_url %}
                 {% include "viewer/include/detail_tool.html" with task=active_tasks.calc_sha1 url=sha1_url label="Calc SHA1" icon="fa-fingerprint" %}
+                {% url 'viewer:archive-fill-image-data' archive.pk as fill_data_url %}
+                {% include "viewer/include/detail_tool.html" with task=active_tasks.fill_image_data url=fill_data_url label="Fill image data" icon="fa-fill-drip" title="Calculate only the missing image data: SHA1, size, dimensions, format, mode (and pHash if auto_phash_images is on)" %}
               {% endif %}
               {% if perms.viewer.mark_similar_archive %}
                 {% url 'viewer:archive-mark-similar' archive.pk as similar_url %}
@@ -646,10 +648,11 @@
 
     document.querySelectorAll("[data-mark-expand]").forEach(function (button) {
       const body = button.closest(".dt-mark").querySelector(".dt-mark-body");
+      // The button starts hidden and is only shown when the comment overflows, so it doesn't flash on load.
       if (body.scrollHeight <= body.clientHeight) {
-        button.classList.add("d-none");
         return;
       }
+      button.classList.remove("d-none");
       button.addEventListener("click", function () {
         const expanded = body.classList.toggle("is-expanded");
         button.textContent = expanded ? "Collapse" : "Expand";

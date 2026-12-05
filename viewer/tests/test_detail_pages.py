@@ -263,6 +263,53 @@ class ArchiveDetailPageTests(DetailPagesTestCase):
             )
         self.assertNotContains(self.get("viewer:archive-new", self.plain.pk, None), "dt-kv-diff")
 
+    def test_delete_archive_modal_chaika_style(self):
+        self.client.force_login(self.admin)
+
+        # Inline modal response for archive with file & gallery
+        url = reverse("viewer:archive-delete", args=[self.expanded.pk]) + "?inline=1"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        soup = parse(response)
+        self.assertIsNotNone(soup.select_one(".modal-header"))
+        self.assertIsNotNone(soup.select_one(".modal-body"))
+        self.assertIsNotNone(soup.select_one(".modal-footer"))
+        self.assertIsNotNone(soup.select_one(".da-summary"))
+        self.assertIsNotNone(soup.select_one("#select-delete-zip"))
+        self.assertIsNotNone(soup.select_one("#select-delete-all"))
+        self.assertIsNotNone(soup.select_one("#checkbox-delete-archive"))
+        self.assertIsNotNone(soup.select_one("#checkbox-delete-file"))
+        self.assertIsNotNone(soup.select_one("#checkbox-delete-zipped"))
+        self.assertIsNotNone(soup.select_one("#checkbox-mark-gallery-deleted"))
+        self.assertIsNotNone(soup.select_one("#checkbox-mark-gallery-denied"))
+        self.assertIsNotNone(soup.select_one("#checkbox-delete-gallery"))
+        self.assertIsNotNone(soup.select_one("button[name='delete_confirm'].btn-danger"))
+        self.assertIsNone(soup.select_one(".list-group"))
+
+        # Archive without zipped file or gallery disables zip preset and hides gallery options
+        no_file = self.create_archive(zipped="", gallery=None)
+        response_no_file = self.client.get(reverse("viewer:archive-delete", args=[no_file.pk]) + "?inline=1")
+        self.assertEqual(response_no_file.status_code, 200)
+        soup_no_file = parse(response_no_file)
+        zip_preset = select(soup_no_file, "#select-delete-zip")
+        self.assertTrue(zip_preset.has_attr("disabled"))
+        self.assertIsNone(soup_no_file.select_one("#checkbox-delete-file"))
+        self.assertIsNone(soup_no_file.select_one("#checkbox-delete-zipped"))
+        self.assertIsNone(soup_no_file.select_one("#checkbox-delete-gallery"))
+
+        # Standalone page wraps the form in Chaika Deep Navy card chrome without modal-header
+        standalone = self.client.get(reverse("viewer:archive-delete", args=[self.expanded.pk]))
+        self.assertEqual(standalone.status_code, 200)
+        standalone_soup = parse(standalone)
+        self.assertIsNone(standalone_soup.select_one(".modal-header"))
+        self.assertIsNotNone(standalone_soup.select_one(".dm-page-header"))
+        self.assertIsNotNone(standalone_soup.select_one(".dm-card"))
+        self.assertIsNotNone(standalone_soup.select_one("#da-delete-form"))
+
+        # Detail page popup modal has dm-modal class
+        detail_soup = parse(self.get("viewer:archive-new", self.expanded.pk, self.admin))
+        self.assertIsNotNone(detail_soup.select_one("#popup.dm-modal"))
+
 
 class GalleryDetailPageTests(DetailPagesTestCase):
     def test_tools_do_not_depend_on_the_gallery(self):

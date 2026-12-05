@@ -168,7 +168,9 @@ def process_gallery_page(
 
     d.update(
         {
-            "gallery_chain": gallery.get_gallery_chain(),
+            "gallery_chain": gallery.get_gallery_chain().annotate(
+                active_archive_count=Count("archive", filter=Q(archive__binned=False))
+            ),
             "gallery_group": GalleryMatchGroup.objects.filter(galleries=gallery).prefetch_related("galleries").first()
         }
     )

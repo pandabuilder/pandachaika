@@ -1,0 +1,186 @@
+{% extends "viewer/base.html" %}
+{% load static %}
+{% block title %}Notifications | {{ block.super }}{% endblock %}
+{% block sidebar %}{% endblock %}
+
+{% block extra_head %}
+  {% load compress %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+  <style>
+    .nt-channel { padding: 0.75rem 1rem; border-bottom: 1px solid var(--pg-border-subtle); }
+    .nt-channel:last-child { border-bottom: 0; }
+    .nt-channel.nt-off { opacity: 0.6; }
+    .nt-icon { width: 2.2rem; height: 2.2rem; border-radius: 6px; background: var(--pg-bg-inset); border: 1px solid var(--pg-border-subtle); display: inline-flex; align-items: center; justify-content: center; color: var(--pg-accent-blue); flex-shrink: 0; }
+    .nt-name { font-weight: 600; }
+    .nt-meta { font-size: 0.8rem; color: var(--pg-text-secondary); }
+    .nt-error { font-size: 0.78rem; color: #f86c7d; }
+    .nt-badge { font-size: 0.72rem; font-weight: 600; border-radius: 999px; padding: 0.15rem 0.55rem; border: 1px solid; }
+    .nt-st-sent { color: #86efac; background: rgba(76, 217, 100, 0.14); border-color: rgba(76, 217, 100, 0.4); }
+    .nt-st-pending, .nt-st-sending { color: #7dd3fc; background: rgba(54, 176, 249, 0.14); border-color: rgba(54, 176, 249, 0.4); }
+    .nt-st-waiting { color: #fde68a; background: rgba(255, 193, 7, 0.14); border-color: rgba(255, 193, 7, 0.4); }
+    .nt-st-failed { color: #fca5a5; background: rgba(248, 108, 125, 0.14); border-color: rgba(248, 108, 125, 0.4); }
+    .nt-st-cancelled { color: var(--pg-text-secondary); background: rgba(139, 164, 190, 0.12); border-color: rgba(139, 164, 190, 0.35); }
+    .nt-events li { padding: 0.5rem 1rem; border-bottom: 1px solid var(--pg-border-subtle); font-size: 0.85rem; }
+    .nt-events li:last-child { border-bottom: 0; }
+  </style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3" style="max-width: 1400px;">
+  {% include "viewer/include/dm_messages.html" %}
+
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h3 mb-1"><i class="fas fa-bell text-info me-2"></i>Notifications</h2>
+      <p class="mb-0 small">Where you get notified (Pushover, webhooks, email), and of what.</p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <a href="{% url 'viewer:change-profile' %}" class="btn btn-outline-info btn-sm"><i class="fas fa-user-circle me-1"></i>Profile</a>
+      {% if channel_kinds %}
+        <div class="dropdown">
+          <button class="btn btn-info btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+            <i class="fas fa-plus me-1"></i>New channel
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end">
+            {% for kind, label, icon in channel_kinds %}
+              <li><a class="dropdown-item" href="{% url 'viewer:notification-channel-new' kind %}"><i class="{{ icon }} fa-fw me-2"></i>{{ label }}</a></li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if not notifications_enabled %}
+    <div class="alert alert-warning small"><i class="fas fa-exclamation-triangle me-1"></i>Notifications are disabled on this server (<code>notifications.enable</code>): nothing is sent.</div>
+  {% endif %}
+  {% if not events %}
+    <div class="alert alert-info small"><i class="fas fa-info-circle me-1"></i>Your account can't receive any notification yet: ask an administrator for the permissions (e.g. wanted gallery notifications).</div>
+  {% endif %}
+
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-3">
+      <div class="dm-stat"><div class="dm-lbl">Active channels</div><div class="dm-val text-info">{{ counts.channels }}</div><div class="dm-stat-sub">of {{ channels|length }}</div></div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="dm-stat"><div class="dm-lbl">Sent</div><div class="dm-val text-success">{{ counts.sent }}</div><div class="dm-stat-sub">last 30 days</div></div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="dm-stat"><div class="dm-lbl">Queued</div><div class="dm-val {% if counts.waiting %}text-warning{% else %}text-secondary{% endif %}">{{ counts.waiting }}</div><div class="dm-stat-sub">pending or waiting for a download</div></div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="dm-stat"><div class="dm-lbl">Failed</div><div class="dm-val {% if counts.failed %}text-danger{% else %}text-secondary{% endif %}">{{ counts.failed }}</div><div class="dm-stat-sub">last 30 days</div></div>
+    </div>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-xl-7">
+      <div class="dm-card">
+        <div class="dm-card-header"><i class="fas fa-satellite-dish me-2"></i>Channels</div>
+        {% for channel in channels %}
+          <div class="nt-channel d-flex flex-wrap align-items-center gap-3{% if not channel.enabled %} nt-off{% endif %}">
+            <span class="nt-icon"><i class="{{ channel.icon }}"></i></span>
+            <div class="flex-grow-1" style="min-width: 12rem;">
+              <div class="nt-name">
+                {{ channel.name }}
+                <span class="badge dm-badge-outline text-info ms-1">{{ channel.get_kind_display }}</span>
+                {% if not channel.enabled %}<span class="badge bg-secondary ms-1">Disabled</span>{% endif %}
+                {% if not channel.usable %}<span class="badge bg-warning text-dark ms-1" title="Your account lost the permission to use this kind of channel">No permission</span>{% endif %}
+              </div>
+              <div class="nt-meta">
+                {{ channel.summary }}
+                · {% if channel.event_labels %}{{ channel.event_labels|join:", " }}{% else %}<span class="dm-dim">no events selected</span>{% endif %}
+              </div>
+              <div class="nt-meta">
+                {% if channel.last_sent_at %}Last sent <span data-dm-reltime="{{ channel.last_sent_at|date:'c' }}">{{ channel.last_sent_at|date:"Y-m-d H:i" }}</span>{% else %}<span class="dm-dim">Nothing sent yet</span>{% endif %}
+              </div>
+              {% if channel.show_error %}
+                <div class="nt-error"><i class="fas fa-exclamation-circle me-1"></i>{{ channel.last_error|truncatechars:200 }} (<span data-dm-reltime="{{ channel.last_error_at|date:'c' }}">{{ channel.last_error_at|date:"Y-m-d H:i" }}</span>)</div>
+              {% endif %}
+            </div>
+            <div class="d-flex flex-wrap gap-1">
+              <form action="{% url 'viewer:notification-channel-action' channel.pk 'test' %}" method="POST" class="d-inline">
+                {% csrf_token %}
+                <button class="btn btn-outline-info btn-sm" type="submit" title="Send a test notification"{% if not channel.enabled %} disabled{% endif %}><i class="fas fa-paper-plane"></i><span class="d-none d-md-inline ms-1">Test</span></button>
+              </form>
+              <a class="btn btn-outline-secondary btn-sm" href="{% url 'viewer:notification-channel-edit' channel.pk %}" title="Edit"><i class="fas fa-pen"></i><span class="d-none d-md-inline ms-1">Edit</span></a>
+              <form action="{% url 'viewer:notification-channel-action' channel.pk 'toggle' %}" method="POST" class="d-inline">
+                {% csrf_token %}
+                <button class="btn btn-outline-secondary btn-sm" type="submit" title="{% if channel.enabled %}Disable{% else %}Enable{% endif %}"><i class="fas {% if channel.enabled %}fa-pause{% else %}fa-play{% endif %}"></i></button>
+              </form>
+              <form action="{% url 'viewer:notification-channel-action' channel.pk 'delete' %}" method="POST" class="d-inline" data-dm-confirm="Delete the channel '{{ channel.name }}'?">
+                {% csrf_token %}
+                <button class="btn btn-outline-danger btn-sm" type="submit" title="Delete"><i class="fas fa-trash-alt"></i></button>
+              </form>
+            </div>
+          </div>
+        {% empty %}
+          <div class="dm-empty"><i class="fas fa-bell-slash"></i>No channels yet. Add one with <strong>New channel</strong>.</div>
+        {% endfor %}
+      </div>
+
+      <div class="dm-card">
+        <div class="dm-card-header"><i class="fas fa-history me-2"></i>Recent notifications</div>
+        <div class="table-responsive">
+          <table class="table table-dm table-hover table-sm mb-0">
+            <thead>
+              <tr><th>Event</th><th>Channel</th><th>Status</th><th>Queued</th><th>Sent</th></tr>
+            </thead>
+            <tbody>
+              {% for delivery in deliveries %}
+                <tr>
+                  <td>
+                    <div>{{ delivery.title|default:delivery.event_label }}</div>
+                    {% if delivery.archive_id %}<a class="small" href="{% url 'viewer:archive' delivery.archive_id %}">Archive #{{ delivery.archive_id }}</a>{% endif %}
+                    {% if delivery.last_error %}<div class="nt-error" title="{{ delivery.last_error }}">{{ delivery.last_error|truncatechars:120 }}</div>{% endif %}
+                  </td>
+                  <td class="small text-nowrap">{{ delivery.channel.name }}</td>
+                  <td class="text-nowrap">
+                    <span class="nt-badge nt-st-{{ delivery.status }}">{{ delivery.get_status_display }}</span>
+                    {% if delivery.attempts > 1 %}<span class="small dm-muted ms-1" title="Attempts">×{{ delivery.attempts }}</span>{% endif %}
+                  </td>
+                  <td class="small text-nowrap"><span data-dm-reltime="{{ delivery.create_date|date:'c' }}">{{ delivery.create_date|date:"Y-m-d H:i" }}</span></td>
+                  <td class="small text-nowrap">{% if delivery.sent_at %}<span data-dm-reltime="{{ delivery.sent_at|date:'c' }}">{{ delivery.sent_at|date:"Y-m-d H:i" }}</span>{% else %}<span class="dm-dim">-</span>{% endif %}</td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="5" class="dm-empty"><i class="fas fa-inbox"></i>No notifications yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-xl-5">
+      <div class="dm-card">
+        <div class="dm-card-header"><i class="fas fa-list-ul me-2"></i>Events you can receive</div>
+        <ul class="list-unstyled mb-0 nt-events">
+          {% for event in events %}
+            <li><strong>{{ event.label }}</strong> <code class="dm-code small">{{ event.key }}</code><div class="nt-meta">{{ event.description }}</div></li>
+          {% empty %}
+            <li class="dm-dim">None.</li>
+          {% endfor %}
+        </ul>
+      </div>
+      <div class="dm-card">
+        <div class="dm-card-header"><i class="fas fa-info-circle me-2"></i>How it works</div>
+        <div class="p-3 small">
+          <p class="mb-2">Notifications are queued and sent by the background worker within a few seconds. Failed sends are retried, with increasing delays.</p>
+          <p class="mb-2">A notification about an archive is sent once its download finishes (torrents and queued downloads can take a while), so it includes the final archive data: size, CRC32, marks, image statistics. If the download fails, it's cancelled.</p>
+          <p class="mb-0">Webhooks receive a JSON POST with the event, a text message and the structured data. With a signing secret, each request has an <code class="dm-code">X-Panda-Signature: sha256=…</code> header (HMAC-SHA256 of the body).</p>
+          {% if not mail_enabled %}<p class="mt-2 mb-0 dm-muted"><i class="fas fa-envelope me-1"></i>Email channels need the server's mail settings (<code class="dm-code">mail_logging</code>), which are not enabled.</p>{% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block afterJQ %}
+  {% load compress %}
+  {% compress js %}
+    <script src="{% static 'js/dm-pages.js' %}"></script>
+  {% endcompress %}
+{% endblock %}

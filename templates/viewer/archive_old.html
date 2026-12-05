@@ -514,6 +514,10 @@
       {% csrf_token %}
       <button type="submit" class="btn shrink-btn">calc sha1</button>
     </form>
+    <form method="POST" action="{% url 'viewer:archive-fill-image-data' archive.pk %}" class="d-inline">
+      {% csrf_token %}
+      <button type="submit" class="btn shrink-btn" title="Calculate only the missing image data">fill image data</button>
+    </form>
     {% endif %}
     {% if perms.viewer.publish_archive %}
     {% if archive.public %}

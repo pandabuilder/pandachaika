@@ -1,4 +1,5 @@
 import datetime
+from typing import Any
 
 from django.shortcuts import render
 from django.http import JsonResponse
@@ -52,12 +53,12 @@ def stats_api(request):
     # It expects a dictionary with keys matching the filter parameters
     # We can use a defaultdict or just ensure keys exist
     from collections import defaultdict
-    safe_params = defaultdict(str)
+    safe_params: defaultdict[str, Any] = defaultdict(str)
     safe_params.update(params)
     
     filtered_galleries = filter_galleries_simple(safe_params)
     
-    data = {}
+    data: dict[str, Any] = {}
 
     if chart_type == 'treemap' or chart_type is None:
         # 1. Tag Treemap Data
@@ -68,7 +69,7 @@ def stats_api(request):
 
         top_tags = Tag.objects.filter(tag_filter).annotate(count=Count('gallery', filter=Q(gallery__in=filtered_galleries))).order_by('-count')[:100]
         treemap_data = []
-        scope_dict = {}
+        scope_dict: dict[str, list[dict[str, Any]]] = {}
         for tag in top_tags:
             if tag.count == 0:
                 continue
@@ -112,17 +113,17 @@ def stats_api(request):
             tag_filter &= Q(scope=chart_tag_scope)
 
         # Get top tags (limit to 40 for a readable matrix)
-        top_tags = list(Tag.objects.filter(tag_filter).annotate(count=Count('gallery', filter=Q(gallery__in=filtered_galleries))).order_by('-count')[:40])
+        heatmap_top_tags = list(Tag.objects.filter(tag_filter).annotate(count=Count('gallery', filter=Q(gallery__in=filtered_galleries))).order_by('-count')[:40])
         
         heatmap_data = []
         tag_names = [
             f"{t.scope}:{t.name}" if getattr(t, "scope", "") and isinstance(getattr(t, "scope", None), str) else str(getattr(t, "name", t))
-            for t in top_tags
+            for t in heatmap_top_tags
         ]
-        top_tag_ids = [t.id for t in top_tags]
+        top_tag_ids = [t.id for t in heatmap_top_tags]
         tag_names_map = {
             t.id: (f"{t.scope}:{t.name}" if getattr(t, "scope", "") and isinstance(getattr(t, "scope", None), str) else str(getattr(t, "name", t)))
-            for t in top_tags
+            for t in heatmap_top_tags
         }
         # tag_order_map = {val: i for i, val in enumerate(top_tag_ids)}
 
@@ -130,20 +131,20 @@ def stats_api(request):
 
         ThroughModel = Gallery.tags.through
 
-        relationships = ThroughModel.objects.filter(
+        relationships = ThroughModel._default_manager.filter(
             tag_id__in=top_tag_ids,
             gallery_id__in=gallery_ids,
         ).values_list('gallery_id', 'tag_id')
 
         # 2. Group tags by gallery in memory
         # Format: { gallery_id: {tag_id_1, tag_id_2, ...} }
-        gallery_tags = defaultdict(set)
+        gallery_tags: defaultdict[int, set[int]] = defaultdict(set)
         for gallery_id, tag_id in relationships:
             gallery_tags[gallery_id].add(tag_id)
 
         # 3. Calculate Co-occurrence
         # Initialize a 40x40 matrix (or a dictionary of counters)
-        co_occurrence = defaultdict(int)
+        co_occurrence: defaultdict[tuple[int, int], int] = defaultdict(int)
 
         # Iterate over the galleries and update counts for pairs
         for tags in gallery_tags.values():
@@ -157,7 +158,7 @@ def stats_api(request):
                     t2 = tags_list[j]
 
                     # Create a sorted key so (A, B) is same as (B, A)
-                    key = tuple(sorted((t1, t2)))
+                    key = (t1, t2) if t1 <= t2 else (t2, t1)
                     co_occurrence[key] += 1
 
         for (id1, id2), count in co_occurrence.items():
@@ -190,13 +191,14 @@ def stats_api(request):
             tag_filter &= Q(scope=chart_tag_scope)
 
         # Get tags with counts
-        tags = Tag.objects.filter(tag_filter).annotate(count=Count('gallery', filter=Q(gallery__in=filtered_galleries))).filter(count__gt=0)
+        sunburst_tags = Tag.objects.filter(tag_filter).annotate(count=Count('gallery', filter=Q(gallery__in=filtered_galleries))).filter(count__gt=0)
         
         # Build hierarchy
-        hierarchy = {"name": "All", "children": []}
-        scopes = {} # scope_name -> list of children
+        hierarchy_children: list[dict[str, Any]] = []
+        hierarchy: dict[str, Any] = {"name": "All", "children": hierarchy_children}
+        scopes: dict[str, list[dict[str, Any]]] = {}  # scope_name -> list of children
 
-        for tag in tags:
+        for tag in sunburst_tags:
             scope_name = tag.scope if tag.scope else "uncategorized"
             if scope_name not in scopes:
                 scopes[scope_name] = []
@@ -207,7 +209,7 @@ def stats_api(request):
             })
         
         for scope_name, children in scopes.items():
-            hierarchy["children"].append({
+            hierarchy_children.append({
                 "name": scope_name,
                 "children": children
             })

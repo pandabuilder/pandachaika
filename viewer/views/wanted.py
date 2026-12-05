@@ -41,6 +41,15 @@ def _paginate_queryset(queryset, page_number: int | str | None, per_page: int = 
         return paginator.page(1)
 
 
+def backlog_non_current_default(settings_obj: Settings) -> bool:
+    """Whether a wanted gallery's backlog search adds non-current galleries as deleted, unless changed for the run:
+    backlog_search.non_current_links_as_deleted, or the global setting when that one isn't set."""
+    configured = settings_obj.backlog_search.non_current_links_as_deleted
+    if configured is None:
+        return settings_obj.non_current_links_as_deleted
+    return configured
+
+
 def _mark_galleries_found(wanted_gallery: WantedGallery, galleries: list[Gallery]) -> list[Gallery]:
     """Add the galleries as found galleries of the wanted gallery, and drop them from its possible matches.
 
@@ -259,30 +268,52 @@ def wanted_gallery(request: HttpRequest, pk: int) -> HttpResponse:
                 urls_to_match = request.POST.getlist("urls-to-match") or request.GET.getlist("urls-to-match", [])
                 url_query = wanted_gallery_instance.get_backlog_url_query()
 
-                current_settings = Settings(load_from_config=crawler_settings.config)
-
-                if urls_to_match and url_query:
-                    current_settings.silent_processing = True
-                    current_settings.replace_metadata = True
-                    current_settings.archive_origin = Archive.ORIGIN_WANTED_GALLERY
-
-                    arguments_to_crawler = [
-                        x["url"] + urllib.parse.quote_plus(url_query)
-                        for x in current_settings.backlog_search.urls
-                        if x["name"] in urls_to_match
-                    ]
-
-                    arguments_to_crawler.append("-wanted")
-                    current_settings.archive_user = request.user
-                    current_settings.event_action = "WANTED_GALLERY_MATCH"
-
-                    client.enqueue(
-                        args=arguments_to_crawler,
-                        task_type="web_crawler",
-                        override_options=current_settings,
-                        user=request.user,
-                        event_action="WANTED_GALLERY_MATCH",
+                if not urls_to_match:
+                    messages.error(request, "Select at least one backlog source.", extra_tags="danger")
+                    return HttpResponseRedirect(referer)
+                if not url_query:
+                    messages.error(
+                        request,
+                        "No backlog query: set a backlog URL query, or a search title that isn't a regexp.",
+                        extra_tags="danger",
                     )
+                    return HttpResponseRedirect(referer)
+
+                current_settings = Settings(load_from_config=crawler_settings.config)
+                current_settings.silent_processing = True
+                current_settings.replace_metadata = True
+                current_settings.archive_origin = Archive.ORIGIN_WANTED_GALLERY
+                # The form always sends 'non-current-option' along with its checkbox, so an unchecked box means off.
+                # Callers that don't send the option get the configured default.
+                if "non-current-option" in request.POST:
+                    current_settings.non_current_links_as_deleted = "skip-non-current" in request.POST
+                else:
+                    current_settings.non_current_links_as_deleted = backlog_non_current_default(current_settings)
+
+                selected_sources = [x for x in current_settings.backlog_search.urls if x["name"] in urls_to_match]
+                if not selected_sources:
+                    messages.error(request, "None of the selected backlog sources are configured.", extra_tags="danger")
+                    return HttpResponseRedirect(referer)
+
+                # Only this wanted gallery is checked against the results: a backlog search is for it alone.
+                arguments_to_crawler = [x["url"] + urllib.parse.quote_plus(url_query) for x in selected_sources]
+                arguments_to_crawler.extend(["-wanted", "--restrict-wanted-galleries", str(wanted_gallery_instance.pk)])
+                current_settings.archive_user = request.user
+                current_settings.event_action = "WANTED_GALLERY_MATCH"
+
+                client.enqueue(
+                    args=arguments_to_crawler,
+                    task_type="web_crawler",
+                    override_options=current_settings,
+                    user=request.user,
+                    event_action="WANTED_GALLERY_MATCH",
+                )
+                messages.success(
+                    request,
+                    "Queued backlog search on {} for: {}".format(
+                        ", ".join(x["name"] for x in selected_sources), url_query
+                    ),
+                )
                 return HttpResponseRedirect(referer)
 
     def get_page_size(param_name: str, default: int = 25) -> int:
@@ -329,6 +360,7 @@ def wanted_gallery(request: HttpRequest, pk: int) -> HttpResponse:
         "wanted_gallery": wanted_gallery_instance,
         "edit_form": edit_form,
         "backlog_search_urls": crawler_settings.backlog_search.urls if is_staff else [],
+        "backlog_non_current_default": backlog_non_current_default(crawler_settings),
         "can_change": can_change,
         "can_add": can_add,
         "can_view_internal": can_view_internal,

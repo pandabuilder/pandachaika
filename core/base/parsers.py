@@ -20,7 +20,7 @@ from django.db.models.functions import Concat, Replace
 from core.base import setup_utilities
 from core.base.cancellation import TaskCancelledError, ping_activity
 from core.base.errors import ProviderBannedError
-from core.base.utilities import send_pushover_notification, chunks, provider_web_request
+from core.base.utilities import chunks, provider_web_request
 from core.base.types import GalleryData, ProviderSettings
 from viewer.signals import wanted_gallery_found
 from viewer.models import Gallery, WantedGallery, FoundGallery, MonitoredLinkRun
@@ -70,7 +70,7 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
         self.downloaders: list[tuple["BaseDownloader", int]] = self.settings.provider_context.get_downloaders(
             self.settings, self.general_utils, filter_provider=self.name
         )
-        self.last_used_downloader: "BaseDownloader" | None = None
+        self.last_used_downloader: "BaseDownloader | None" = None
         self.time_taken_wanted: float = 0
         self.wanted_matches_count: int = 0
         # Stats of the monitored link run being crawled, None when not crawling a monitored link's URL.
@@ -83,8 +83,8 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
         # Set when the last crawl stopped because the provider is banning requests for longer than a task waits.
         # Crawls run in their own thread, so the web crawler raises it again for the worker to delay the task.
         self.provider_ban: ProviderBannedError | None = None
-        self.archive_callback: Callable[["Archive" | None, str | None, str], None] | None = None
-        self.gallery_callback: Callable[["Gallery" | None, str | None, str], None] | None = None
+        self.archive_callback: Callable[["Archive | None", str | None, str], None] | None = None
+        self.gallery_callback: Callable[["Gallery | None", str | None, str], None] | None = None
 
     def web_request(
         self, url: str, request_dict: dict[str, typing.Any], post: bool = False
@@ -492,28 +492,6 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
                     logger.info(
                         "Matched 50 WantedGallery filters so far. Suppressing further per-match log entries for this batch (summary will be logged upon completion)."
                     )
-
-            notify_wanted_filters = [
-                "({}, {})".format((x.title or "not set"), (x.reason or "not set"))
-                for x in gallery_wanted_lists[gallery.gid]
-                if x.notify_when_found
-            ]
-
-            if notify_wanted_filters and self.settings.pushover.enable:
-
-                message = "Title: {}, link: {}\nFilters title, reason: {}".format(
-                    gallery.title, link, ", ".join(notify_wanted_filters)
-                )
-
-                send_pushover_notification(
-                    self.settings.pushover.user_key,
-                    self.settings.pushover.token,
-                    message,
-                    device=self.settings.pushover.device,
-                    sound=self.settings.pushover.sound,
-                    title="Wanted Gallery match found",
-                )
-            return
 
     @staticmethod
     def id_from_url(url: str) -> str | None:

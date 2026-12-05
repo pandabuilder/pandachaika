@@ -1007,17 +1007,19 @@ class ArchiveGroupCreateOrEditForm(ModelForm):
         from viewer.services.filter_presets import visible_presets
 
         self.fields["group_type"].required = False
-        self.fields["filter_preset"].required = False
-        self.fields["filter_preset"].empty_label = "— Custom filter rules (no linked Smart View) —"
-        if user is not None:
-            allowed_ids = [p.pk for p in visible_presets(user, SavedFilterPreset.Target.ARCHIVE)]
-            if self.instance and self.instance.filter_preset_id and self.instance.filter_preset_id not in allowed_ids:
-                allowed_ids.append(self.instance.filter_preset_id)
-            self.fields["filter_preset"].queryset = SavedFilterPreset.objects.filter(pk__in=allowed_ids)
-        else:
-            self.fields["filter_preset"].queryset = SavedFilterPreset.objects.filter(
-                target=SavedFilterPreset.Target.ARCHIVE
-            )
+        filter_preset_field = self.fields["filter_preset"]
+        filter_preset_field.required = False
+        if isinstance(filter_preset_field, forms.ModelChoiceField):
+            filter_preset_field.empty_label = "— Custom filter rules (no linked Smart View) —"
+            if user is not None:
+                allowed_ids = [p.pk for p in visible_presets(user, SavedFilterPreset.Target.ARCHIVE)]
+                if self.instance and self.instance.filter_preset_id and self.instance.filter_preset_id not in allowed_ids:
+                    allowed_ids.append(self.instance.filter_preset_id)
+                filter_preset_field.queryset = SavedFilterPreset.objects.filter(pk__in=allowed_ids)
+            else:
+                filter_preset_field.queryset = SavedFilterPreset.objects.filter(
+                    target=SavedFilterPreset.Target.ARCHIVE
+                )
 
         if self.instance and self.instance.pk:
             self.fields["default_view"].initial = self.instance.default_view
@@ -1064,9 +1066,16 @@ class ArchiveGroupEntryForm(ModelForm):
         }
 
 
+class _OrderingNumberInput(forms.widgets.NumberInput):
+    def __init__(self, attrs: dict[str, Any] | None = None) -> None:
+        merged: dict[str, Any] = {"min": 0, "class": "form-control"}
+        if attrs:
+            merged.update(attrs)
+        super().__init__(attrs=merged)
+
+
 class BaseArchiveGroupEntryFormSet(BaseInlineFormSet):
-    def get_ordering_widget(self):
-        return forms.widgets.NumberInput(attrs={"min": 0, "class": "form-control"})
+    ordering_widget = _OrderingNumberInput
 
     def clean(self) -> None:
         super().clean()
@@ -1388,10 +1397,9 @@ class ProfileChangeForm(forms.ModelForm):
 
     class Meta:
         model = Profile
-        fields = ["notify_new_submissions", "notify_wanted_gallery_found"]
+        fields = ["notify_new_submissions"]
         widgets = {
             "notify_new_submissions": forms.widgets.CheckboxInput(attrs={"class": "form-check-input"}),
-            "notify_wanted_gallery_found": forms.widgets.CheckboxInput(attrs={"class": "form-check-input"}),
         }
 
 
@@ -1729,8 +1737,9 @@ class GallerySearchFields(forms.Form):
         if 'providers' in self.initial:
             for field_name, field_value in self.initial.items():
                 if field_name in self.fields:
-                    if isinstance(self.fields[field_name], forms.MultipleChoiceField):
-                        self.fields[field_name].choices = [(x, x) for x in self.initial[field_name]]
+                    field = self.fields[field_name]
+                    if isinstance(field, forms.MultipleChoiceField):
+                        field.choices = [(x, x) for x in self.initial[field_name]]
 
 
 class GalleryMatchGroupSearchForm(forms.Form):
@@ -1783,8 +1792,7 @@ class GalleryMatchGroupEntryForm(ModelForm):
 
 
 class BaseGalleryMatchGroupEntryFormSet(BaseInlineFormSet):
-    def get_ordering_widget(self):
-        return forms.widgets.NumberInput(attrs={"min": 0, "class": "form-control"})
+    ordering_widget = _OrderingNumberInput
 
     def clean(self) -> None:
         super().clean()

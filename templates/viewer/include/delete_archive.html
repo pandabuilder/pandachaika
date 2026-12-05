@@ -1,90 +1,278 @@
 {% load viewer_extras %}
-<div class="page-header">
-  <h5>Deleting archive: {{ archive.title }}</h5>
+{% if inlined %}
+<div class="modal-header">
+  <h5 class="modal-title h6 mb-0" id="da-modal-title">
+    <i class="fas fa-trash-alt text-danger me-2"></i>Delete archive <span class="dm-muted fw-normal">#{{ archive.pk }}</span>
+  </h5>
+  <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
 </div>
+{% endif %}
 
-<button id="select-delete-zip" class="btn btn-info">Select Delete Zip, Mark Deleted</button>
-<button id="select-delete-all" class="btn btn-info">Select Delete all files, Archive Entry, Mark Deleted</button>
+<form id="da-delete-form" action="{% url 'viewer:archive-delete' archive.pk %}" method="POST">
+  {% csrf_token %}
+  <div class="{% if inlined %}modal-body{% else %}p-3{% endif %}">
+    <!-- Target Archive Summary -->
+    <div class="da-summary mb-3">
+      <div class="da-summary-title">{{ archive.best_title }}</div>
+      <div class="da-summary-meta">
+        <span>
+          <i class="fas fa-hdd me-1"></i>
+          {% if archive.filesize %}{{ archive.filesize|filesizeformat }} <span class="dm-dim">({{ archive.filesize }} B)</span>{% else %}0 B{% endif %}
+        </span>
+        <span>
+          <i class="fas fa-images me-1"></i>{{ archive.filecount|default:0 }} file{{ archive.filecount|default:0|pluralize }}
+        </span>
+        {% if archive.source_type %}
+          <span class="badge da-badge-source">{{ archive.source_type }}</span>
+        {% endif %}
+      </div>
+      {% if archive.zipped %}
+        <code class="da-path">{{ archive.zipped.path }}</code>
+      {% endif %}
+    </div>
 
-<form action="{% url 'viewer:archive-delete' archive.pk %}" method="POST">{% csrf_token %}
-  <ul class="list-group">
-    <li class="list-group-item">
-        <div class="form-check">
-            <input id="checkbox-delete-archive" class="form-check-input delete-option" type="checkbox" name="delete-archive" value="1" checked><label class="form-check-label" for="checkbox-delete-archive">Delete archive entry</label>
-        </div>
-      <p>{{ archive.title }} >> {{ archive.filesize|filesizeformat }} >> {{ archive.filesize }} >> {{ archive.filecount }} >> {{ archive.source_type }}</p>
-    </li>
-  {% if archive.zipped %}
-    <li class="list-group-item">
-        <div class="form-check">
-          <input id="checkbox-delete-file" class="form-check-input delete-option" type="checkbox" name="delete-file" value="1"><label class="form-check-label" for="checkbox-delete-file">Delete associated file</label>
-        </div>
-      <p>{{ archive.zipped.path }} >> {{ archive.filesize|filesizeformat }} >> {{ archive.filesize }} >> {{ archive.filecount }} >> {{ archive.source_type }}</p>
-    </li>
-    <li class="list-group-item">
-        <div class="form-check">
-          <input id="checkbox-delete-zipped" class="form-check-input delete-option" type="checkbox" name="delete-zipped" value="1"><label class="form-check-label" for="checkbox-delete-zipped">Delete associated file (preserves metadata, will override other delete archive options. Will recycle the Archive)</label>
-        </div>
-      <p>{{ archive.zipped.path }} >> {{ archive.filesize|filesizeformat }} >> {{ archive.filesize }} >> {{ archive.filecount }} >> {{ archive.source_type }}</p>
-    </li>
-  {% endif %}
+    <!-- Quick Presets -->
+    <div class="mb-3">
+      <div class="dm-lbl mb-2">Quick presets</div>
+      <div class="da-presets">
+        <button type="button" id="select-delete-zip" class="btn btn-sm da-preset-btn"
+                {% if not archive.zipped %}disabled title="No associated file on disk"{% endif %}>
+          <i class="fas fa-recycle text-warning me-1"></i>Delete zip, mark deleted
+        </button>
+        <button type="button" id="select-delete-all" class="btn btn-sm da-preset-btn">
+          <i class="fas fa-trash-alt text-danger me-1"></i>Delete all files, archive entry, mark deleted
+        </button>
+      </div>
+    </div>
+
+    <!-- Archive Options -->
+    <div class="mb-3">
+      <div class="dm-lbl mb-2">Archive</div>
+      <div class="da-options">
+        <label class="da-option da-option-danger" for="checkbox-delete-archive">
+          <input id="checkbox-delete-archive" class="form-check-input delete-option" type="checkbox" name="delete-archive" value="1" checked>
+          <span class="da-option-body">
+            <span class="da-option-title">Delete archive entry</span>
+            <span class="da-option-desc d-block">Removes this archive record from the database.</span>
+          </span>
+        </label>
+        {% if archive.zipped %}
+          <label class="da-option da-option-danger" for="checkbox-delete-file">
+            <input id="checkbox-delete-file" class="form-check-input delete-option" type="checkbox" name="delete-file" value="1">
+            <span class="da-option-body">
+              <span class="da-option-title">Delete associated file</span>
+              <span class="da-option-desc d-block">Permanently removes the archive file from disk.</span>
+            </span>
+          </label>
+          <label class="da-option da-option-warning" for="checkbox-delete-zipped">
+            <input id="checkbox-delete-zipped" class="form-check-input delete-option" type="checkbox" name="delete-zipped" value="1">
+            <span class="da-option-body">
+              <span class="da-option-title">
+                Delete associated file only
+                <span class="badge da-badge-warning">Recycle</span>
+              </span>
+              <span class="da-option-desc d-block">Preserves metadata and recycles the archive. Overrides other archive delete options.</span>
+            </span>
+          </label>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Associated Gallery Options -->
     {% if archive.gallery %}
-      <li class="list-group-item">
-            <div class="form-check">
-                <input id="checkbox-mark-gallery-deleted" class="form-check-input" type="checkbox" name="mark-gallery-deleted" value="1"><label class="form-check-label" for="checkbox-mark-gallery-deleted">Mark associated gallery as deleted</label>
-            </div>
-        <p>{{ archive.gallery.filesize }} >> {{ archive.gallery.filecount }} >> {{ archive.gallery.title }} >> {{ archive.gallery.get_link|urlize_all_rel }}</p>
-      </li>
-      <li class="list-group-item">
-            <div class="form-check">
-                <input id="checkbox-mark-gallery-denied" class="form-check-input" type="checkbox" name="mark-gallery-denied" value="1"><label class="form-check-label" for="checkbox-mark-gallery-denied">Mark associated gallery as denied</label>
-            </div>
-        <p>{{ archive.gallery.filesize }} >> {{ archive.gallery.filecount }} >> {{ archive.gallery.title }} >> {{ archive.gallery.get_link|urlize_all_rel }}</p>
-      </li>
-      <li class="list-group-item">
-            <div class="form-check">
-                <input id="checkbox-delete-gallery" class="form-check-input" type="checkbox" name="delete-gallery" value="1"><label class="form-check-label" for="checkbox-delete-gallery">Delete gallery</label>
-            </div>
-        <p>{{ archive.gallery.filesize }} >> {{ archive.gallery.filecount }} >> {{ archive.gallery.title }} >> {{ archive.gallery.get_link|urlize_all_rel }}</p>
-      </li>
+      <div class="mb-3">
+        <div class="dm-lbl mb-2">Associated gallery</div>
+        <div class="da-summary mb-2">
+          <div class="da-summary-title">{{ archive.gallery.title }}</div>
+          <div class="da-summary-meta">
+            <span>
+              <i class="fas fa-hdd me-1"></i>
+              {% if archive.gallery.filesize %}{{ archive.gallery.filesize|filesizeformat }} <span class="dm-dim">({{ archive.gallery.filesize }} B)</span>{% else %}0 B{% endif %}
+            </span>
+            <span>
+              <i class="fas fa-images me-1"></i>{{ archive.gallery.filecount|default:0 }} file{{ archive.gallery.filecount|default:0|pluralize }}
+            </span>
+            {% if archive.gallery.get_link %}
+              <span>
+                <i class="fas fa-external-link-alt me-1"></i>{{ archive.gallery.get_link|urlize_all_rel }}
+              </span>
+            {% endif %}
+          </div>
+        </div>
+        <div class="da-options">
+          <label class="da-option da-option-warning" for="checkbox-mark-gallery-deleted">
+            <input id="checkbox-mark-gallery-deleted" class="form-check-input" type="checkbox" name="mark-gallery-deleted" value="1">
+            <span class="da-option-body">
+              <span class="da-option-title">Mark associated gallery as deleted</span>
+              <span class="da-option-desc d-block">Marks the gallery status as deleted while keeping its metadata record.</span>
+            </span>
+          </label>
+          <label class="da-option da-option-warning" for="checkbox-mark-gallery-denied">
+            <input id="checkbox-mark-gallery-denied" class="form-check-input" type="checkbox" name="mark-gallery-denied" value="1">
+            <span class="da-option-body">
+              <span class="da-option-title">Mark associated gallery as denied</span>
+              <span class="da-option-desc d-block">Marks the gallery as denied to prevent re-downloading.</span>
+            </span>
+          </label>
+          <label class="da-option da-option-danger" for="checkbox-delete-gallery">
+            <input id="checkbox-delete-gallery" class="form-check-input" type="checkbox" name="delete-gallery" value="1">
+            <span class="da-option-body">
+              <span class="da-option-title">
+                Delete gallery
+                <span class="badge da-badge-danger">Permanent</span>
+              </span>
+              <span class="da-option-desc d-block">Permanently removes the associated gallery record from the database.</span>
+            </span>
+          </label>
+        </div>
+      </div>
     {% endif %}
-  </ul>
-  <div class="mb-3">
-    <input size="10" class="form-control" name="reason" value="" placeholder="Reason" maxlength="200"/>
-  </div>
-  <button type="submit" name="delete_confirm" class="btn btn-light">Confirm delete</button>
-</form>
-<script>
-document.querySelector('#select-delete-zip').addEventListener("click", function() {
-    document.querySelector('#checkbox-delete-zipped').checked = true;
-    document.querySelector('#checkbox-delete-archive').checked = false;
-    document.querySelector('#checkbox-delete-file').checked = false;
-    document.querySelector('#checkbox-mark-gallery-deleted').checked = true;
-    document.querySelector('#checkbox-mark-gallery-denied').checked = false;
-    document.querySelector('#checkbox-delete-gallery').checked = false;
-});
-document.querySelector('#select-delete-all').addEventListener("click", function() {
-    document.querySelector('#checkbox-delete-zipped').checked = false;
-    document.querySelector('#checkbox-delete-archive').checked = true;
-    document.querySelector('#checkbox-delete-file').checked = true;
-    document.querySelector('#checkbox-mark-gallery-deleted').checked = true;
-    document.querySelector('#checkbox-mark-gallery-denied').checked = false;
-    document.querySelector('#checkbox-delete-gallery').checked = false;
-});
 
-// Handle mutual exclusivity between delete options
-document.querySelectorAll('.delete-option').forEach(checkbox => {
-    checkbox.addEventListener('change', function() {
-        if (this.checked) {
-            if (this.id === 'checkbox-delete-zipped') {
-                // If delete-zipped is checked, uncheck the others
-                document.querySelector('#checkbox-delete-archive').checked = false;
-                document.querySelector('#checkbox-delete-file').checked = false;
-            } else {
-                // If delete-archive or delete-file is checked, uncheck delete-zipped
-                document.querySelector('#checkbox-delete-zipped').checked = false;
-            }
-        }
+    <!-- Reason -->
+    <div>
+      <label class="form-label dm-lbl" for="da-reason">Reason <span class="dm-dim">(optional)</span></label>
+      <input id="da-reason" type="text" class="form-control form-control-sm" name="reason" value=""
+             placeholder="Why is this archive being deleted?" maxlength="200">
+    </div>
+  </div>
+
+  {% if inlined %}
+    <div class="modal-footer justify-content-between align-items-center">
+      <span id="da-empty-hint" class="small text-warning d-none">
+        <i class="fas fa-exclamation-circle me-1"></i>Select at least one option
+      </span>
+      <div class="d-flex gap-2 ms-auto">
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" name="delete_confirm" value="1" class="btn btn-danger btn-sm" id="da-confirm-btn">
+          <i class="fas fa-trash-alt me-1"></i>Confirm delete
+        </button>
+      </div>
+    </div>
+  {% else %}
+    <div class="px-3 py-2 border-top d-flex flex-wrap justify-content-between align-items-center gap-2"
+         style="border-color: var(--pg-border) !important;">
+      <span id="da-empty-hint" class="small text-warning d-none">
+        <i class="fas fa-exclamation-circle me-1"></i>Select at least one option
+      </span>
+      <div class="d-flex gap-2 ms-auto">
+        <a href="{{ archive.get_absolute_url }}" class="btn btn-outline-secondary btn-sm">Cancel</a>
+        <button type="submit" name="delete_confirm" value="1" class="btn btn-danger btn-sm" id="da-confirm-btn">
+          <i class="fas fa-trash-alt me-1"></i>Confirm delete
+        </button>
+      </div>
+    </div>
+  {% endif %}
+</form>
+
+<script>
+(function () {
+  const form = document.getElementById('da-delete-form');
+  if (!form) {
+    return;
+  }
+
+  function getEl(id) {
+    return form.querySelector('#' + id);
+  }
+
+  function setChecked(id, value) {
+    const el = getEl(id);
+    if (el) {
+      el.checked = value;
+    }
+  }
+
+  function isChecked(id) {
+    const el = getEl(id);
+    return Boolean(el && el.checked);
+  }
+
+  const presetZipBtn = getEl('select-delete-zip');
+  const presetAllBtn = getEl('select-delete-all');
+  const confirmBtn = getEl('da-confirm-btn');
+  const emptyHint = getEl('da-empty-hint');
+
+  function syncState() {
+    const checkboxes = Array.from(form.querySelectorAll('input[type="checkbox"]'));
+    const anyChecked = checkboxes.some((cb) => cb.checked);
+    if (confirmBtn) {
+      confirmBtn.disabled = !anyChecked;
+    }
+    if (emptyHint) {
+      emptyHint.classList.toggle('d-none', anyChecked);
+    }
+
+    const hasZipped = Boolean(getEl('checkbox-delete-zipped'));
+    const hasGallery = Boolean(getEl('checkbox-mark-gallery-deleted'));
+    const galleryMarkedDeleted =
+      !hasGallery ||
+      (isChecked('checkbox-mark-gallery-deleted') &&
+        !isChecked('checkbox-mark-gallery-denied') &&
+        !isChecked('checkbox-delete-gallery'));
+
+    if (presetZipBtn) {
+      const zipPresetActive =
+        hasZipped &&
+        isChecked('checkbox-delete-zipped') &&
+        !isChecked('checkbox-delete-archive') &&
+        !isChecked('checkbox-delete-file') &&
+        galleryMarkedDeleted;
+      presetZipBtn.classList.toggle('active', zipPresetActive);
+    }
+
+    if (presetAllBtn) {
+      const allPresetActive =
+        !isChecked('checkbox-delete-zipped') &&
+        isChecked('checkbox-delete-archive') &&
+        (!hasZipped || isChecked('checkbox-delete-file')) &&
+        galleryMarkedDeleted;
+      presetAllBtn.classList.toggle('active', allPresetActive);
+    }
+  }
+
+  if (presetZipBtn) {
+    presetZipBtn.addEventListener('click', function () {
+      setChecked('checkbox-delete-zipped', true);
+      setChecked('checkbox-delete-archive', false);
+      setChecked('checkbox-delete-file', false);
+      setChecked('checkbox-mark-gallery-deleted', true);
+      setChecked('checkbox-mark-gallery-denied', false);
+      setChecked('checkbox-delete-gallery', false);
+      syncState();
     });
-});
+  }
+
+  if (presetAllBtn) {
+    presetAllBtn.addEventListener('click', function () {
+      setChecked('checkbox-delete-zipped', false);
+      setChecked('checkbox-delete-archive', true);
+      setChecked('checkbox-delete-file', true);
+      setChecked('checkbox-mark-gallery-deleted', true);
+      setChecked('checkbox-mark-gallery-denied', false);
+      setChecked('checkbox-delete-gallery', false);
+      syncState();
+    });
+  }
+
+  // Handle mutual exclusivity between archive delete options
+  form.querySelectorAll('.delete-option').forEach((checkbox) => {
+    checkbox.addEventListener('change', function () {
+      if (this.checked) {
+        if (this.id === 'checkbox-delete-zipped') {
+          setChecked('checkbox-delete-archive', false);
+          setChecked('checkbox-delete-file', false);
+        } else {
+          setChecked('checkbox-delete-zipped', false);
+        }
+      }
+      syncState();
+    });
+  });
+
+  form.querySelectorAll('input[type="checkbox"]:not(.delete-option)').forEach((checkbox) => {
+    checkbox.addEventListener('change', syncState);
+  });
+
+  syncState();
+})();
 </script>

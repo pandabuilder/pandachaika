@@ -40,13 +40,14 @@ from viewer.models import (
     UserLongLivedToken,
     ProcessedLinks,
     ArchiveOption,
-    WantedImage,
     DownloadEvent,
     Category,
     SavedFilterPreset,
     GalleryMatchGroupEntry,
     GalleryMatchGroup,
     GalleryGroupPossibleMatches,
+    NotificationChannel,
+    NotificationDelivery,
 )
 from django.contrib import admin, messages
 from django.contrib.admin.helpers import ActionForm
@@ -350,23 +351,6 @@ class MentionAdmin(admin.ModelAdmin):
     # search_fields = ["name", "scope"]
     list_display = ["id", "mention_date", "release_date", "type", "source", "comment", "thumbnail"]
     list_filter = ["type", "source"]
-
-
-class WantedImageAdmin(admin.ModelAdmin):
-    exclude = (
-        "thumbnail",
-        "thumbnail_height",
-        "thumbnail_width",
-        "sha1",
-        "image_width",
-        "image_height",
-        "image_format",
-        "image_mode",
-        "image_size",
-    )
-    search_fields = ["image_name", "sha1"]
-    list_display = ["id", "active", "image_name", "minimum_features", "match_threshold"]
-    list_filter = ["active"]
 
 
 class FoundGalleryInline(admin.TabularInline):
@@ -1014,6 +998,23 @@ class MonitoredLinkRunAdmin(admin.ModelAdmin):
     search_fields = ["monitored_link__name"]
 
 
+class NotificationChannelAdmin(admin.ModelAdmin):
+    list_display = ["name", "user", "kind", "enabled", "event_types", "last_sent_at", "last_error_at"]
+    list_filter = ["kind", "enabled"]
+    list_select_related = ["user"]
+    search_fields = ["name", "user__username"]
+    raw_id_fields = ["user"]
+
+
+class NotificationDeliveryAdmin(admin.ModelAdmin):
+    list_display = ["id", "event_type", "channel", "status", "attempts", "create_date", "sent_at", "last_error"]
+    list_filter = ["status", "event_type", "channel__kind"]
+    list_select_related = ["channel"]
+    search_fields = ["title", "dedup_key", "channel__name", "channel__user__username"]
+    raw_id_fields = ["channel", "archive"]
+    readonly_fields = ["create_date", "sent_at", "locked_at"]
+
+
 class DownloadEventAdmin(admin.ModelAdmin):
 
     raw_id_fields = ["archive", "gallery"]
@@ -1165,7 +1166,6 @@ admin.site.register(Image, ImageAdmin)
 
 admin.site.register(Artist, ArtistAdmin)
 admin.site.register(Mention, MentionAdmin)
-admin.site.register(WantedImage, WantedImageAdmin)
 admin.site.register(WantedGallery, WantedGalleryAdmin)
 admin.site.register(GalleryMatch, GalleryMatchAdmin)
 admin.site.register(TweetPost, TweetPostAdmin)
@@ -1185,3 +1185,5 @@ admin.site.register(ArchiveRecycleEntry, ArchiveRecycleEntryAdmin)
 admin.site.register(ArchiveOption, ArchiveOptionAdmin)
 admin.site.register(MonitoredLink, MonitoredLinkAdmin)
 admin.site.register(DownloadEvent, DownloadEventAdmin)
+admin.site.register(NotificationChannel, NotificationChannelAdmin)
+admin.site.register(NotificationDelivery, NotificationDeliveryAdmin)

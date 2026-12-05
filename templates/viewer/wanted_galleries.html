@@ -25,6 +25,8 @@
     .wg-acc-row { display: flex; align-items: center; gap: 0.4rem; font-size: 0.78rem; }
     .wg-acc-row .progress { flex: 1; height: 6px; background: var(--pg-bg-darkest); }
     .wg-acc-val { font-family: monospace; min-width: 2.6rem; text-align: right; }
+    .tr-list { max-height: 22rem; overflow-y: auto; }
+    .tr-tag { cursor: pointer; }
   </style>
 {% endblock %}
 
@@ -71,6 +73,10 @@
         </a>
       {% endif %}
       {% if user.is_staff %}
+        <button class="btn btn-outline-warning btn-sm" type="button" data-bs-toggle="collapse"
+                data-bs-target="#tag-remap-card" aria-expanded="{{ show_tag_remap|yesno:'true,false' }}" aria-controls="tag-remap-card">
+          <i class="fas fa-exchange-alt me-1"></i>Remap tags
+        </button>
         <form action="{% url 'viewer:tools-id' 'wanted_galleries_possible_matches' %}" method="POST" class="d-inline">
           {% csrf_token %}
           <button type="submit" class="btn btn-outline-info btn-sm">
@@ -260,6 +266,80 @@
       </div>
     </div>
   </form>
+  {% endif %}
+
+  <!-- Staff tag remap tool -->
+  {% if user.is_staff %}
+    <div id="tag-remap-card" class="collapse{% if show_tag_remap %} show{% endif %}">
+      <div class="dm-card">
+        <div class="dm-card-header d-flex justify-content-between align-items-center">
+          <span><i class="fas fa-exchange-alt text-warning me-1"></i>Remap wanted / unwanted tags</span>
+          <button type="button" class="btn-close btn-close-white btn-sm" data-bs-toggle="collapse" data-bs-target="#tag-remap-card" aria-label="Close"></button>
+        </div>
+        <div class="p-3">
+          <div class="row g-3">
+            <div class="col-lg-5">
+              <form action="{{ request.get_full_path }}" method="POST" id="tag-remap-form">
+                {% csrf_token %}
+                <p class="small mb-2">
+                  Applies to <strong>all {{ results.paginator.count }}</strong> wanted galleries matching the current filter (every page, not only the selection).
+                  One mapping per line, <code>old -&gt; new</code>. Leave the right side empty to remove a tag.
+                </p>
+                <label class="form-label dm-lbl" for="tag-mappings">Mappings</label>
+                <textarea id="tag-mappings" name="tag-mappings" rows="8" class="form-control form-control-sm font-monospace"
+                          placeholder="already_uploaded -> other:already_uploaded&#10;forbidden_content -> other:forbidden_content">{{ tag_remap_form.mappings }}</textarea>
+                <div class="d-flex flex-wrap align-items-center gap-3 mt-2">
+                  <span class="dm-lbl">Apply to</span>
+                  <div class="form-check mb-0">
+                    <input class="form-check-input" type="checkbox" id="remap-wanted" name="remap-wanted" value="1"{% if "wanted" in tag_remap_form.fields %} checked{% endif %}>
+                    <label class="form-check-label small" for="remap-wanted">Wanted tags</label>
+                  </div>
+                  <div class="form-check mb-0">
+                    <input class="form-check-input" type="checkbox" id="remap-unwanted" name="remap-unwanted" value="1"{% if "unwanted" in tag_remap_form.fields %} checked{% endif %}>
+                    <label class="form-check-label small" for="remap-unwanted">Unwanted tags</label>
+                  </div>
+                </div>
+                <div class="d-flex flex-wrap gap-2 mt-3">
+                  <button name="preview_remap_tags" value="1" class="btn btn-sm btn-outline-info">
+                    <i class="fas fa-eye me-1"></i>Preview
+                  </button>
+                  <button name="remap_tags" value="1" class="btn btn-sm btn-warning"
+                          data-dm-confirm="Remap tags on the wanted galleries matching the current filter ({{ results.paginator.count }} total)?">
+                    <i class="fas fa-exchange-alt me-1"></i>Apply
+                  </button>
+                </div>
+              </form>
+            </div>
+            <div class="col-lg-7">
+              <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                <span class="dm-lbl">Tags used by these wanted galleries</span>
+                <input type="search" class="form-control form-control-sm" style="max-width: 14rem;" id="tag-usage-filter" placeholder="Filter tags" aria-label="Filter tags">
+                <div class="form-check form-switch mb-0">
+                  <input class="form-check-input" type="checkbox" id="tag-usage-unscoped">
+                  <label class="form-check-label small" for="tag-usage-unscoped">No scope only</label>
+                </div>
+              </div>
+              <div class="tr-list dm-card mb-0">
+                <table class="table table-dm table-hover table-sm mb-0 small">
+                  <thead>
+                    <tr>
+                      <th>Tag</th>
+                      <th class="text-end" title="Wanted galleries using it as a wanted tag">Wanted</th>
+                      <th class="text-end" title="Wanted galleries using it as an unwanted tag">Unwanted</th>
+                      <th style="width: 3rem;"></th>
+                    </tr>
+                  </thead>
+                  <tbody id="tag-usage-body">
+                    <tr><td colspan="4" class="dm-muted">Loading…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="small dm-muted mt-1">Click a tag to add it as a mapping source.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   {% endif %}
 
   <!-- Results & Staff Batch Actions -->
@@ -529,6 +609,72 @@
           row: '.wg-item',
           rowClick: true,
         });
+      {% endif %}
+
+      {% if user.is_staff %}
+        (function () {
+          const card = document.getElementById('tag-remap-card');
+          const body = document.getElementById('tag-usage-body');
+          const filterInput = document.getElementById('tag-usage-filter');
+          const unscopedOnly = document.getElementById('tag-usage-unscoped');
+          const textarea = document.getElementById('tag-mappings');
+          let tags = null;
+          let requested = false;
+
+          function render() {
+            const query = filterInput.value.trim().toLowerCase();
+            const rows = tags.filter(function (t) {
+              if (unscopedOnly.checked && t.scope) return false;
+              return !query || t.tag.toLowerCase().indexOf(query) !== -1;
+            });
+            if (!rows.length) {
+              body.innerHTML = '<tr><td colspan="4" class="dm-muted">No tags.</td></tr>';
+              return;
+            }
+            body.innerHTML = rows.map(function (t) {
+              return '<tr class="tr-tag" data-tag="' + DM.escapeHtml(t.tag) + '">' +
+                '<td class="dm-wrap">' + (t.scope ? '' : '<i class="fas fa-exclamation-circle text-warning me-1" title="No scope"></i>') +
+                DM.escapeHtml(t.tag) + '</td>' +
+                '<td class="text-end font-monospace">' + (t.wanted || '<span class="dm-dim">0</span>') + '</td>' +
+                '<td class="text-end font-monospace">' + (t.unwanted || '<span class="dm-dim">0</span>') + '</td>' +
+                '<td class="text-end"><i class="fas fa-plus text-info" aria-hidden="true"></i></td>' +
+                '</tr>';
+            }).join('');
+          }
+
+          function load() {
+            if (requested) return;
+            requested = true;
+            const params = new URLSearchParams(window.location.search);
+            params.delete('page');
+            params.delete('remap-tags');
+            params.set('tag-usage', '1');
+            fetch(window.location.pathname + '?' + params.toString(), { credentials: 'same-origin' })
+              .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+              .then(function (data) { tags = data.tags; render(); })
+              .catch(function () {
+                requested = false;
+                body.innerHTML = '<tr><td colspan="4" class="text-danger">Could not load tags.</td></tr>';
+              });
+          }
+
+          body.addEventListener('click', function (e) {
+            const row = e.target.closest('.tr-tag');
+            if (!row) return;
+            const tag = row.dataset.tag;
+            const lines = textarea.value.split('\n').filter(function (l) { return l.trim() !== ''; });
+            if (!lines.some(function (l) { return l.split(/->|=>|→/)[0].trim() === tag; })) {
+              lines.push(tag + ' -> ');
+            }
+            textarea.value = lines.join('\n');
+            textarea.focus();
+            textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+          });
+          filterInput.addEventListener('input', function () { if (tags) render(); });
+          unscopedOnly.addEventListener('change', function () { if (tags) render(); });
+          card.addEventListener('show.bs.collapse', load);
+          if (card.classList.contains('show')) load();
+        })();
       {% endif %}
 
       {% if can_view_internal %}

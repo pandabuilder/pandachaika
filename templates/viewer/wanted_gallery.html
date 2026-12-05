@@ -107,6 +107,12 @@
                     <label class="form-check-label text-white small" for="backlog-{{ forloop.counter }}">{{ entry.name }}</label>
                   </div>
                 {% endfor %}
+                <hr class="dropdown-divider border-secondary my-1">
+                <input type="hidden" name="non-current-option" value="1">
+                <div class="form-check form-check-sm mb-1" title="Galleries replaced by a newer version are only added as deleted (no archive), instead of being downloaded. Default from backlog_search.non_current_links_as_deleted in the settings.">
+                  <input class="form-check-input" type="checkbox" name="skip-non-current" value="1" id="backlog-skip-non-current"{% if backlog_non_current_default %} checked{% endif %}>
+                  <label class="form-check-label text-white small" for="backlog-skip-non-current">Add non-current galleries as deleted</label>
+                </div>
                 <button type="submit" class="btn btn-primary btn-sm mt-1 w-100">Run Search</button>
               </form>
             </li>

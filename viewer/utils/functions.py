@@ -179,7 +179,10 @@ def archive_manage_results_to_json(
     return response
 
 
-def gallery_search_results_to_json(request: HttpRequest, galleries: Iterable[Gallery]) -> list[dict[str, Any]]:
+def gallery_search_results_to_json(
+    request: HttpRequest, galleries: Iterable[Gallery], include_status: bool = False
+) -> list[dict[str, Any]]:
+    """include_status adds the gallery status (normal, deleted), for authenticated clients that copy the galleries."""
     return [
         {
             "id": gallery.pk,
@@ -216,6 +219,7 @@ def gallery_search_results_to_json(request: HttpRequest, galleries: Iterable[Gal
                 for archive in getattr(gallery, "available_archives", [])
             ],
         }
+        | ({"status": gallery.status} if include_status else {})
         for gallery in galleries
     ]
 

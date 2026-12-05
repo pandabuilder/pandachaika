@@ -36,7 +36,6 @@ class Profile(models.Model):
     bio = models.TextField(max_length=500, blank=True, default="")
     notify_new_submissions = models.BooleanField(default=False, blank=True)
     notify_new_private_archive = models.BooleanField(default=False, blank=True)
-    notify_wanted_gallery_found = models.BooleanField(default=False, blank=True)
 
 
 def in_10_years() -> datetime:

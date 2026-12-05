@@ -252,10 +252,6 @@ class GeneralSettings(BaseConfigModel):
         default=0,
         description="Number of worker processes in the process pool for CPU-bound tasks (pHash, resizing, zip CRC). 0 auto-selects half of CPU cores.",
     )
-    auto_match_wanted_images: bool = Field(
-        default=False,
-        description="Automatically match wanted images against newly added archives (requires OpenCV and NumPy).",
-    )
     auto_match_phash_tags_archives: bool = Field(
         default=False,
         description="Automatically correlate perceptual hash tags across similar archives in the database.",
@@ -398,6 +394,11 @@ class BacklogSearchSettings(BaseConfigModel):
         ],
         description="List of backlog search queries and feed URLs to crawl.",
     )
+    non_current_links_as_deleted: bool | None = Field(
+        default=None,
+        description="Default for the 'Add non-current galleries as deleted' option of a wanted gallery's backlog search "
+        "(can be changed on each run). If null, falls back to the global non_current_links_as_deleted.",
+    )
 
 
 class AutoWantedSettings(BaseConfigModel):
@@ -467,27 +468,77 @@ class AutoUpdaterSettings(BaseConfigModel):
 
 
 class PushoverSettings(BaseConfigModel):
-    """Push notifications via the Pushover service for wanted gallery discovery and alerts."""
+    """Deprecated: the old global Pushover setup. Notifications are now set up per user (Profile > Notifications).
+
+    Only read by the migration that imports it as a Pushover channel of the first superuser.
+    """
 
     enable: bool = Field(
         default=False,
-        description="Enable Pushover notifications for found wanted galleries and critical alerts.",
+        description="Deprecated, only used to import the old configuration: enable Pushover notifications.",
     )
     user_key: str = Field(
         default="",
-        description="Pushover user or group key.",
+        description="Deprecated, only used to import the old configuration: Pushover user or group key.",
     )
     token: str = Field(
         default="",
-        description="Pushover application API token.",
+        description="Deprecated, only used to import the old configuration: Pushover application API token.",
     )
     device: str = Field(
         default="",
-        description="Optional specific device name to receive notifications. Blank sends to all devices.",
+        description="Deprecated, only used to import the old configuration: device to receive notifications.",
     )
     sound: str = Field(
         default="",
-        description="Notification sound (e.g. 'pushover', 'bike', 'siren'). Blank uses account default.",
+        description="Deprecated, only used to import the old configuration: notification sound.",
+    )
+
+
+class NotificationSettings(BaseConfigModel):
+    """Delivery of the notifications users set up on their profile (Pushover, webhooks, email)."""
+
+    enable: bool = Field(
+        default=True,
+        description=(
+            "Enable notifications. When disabled, no notification is queued and the dispatcher scheduler doesn't "
+            "start. Users set up what they receive, and where, on their profile."
+        ),
+    )
+    dispatch_interval_seconds: float = Field(
+        default=15.0,
+        gt=0,
+        description="Seconds between runs of the dispatcher that sends the queued notifications.",
+    )
+    request_timeout: float = Field(
+        default=15.0,
+        gt=0,
+        description="Timeout in seconds for each request to a notification service (Pushover, webhooks).",
+    )
+    max_attempts: int = Field(
+        default=5,
+        ge=1,
+        description="Attempts to send a notification before it's marked as failed. Retries back off exponentially.",
+    )
+    wait_for_archive_hours: float = Field(
+        default=168.0,
+        gt=0,
+        description=(
+            "Hours a notification about an archive waits for the archive download to finish (torrents, queued "
+            "downloads, transfers). After that it's cancelled."
+        ),
+    )
+    history_days: int = Field(
+        default=30,
+        ge=1,
+        description="Days the sent, failed and cancelled notifications are kept, to be shown on the profile.",
+    )
+    pushover_app_token: str = Field(
+        default="",
+        description=(
+            "Pushover application API token used by the Pushover channels that don't set their own. Lets users set "
+            "up a channel with just their user key."
+        ),
     )
 
 
@@ -1665,6 +1716,16 @@ class ChaikaProviderGeneralSettings(BaseProviderGeneralSettings):
     url: str = Field(default="https://panda.chaika.moe", description="Base URL for Chaika provider.")
     metadata_url: str = Field(default="https://panda.chaika.moe", description="Metadata API URL for Chaika.")
     feed_url: str = Field(default="https://panda.chaika.moe/feed/", description="RSS feed URL for latest additions.")
+    metadata_only: bool = Field(
+        default=False,
+        description="Only create the galleries from the crawled metadata, never pass their archives to the "
+        "downloaders. For instances that keep a metadata copy of another one, without its archives.",
+    )
+    keep_source_status: bool = Field(
+        default=False,
+        description="Create the galleries with their status in the crawled instance (deleted ones as deleted, sent by "
+        "its API to authenticated requests). Off: every new gallery is created as normal.",
+    )
 
 
 class ChaikaProviderConfig(BaseConfigModel):
@@ -1781,7 +1842,11 @@ class PandaGalleryConfig(BaseConfigModel):
     )
     pushover: PushoverSettings = Field(
         default_factory=PushoverSettings,
-        description="Mobile push notifications via Pushover.",
+        description="Deprecated: the old global Pushover setup, only used to import it as a notification channel.",
+    )
+    notifications: NotificationSettings = Field(
+        default_factory=NotificationSettings,
+        description="Delivery of the notifications users set up on their profile (Pushover, webhooks, email).",
     )
     backlog_search: BacklogSearchSettings = Field(
         default_factory=BacklogSearchSettings,
@@ -2060,10 +2125,6 @@ general:
   # Default: 0
   process_pool_workers: 0
 
-  # Automatically match wanted images against newly added archives (requires OpenCV and NumPy).
-  # Default: false
-  auto_match_wanted_images: false
-
   # Automatically correlate perceptual hash tags across similar archives.
   # Default: false
   auto_match_phash_tags_archives: false
@@ -2265,25 +2326,45 @@ auto_wanted:
   regexp_unwanted_title_icase: false
 
 # ------------------------------------------------------------------------------
-# Pushover Notifications
-# Mobile push alerts when wanted galleries are located or system events occur.
+# Notifications
+# Delivery of the notifications users set up on their profile (Profile >
+# Notifications): Pushover, webhooks (JSON) and email.
+# Notifications are queued and sent by the `notification_dispatcher`
+# scheduler of the worker process.
+# The old global `pushover:` section is deprecated: on upgrade it's imported as
+# a Pushover channel of the first superuser.
 # ------------------------------------------------------------------------------
-pushover:
-  # Enable Pushover notifications.
-  # Default: false
-  enable: false
+notifications:
+  # Enable notifications. When disabled, nothing is queued and the dispatcher
+  # scheduler doesn't start.
+  # Default: true
+  enable: true
 
-  # Pushover user or group key.
-  user_key: ''
+  # Seconds between runs of the dispatcher that sends the queued notifications.
+  # Default: 15.0
+  dispatch_interval_seconds: 15.0
 
-  # Pushover application API token.
-  token: ''
+  # Timeout in seconds for each request to a notification service.
+  # Default: 15.0
+  request_timeout: 15.0
 
-  # Specific device name to receive notifications (blank sends to all devices).
-  device: ''
+  # Attempts to send a notification before it's marked as failed.
+  # Retries back off exponentially (1 minute, 2, 4... up to 1 hour).
+  # Default: 5
+  max_attempts: 5
 
-  # Notification alert sound (e.g. 'pushover', 'bike', 'siren'). Blank uses account default.
-  sound: ''
+  # Hours a notification about an archive waits for the archive download to
+  # finish (torrents, queued downloads, transfers). After that it's cancelled.
+  # Default: 168.0
+  wait_for_archive_hours: 168.0
+
+  # Days the sent, failed and cancelled notifications are kept.
+  # Default: 30
+  history_days: 30
+
+  # Pushover application API token used by the Pushover channels that don't
+  # set their own, so users only need their user key.
+  pushover_app_token: ''
 
 # ------------------------------------------------------------------------------
 # Backlog Search Crawler
@@ -2300,6 +2381,12 @@ backlog_search:
       url: "https://e-hentai.org/?f_doujinshi=1&f_manga=1&f_artistcg=1&f_gamecg=1&f_western=0&f_non-h=1&f_imageset=1&f_cosplay=0&f_asianporn=0&f_misc=0&f_apply=Apply+Filter&f_search="
     - name: chaika_backlog
       url: "https://panda.chaika.moe/meta/es-gallery-json/?sort=posted_date&order=desc&q="
+
+  # Default for the "Add non-current galleries as deleted" option of a wanted gallery's backlog search,
+  # which can be changed on each run. Galleries replaced by a newer version are then only added as
+  # deleted (no archive), instead of being downloaded. If null, uses the global non_current_links_as_deleted.
+  # Default: null
+  non_current_links_as_deleted: null
 
 # ------------------------------------------------------------------------------
 # Email Alerts (Mail Logging)
@@ -3187,6 +3274,18 @@ providers:
       # RSS/Atom feed URL for latest gallery additions.
       # Default: 'https://panda.chaika.moe/feed/'
       feed_url: "https://panda.chaika.moe/feed/"
+
+      # Only create the galleries from the crawled metadata, never download their archives. For an instance that
+      # keeps a metadata copy of another one: crawl its paginated search, every page is read, e.g.
+      # https://other.instance/api/?gsp=&sort=create_date&asc_desc=asc&count=300 (add &include_deleted=1 for its
+      # deleted galleries; needs an API token in providers.chaika.headers: Authorization: "Bearer <token>").
+      # Default: false
+      metadata_only: false
+
+      # Create the galleries with their status in the crawled instance (deleted ones as deleted). Off, every new
+      # gallery is created as normal.
+      # Default: false
+      keep_source_status: false
 
     locations:
       # Provider-specific archive download folder override.

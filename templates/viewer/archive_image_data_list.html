@@ -10,7 +10,14 @@
   {% endcompress %}
   <style>
     .id-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .id-sha1-wrap { display: inline-flex; align-items: center; gap: 0.3rem; max-width: 100%; }
+    .id-sha1-wrap { display: flex; align-items: center; gap: 0.3rem; max-width: 100%; }
+    .id-hash-name {
+      font-size: 0.68rem;
+      color: var(--pg-text-secondary);
+      min-width: 2.6rem;
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+    }
     .id-sha1 {
       font-size: 0.78rem;
       max-width: 11rem;
@@ -259,7 +266,7 @@
             <th data-dm-sort="num" class="text-end" style="width: 7%;">Archive Pos</th>
             <th data-dm-sort="text">File Name</th>
             <th data-dm-sort="num" class="text-end" style="width: 8%;">File Size</th>
-            <th data-dm-sort="text" style="width: 13%;">SHA1</th>
+            <th data-dm-sort="text" style="width: 15%;">Hash</th>
             <th data-dm-sort="num" class="text-end" style="width: 6%;">Width</th>
             <th data-dm-sort="num" class="text-end" style="width: 6%;">Height</th>
             <th data-dm-sort="text" style="width: 6%;">Format</th>
@@ -269,7 +276,7 @@
         </thead>
         <tbody>
           {% for image in results %}
-            <tr class="id-row" data-dm-filter-text="{{ image.position }} {{ image.archive_position }} {{ image.image_name|default:'' }} {{ image.sha1|default:'' }} {{ image.image_format|default:'' }} {{ image.image_mode|default:'' }}">
+            <tr class="id-row" data-dm-filter-text="{{ image.position }} {{ image.archive_position }} {{ image.image_name|default:'' }} {% for hash_name, hash_value in image.hash_list %}{{ hash_value }} {% endfor %}{{ image.image_format|default:'' }} {{ image.image_mode|default:'' }}">
               <td class="text-end id-num dm-muted" data-dm-value="{{ image.position }}">{{ image.position }}</td>
               <td class="text-end id-num" data-dm-value="{{ image.archive_position }}">{{ image.archive_position }}</td>
               <td class="dm-wrap">
@@ -308,14 +315,17 @@
               <td class="text-end id-num" data-dm-value="{{ image.image_size|default:0 }}">
                 {% if image.image_size is not None %}{{ image.image_size|filesizeformat }}{% else %}<span class="dm-dim">—</span>{% endif %}
               </td>
-              <td>
-                {% if image.sha1 %}
-                  <span class="id-sha1-wrap">
-                    <code class="dm-code id-sha1" title="{{ image.sha1 }}">{{ image.sha1 }}</code>
-                    <button type="button" class="id-copy-btn" data-copy-sha1="{{ image.sha1 }}" title="Copy SHA1" aria-label="Copy SHA1">
-                      <i class="fas fa-copy"></i>
-                    </button>
-                  </span>
+              <td data-dm-value="{{ image.sha1|default:'' }}">
+                {% if image.hash_list %}
+                  {% for hash_name, hash_value in image.hash_list %}
+                    <div class="id-sha1-wrap">
+                      <span class="id-hash-name">{{ hash_name }}</span>
+                      <code class="dm-code id-sha1" title="{{ hash_name }}: {{ hash_value }}">{{ hash_value }}</code>
+                      <button type="button" class="id-copy-btn" data-copy-sha1="{{ hash_value }}" title="Copy {{ hash_name }}" aria-label="Copy {{ hash_name }}">
+                        <i class="fas fa-copy"></i>
+                      </button>
+                    </div>
+                  {% endfor %}
                 {% else %}
                   <span class="dm-dim">—</span>
                 {% endif %}

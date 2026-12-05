@@ -178,6 +178,24 @@
             {% endif %}
           </div>
         </div>
+
+        <div class="dm-tool">
+          <div class="dm-tool-info">
+            <div class="dm-tool-name"><i class="fas fa-folder-minus"></i>Clean up empty media folders</div>
+            <div class="dm-tool-desc">Removes the empty folders left behind under the thumbnail and extracted image folders. Slow on network storage.</div>
+          </div>
+          <div class="dm-tool-controls">
+            {% if active_tasks.cleanup_media_dirs %}
+              {% task_status active_tasks.cleanup_media_dirs %}
+            {% else %}
+              <form action="{% url 'viewer:tools-id' 'cleanup_media_dirs' %}" method="POST" class="task-action"
+                    hx-post="{% url 'viewer:tools-id' 'cleanup_media_dirs' %}" hx-target="this" hx-swap="outerHTML">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-outline-info"><i class="fas fa-play me-1"></i>Run</button>
+              </form>
+            {% endif %}
+          </div>
+        </div>
       </div>
 
       <!-- Matching -->

@@ -49,13 +49,13 @@ class BaseDownloader[T_ProviderSettings: ProviderSettings](metaclass=Meta):
         self.own_settings: T_ProviderSettings = settings.providers[self.provider]
         self.fileDownloaded = 0
         self.return_code = 0
-        self.gallery_db_entry: "Gallery" | None = None
-        self.archive_db_entry: "Archive" | None = None
+        self.gallery_db_entry: "Gallery | None" = None
+        self.archive_db_entry: "Archive | None" = None
         self.crc32: str = ""
         self.original_gallery: GalleryData | None = None
         self.gallery: GalleryData | None = None
         self.download_id: str | None = None
-        self.download_event: "DownloadEvent" | None = None
+        self.download_event: "DownloadEvent | None" = None
         self.queued_download_data: dict[str, Any] | None = None
 
     def __str__(self) -> str:

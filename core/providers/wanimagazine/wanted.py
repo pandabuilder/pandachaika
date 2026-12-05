@@ -221,7 +221,7 @@ def process_products_page(source, stats, own_settings, provider, request_dict, s
     force_process = source.force_process
 
     total_galleries_data = []
-    total_used_ids = []
+    total_used_ids: list[str] = []
     total_galleries_to_process = 0
 
     logger.info("Force stopping at page: {}".format(stop_page))
@@ -398,7 +398,7 @@ def get_or_create_wanted_galleries_from_gallery_data(source, stats, gallery_data
             )
         )
 
-        wanted_galleries = [wanted_gallery]
+        return [wanted_gallery]
     else:
         logger.info(
             "For URL: {}, search title: {}, already existed, only adding a mention".format(

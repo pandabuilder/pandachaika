@@ -5,8 +5,8 @@ from itertools import groupby
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.paginator import Paginator, InvalidPage, EmptyPage
-from django.db.models import Prefetch, Count, Q, Case, When, F, Exists, OuterRef
-from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.db.models import Prefetch, Count, Q, Case, When, F, Exists, OuterRef, QuerySet
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse, QueryDict
 from django.shortcuts import render
 from django.conf import settings
 import django.utils.timezone as django_tz
@@ -38,6 +38,12 @@ from viewer.services.filter_presets import (
     merge_preset_into_querydict,
     preset_to_json,
     visible_presets,
+)
+from viewer.services.wanted_tag_remap import (
+    describe_mapping_result,
+    parse_tag_mappings,
+    remap_wanted_gallery_tags,
+    wanted_tag_usage,
 )
 from viewer.utils.actions import event_log
 from viewer.utils.general import PAGE_SIZE_OPTIONS, page_size, safe_redirect_back
@@ -585,6 +591,55 @@ def archives_not_matched_with_gallery(request: HttpRequest) -> HttpResponse:
     return render(request, "viewer/archives_not_matched.html", d)
 
 
+def filtered_wanted_galleries(get: QueryDict) -> QuerySet[WantedGallery]:
+    """Wanted galleries matching the management filters in ``get``."""
+    params = {k: v for k, v in get.items()}
+    for k in wanted_gallery_filter_keys:
+        if k not in params:
+            params[k] = ""
+    return filter_wanted_galleries_simple(params)
+
+
+def handle_wanted_tag_remap(request: HttpRequest, wanted_galleries: QuerySet[WantedGallery], dry_run: bool) -> None:
+    p = request.POST
+    mapping_text = p.get("tag-mappings", "")
+    mappings, errors = parse_tag_mappings(mapping_text)
+    fields = [field_name for field_name in ("wanted", "unwanted") if p.get(f"remap-{field_name}")]
+
+    # Keep what was typed so a preview (or a mistake) doesn't lose it.
+    request.session["wanted_tag_remap_form"] = {"mappings": mapping_text, "fields": fields}
+
+    for error in errors:
+        messages.error(request, error, extra_tags="danger")
+    if not fields:
+        messages.error(request, "Select wanted tags, unwanted tags or both to remap.", extra_tags="danger")
+    if not mappings:
+        if not errors:
+            messages.error(request, "No tag mappings provided.", extra_tags="danger")
+        return
+    if errors or not fields:
+        return
+
+    remap_result = remap_wanted_gallery_tags(wanted_galleries, mappings, fields, dry_run=dry_run)
+    summary = [describe_mapping_result(result, dry_run) for result in remap_result.results]
+    count = len(remap_result.wanted_gallery_ids)
+    if dry_run:
+        messages.info(request, "Preview, nothing saved. {} wanted galleries would change.".format(count))
+    else:
+        messages.success(request, "Remapped tags on {} wanted galleries.".format(count))
+    for line in summary:
+        (messages.info if dry_run else messages.success)(request, line)
+
+    if not dry_run and count:
+        logger.info("User {}: remapped wanted gallery tags: {}".format(request.user.username, "; ".join(summary)))
+        event_log(
+            request.user,
+            "REMAP_WANTED_GALLERY_TAGS",
+            data="\n".join(summary),
+            result="{} wanted galleries".format(count),
+        )
+
+
 def wanted_galleries(request: HttpRequest) -> HttpResponse:
     p = request.POST
 
@@ -759,21 +814,22 @@ def wanted_galleries(request: HttpRequest) -> HttpResponse:
             message = "Clearing matches from every wanted gallery."
             logger.info(message)
             messages.success(request, message)
+        elif "remap_tags" in p or "preview_remap_tags" in p:
+            handle_wanted_tag_remap(request, filtered_wanted_galleries(get), dry_run="preview_remap_tags" in p)
+            # Keep the panel open so the result can be reviewed next to the tag list.
+            redirect_query = request.GET.copy()
+            redirect_query["remap-tags"] = "1"
+            return HttpResponseRedirect("{}?{}".format(request.path, redirect_query.urlencode()))
 
         if not p.get("submit-wanted-gallery"):
             return HttpResponseRedirect(request.get_full_path())
 
     if is_collaborator_or_staff:
-        params = {}
-
-        for k, v in get.items():
-            params[k] = v
-
-        for k in wanted_gallery_filter_keys:
-            if k not in params:
-                params[k] = ""
-
-        results_filtered = filter_wanted_galleries_simple(params)
+        results_filtered = filtered_wanted_galleries(get)
+        if is_staff and get.get("tag-usage"):
+            return JsonResponse(
+                {"count": results_filtered.count(), "tags": wanted_tag_usage(results_filtered)},
+            )
     else:
         # The public list only shows what is still being looked for, and only searches by title:
         # the management filters (search state, found, tags, providers...) aren't exposed here.
@@ -829,10 +885,16 @@ def wanted_galleries(request: HttpRequest) -> HttpResponse:
     wanted_presets = visible_presets(request.user, SavedFilterPreset.Target.WANTED) if is_collaborator_or_staff else []
     preset_items = [preset_to_json(preset, request.user) for preset in wanted_presets]
 
+    tag_remap_form = request.session.pop("wanted_tag_remap_form", None) if is_staff else None
+    if is_staff and tag_remap_form is None:
+        tag_remap_form = {"mappings": "", "fields": ["wanted", "unwanted"]}
+
     d = {
         "results": results_page,
         "form": form,
         "edit_form": edit_form,
+        "tag_remap_form": tag_remap_form,
+        "show_tag_remap": is_staff and bool(request.GET.get("remap-tags")),
         "can_add": can_add,
         "can_view_internal": is_collaborator_or_staff,
         "stats": stats,

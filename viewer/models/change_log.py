@@ -26,7 +26,7 @@ import contextvars
 import datetime
 import typing
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -264,7 +264,7 @@ _batch: contextvars.ContextVar[dict[_PendingKey, _Pending] | None] = contextvars
 
 
 @contextmanager
-def batched_changes() -> Iterator[None]:
+def batched_changes() -> Generator[None]:
     """Merge every change made to an object inside the block into one change-log row.
 
     Rows are written when the block exits without an exception, so put it inside the

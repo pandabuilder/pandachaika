@@ -317,8 +317,8 @@ a.dm-filter-link:hover { color: var(--pg-accent-blue); }
 
 /* --- Modals --- */
 .dm-modal .modal-content {
-  background: var(--pg-bg-card);
-  color: var(--pg-text-primary);
+  background: var(--pg-bg-card) !important;
+  color: var(--pg-text-primary) !important;
   border: 1px solid var(--pg-border);
 }
 .dm-modal .modal-header,

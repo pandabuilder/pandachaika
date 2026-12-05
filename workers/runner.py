@@ -479,8 +479,11 @@ class WorkerRunner:
                             scheduler = self.settings.workers.add_new_link_monitor(self.settings, link)
                             schedulers_by_name[name] = scheduler
                         else:
-                            scheduler.monitored_link = link
-                            scheduler.link_name = link.name
+                            from core.workers.link_monitor import LinkMonitor
+
+                            if isinstance(scheduler, LinkMonitor):
+                                scheduler.monitored_link = link
+                                scheduler.link_name = link.name
                             scheduler.timer = link.frequency.total_seconds()
                             scheduler.original_timer = link.frequency
 
@@ -920,6 +923,12 @@ class WorkerRunner:
                 sha1_archives_qs = Archive.objects.filter(pk__in=job.args) if job.args else Archive.objects.none()
                 archive_worker = ArchiveWorker(current_settings, 4)
                 archive_worker.calculate_images_sha1(sha1_archives_qs, user=job.user, force_local=True)
+            elif job.task_type == "fill_image_data_worker":
+                from core.workers.archive_work import ArchiveWorker
+                from viewer.models import Archive
+                fill_archives_qs = Archive.objects.filter(pk__in=job.args) if job.args else Archive.objects.none()
+                archive_worker = ArchiveWorker(current_settings, 4)
+                job_result = archive_worker.fill_missing_image_data(fill_archives_qs, user=job.user, force_local=True)
             elif job.task_type in ("convert_archive_worker", "check_and_convert_filetype", "convert_archive"):
                 from core.workers.archive_work import ArchiveWorker
                 from viewer.models import Archive
@@ -1167,6 +1176,16 @@ class WorkerRunner:
                     recycle_failed=bool(options.get("recycle_failed", True)),
                     check_disk=bool(options.get("check_disk", True)),
                     settings=current_settings,
+                )
+            elif job.task_type in ("media_cleanup_worker", "cleanup_media_dirs"):
+                from viewer.services.media_cleanup import DEFAULT_MIN_AGE_SECONDS, cleanup_empty_media_dirs
+
+                options = job.options if isinstance(job.options, dict) else {}
+                job_result = cleanup_empty_media_dirs(
+                    dry_run=bool(options.get("dry_run", False)),
+                    min_age_seconds=float(options.get("min_age_seconds", DEFAULT_MIN_AGE_SECONDS)),
+                    activity_cb=current_settings.activity_callback,
+                    is_cancelled=current_settings.is_cancelled,
                 )
             elif job.task_type in ("update_provider_wanted_worker",):
                 from workers.batch_tasks import run_update_provider_wanted_task

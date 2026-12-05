@@ -463,6 +463,85 @@ class ArchiveWorker(object):
             )
             logger.info("Enqueued calculate_sha1_worker task to worker process (archive count: %d)", len(archive_pks))
 
+    def fill_missing_image_data(
+        self,
+        archives: typing.Any = None,
+        user: typing.Any = None,
+        force_local: bool = False,
+    ) -> dict[str, int] | None:
+        """Enqueue or run the "Fill image data" tool: calculate only the image data each archive is missing."""
+        if force_local:
+            from viewer.models import Archive
+            from viewer.utils.actions import event_log
+
+            if archives is None:
+                return None
+            archive_qs: typing.Iterable[Archive]
+            if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
+                archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
+            elif hasattr(archives, "filter"):
+                archive_qs = archives
+            else:
+                archive_qs = list(archives)
+
+            activity_cb = getattr(self.settings, "activity_callback", None) if self.settings else None
+            is_cancelled = getattr(self.settings, "is_cancelled", None) if self.settings else None
+            effective_user = user or (getattr(self.settings, "archive_user", None) if self.settings else None)
+            reason = (getattr(self.settings, "archive_reason", None) if self.settings else None) or ""
+            totals = {"archives": 0, "images": 0, "phash": 0, "failed": 0}
+
+            for archive in archive_qs:
+                if callable(is_cancelled) and is_cancelled():
+                    break
+                if activity_cb:
+                    activity_cb()
+                try:
+                    archive.refresh_from_db()
+                    if activity_cb:
+                        setattr(archive, "_activity_callback", activity_cb)
+                    result = archive.fill_missing_image_data()
+                except Exception:
+                    result = None
+                    logger.critical(
+                        "Error filling image data for archive #%s:\n%s",
+                        getattr(archive, "pk", "?"),
+                        traceback.format_exc(),
+                    )
+                totals["archives"] += 1
+                if result is None:
+                    totals["failed"] += 1
+                else:
+                    totals["images"] += result["images"]
+                    totals["phash"] += result["phash"]
+                if effective_user:
+                    event_log(
+                        effective_user,
+                        "FILL_IMAGE_DATA",
+                        reason=reason,
+                        content_object=archive,
+                        result="failed" if result is None else "success",
+                        data=None
+                        if result is None
+                        else "images: {}, phash: {}".format(result["images"], result["phash"]),
+                    )
+            return totals
+        else:
+            from workers.client import enqueue
+
+            archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
+            if not archive_pks:
+                return None
+            enqueue(
+                args=archive_pks,
+                task_type="fill_image_data_worker",
+                override_options=self.settings,
+                user=user or (getattr(self.settings, "archive_user", None) if self.settings else None),
+                reason=getattr(self.settings, "archive_reason", "") if self.settings else "",
+                event_action="FILL_IMAGE_DATA",
+            )
+            logger.info("Enqueued fill_image_data_worker task to worker process (archive count: %d)", len(archive_pks))
+            return None
+
     def check_and_convert_filetype(
         self,
         archives: typing.Any = None,

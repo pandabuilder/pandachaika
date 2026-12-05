@@ -191,6 +191,20 @@ def tools(request: HttpRequest, tool: str = "main", tool_arg: str = "") -> HttpR
         response["message"] = "Reconcile downloads worker started in background."
         response["task_id"] = task.pk
         return HttpResponse(json.dumps(response), content_type="application/json; charset=utf-8")
+    elif tool == "cleanup_media_dirs":
+        if thread_exists_in_db("media_cleanup_worker"):
+            response["error"] = "Media folder cleanup is already running."
+            return HttpResponse(json.dumps(response), content_type="application/json; charset=utf-8")
+        task = client.enqueue(
+            args=[],
+            task_type="media_cleanup_worker",
+            override_options=crawler_settings,
+            user=request.user,
+            event_action="CLEANUP_MEDIA_DIRS",
+        )
+        response["message"] = "Media folder cleanup started in background."
+        response["task_id"] = task.pk
+        return HttpResponse(json.dumps(response), content_type="application/json; charset=utf-8")
     elif tool == "retry_failed":
         client.enqueue(args=["--retry-failed"], task_type="web_crawler", override_options=crawler_settings, user=request.user)
         return HttpResponse(json.dumps(response), content_type="application/json; charset=utf-8")

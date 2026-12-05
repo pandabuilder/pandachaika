@@ -561,7 +561,7 @@ def handle_get_match(request: HttpRequest, data: QueryDict, user_is_authenticate
                 ),
                 "thumbnail_url": gallery.get_thumbnail_url(),
                 "gallery_container": gallery.gallery_container.gid if gallery.gallery_container else "",
-                "parent_gid": gallery.parent_gallery.gid if gallery.parent_gallery else "",
+                "parent_gid": gallery.parent_gallery_gid or (gallery.parent_gallery.gid if gallery.parent_gallery else ""),
                 "first_gid": gallery.first_gallery_gid or (gallery.first_gallery.gid if gallery.first_gallery else ""),
                 "magazine": gallery.magazine.gid if gallery.magazine else "",
             }
@@ -651,6 +651,14 @@ def handle_get_gc(request: HttpRequest, data: QueryDict, user_is_authenticated: 
 # Gallery search, no pagination
 
 
+def _parse_include_deleted(data: QueryDict, user_is_authenticated: bool) -> bool:
+    """include_deleted (authenticated only) also returns deleted galleries, to export a complete metadata copy."""
+    include_deleted, _ = parse_bool_from_data_or_body(data, {}, "include_deleted")
+    if include_deleted and not user_is_authenticated:
+        raise ApiError.not_authenticated()
+    return include_deleted
+
+
 def handle_get_gs(request: HttpRequest, data: QueryDict, user_is_authenticated: bool):
 
     args = data.copy()
@@ -674,11 +682,14 @@ def handle_get_gs(request: HttpRequest, data: QueryDict, user_is_authenticated: 
     else:
         args["public"] = ""
         used_prefetch = Prefetch("archive_set", to_attr="available_archives")
-    results_gallery = filter_galleries_no_request(args).prefetch_related("tags", used_prefetch)
+    include_deleted = _parse_include_deleted(data, user_is_authenticated)
+    results_gallery = filter_galleries_no_request(args, include_deleted=include_deleted).prefetch_related(
+        "tags", used_prefetch
+    )
     if not results_gallery:
         return HttpResponse(json.dumps([]), content_type="application/json; charset=utf-8")
     response = json.dumps(
-        gallery_search_results_to_json(request, results_gallery),
+        gallery_search_results_to_json(request, results_gallery, include_status=user_is_authenticated),
         # indent=2,
         sort_keys=True,
         ensure_ascii=False,
@@ -712,7 +723,10 @@ def handle_get_gsp(request: HttpRequest, data: QueryDict, user_is_authenticated:
     else:
         args["public"] = ""
         used_prefetch = Prefetch("archive_set", to_attr="available_archives")
-    results_gallery = filter_galleries_no_request(args).prefetch_related("tags", used_prefetch)
+    include_deleted = _parse_include_deleted(data, user_is_authenticated)
+    results_gallery = filter_galleries_no_request(args, include_deleted=include_deleted).prefetch_related(
+        "tags", used_prefetch
+    )
 
     try:
         per_page = int(args.get("count", "48"))
@@ -734,7 +748,7 @@ def handle_get_gsp(request: HttpRequest, data: QueryDict, user_is_authenticated:
 
     response = json.dumps(
         {
-            "galleries": gallery_search_results_to_json(request, results_page),
+            "galleries": gallery_search_results_to_json(request, results_page, include_status=user_is_authenticated),
             "has_previous": results_page.has_previous(),
             "has_next": results_page.has_next(),
             "num_pages": paginator.num_pages,
@@ -796,7 +810,9 @@ def handle_get_gd(request: HttpRequest, data: QueryDict, user_is_authenticated: 
                 }
                 for archive in gallery.archive_set.filter_by_authenticated_status(authenticated=user_is_authenticated)
             ],
-        },
+        }
+        # The status (normal, deleted) only for authenticated clients, that copy the galleries.
+        | ({"status": gallery.status} if user_is_authenticated else {}),
         # indent=2,
         sort_keys=True,
         ensure_ascii=False,
@@ -933,46 +949,6 @@ def handle_get_archive_group_entry_archive(request: HttpRequest, data: QueryDict
 
     response = json.dumps(
         archive_entry_archive_to_json(archive, user_is_authenticated, request),
-        # indent=2,
-        sort_keys=True,
-        ensure_ascii=False,
-    )
-    return HttpResponse(response, content_type="application/json; charset=utf-8")
-
-
-def handle_get_archive_wanted_image(request: HttpRequest, data: QueryDict, user_is_authenticated: bool):
-    try:
-        archive_id = _get_int(data, "archive-wanted-image")
-    except ValueError:
-        raise ApiError.not_found("Archive does not exist.")
-    try:
-        archive = Archive.objects.get(pk=archive_id)
-    except (Archive.DoesNotExist, ArchiveGroupEntry.DoesNotExist):
-        raise ApiError.not_found("Archive does not exist.")
-    if not user_is_authenticated:
-        raise ApiError.not_found("Archive does not exist.")
-
-    result, result_data = archive.get_wanted_images_similarity_mark()
-    if result == -1:
-        raise ApiError.not_found("Could not run Image Match.")
-    elif result == -2:
-        raise ApiError.not_found("No active WantedImages.")
-
-    response = json.dumps(
-        {
-            "archive": archive_entry_archive_to_json(archive, user_is_authenticated, request),
-            "matches": [
-                {
-                    "url": x[0].get_image_url(),
-                    "name": x[0].image_name,
-                    "minimum_features": x[0].minimum_features,
-                    "good_matches": x[1],
-                    "found_match": x[2],
-                    "found_image": "data:image/jpeg;base64," + x[3].decode("utf-8") if x[3] else None,
-                }
-                for x in result_data
-            ],
-        },
         # indent=2,
         sort_keys=True,
         ensure_ascii=False,

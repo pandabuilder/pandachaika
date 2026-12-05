@@ -1,5 +1,4 @@
 import base64
-import hashlib
 import logging
 import os
 import re
@@ -10,7 +9,7 @@ import requests
 from requests.exceptions import RequestException
 
 from core.base.types import TorrentClient
-from core.libs.bencoding import Decoder, Encoder
+from core.downloaders.torrent import parse_torrent_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -102,60 +101,12 @@ class qBittorrent(TorrentClient):
         Parses bencoded torrent bytes.
         Returns (info_hash, torrent_name, extension, total_size).
         """
-        info_hash: str | None = None
-        torrent_name = ""
-        torrent_ext = ""
-        total_size = 0
-
         try:
-            decoded = Decoder(raw_bytes).decode()
-            if isinstance(decoded, dict) and b"info" in decoded:
-                info_dict = decoded[b"info"]
-
-                info_idx = raw_bytes.find(b"4:info")
-                if info_idx != -1:
-                    d = Decoder(raw_bytes[info_idx + 6 :])
-                    d.decode()
-                    info_raw = raw_bytes[info_idx + 6 : info_idx + 6 + d._index]
-                    info_hash = hashlib.sha1(info_raw).hexdigest().lower()
-                else:
-                    info_raw = bytes(Encoder(info_dict).encode())
-                    info_hash = hashlib.sha1(info_raw).hexdigest().lower()
-
-                raw_name = info_dict.get(b"name", b"")
-                if isinstance(raw_name, bytes):
-                    torrent_name = raw_name.decode("utf-8", errors="replace")
-                elif isinstance(raw_name, str):
-                    torrent_name = raw_name
-
-                if b"files" in info_dict and isinstance(info_dict[b"files"], list):
-                    files_list = info_dict[b"files"]
-                    total_size = sum(
-                        int(f.get(b"length", 0)) for f in files_list if isinstance(f, dict)
-                    )
-                    if len(files_list) == 1:
-                        single_file = files_list[0]
-                        file_path_parts = single_file.get(b"path", [])
-                        if file_path_parts and isinstance(file_path_parts[-1], bytes):
-                            single_filename = file_path_parts[-1].decode("utf-8", errors="replace")
-                            name_split = os.path.splitext(single_filename)
-                            torrent_name = name_split[0]
-                            torrent_ext = name_split[1]
-                        else:
-                            name_split = os.path.splitext(torrent_name)
-                            torrent_name = name_split[0]
-                            torrent_ext = name_split[1]
-                    else:
-                        torrent_ext = ""
-                elif b"length" in info_dict:
-                    total_size = int(info_dict.get(b"length", 0))
-                    name_split = os.path.splitext(torrent_name)
-                    torrent_name = name_split[0]
-                    torrent_ext = name_split[1]
+            meta = parse_torrent_metadata(raw_bytes)
+            return meta.info_hash, meta.name, meta.extension, meta.total_size
         except Exception as e:
             logger.debug(f"Failed to parse torrent bencode metadata: {e}")
-
-        return info_hash, torrent_name, torrent_ext, total_size
+            return None, "", "", 0
 
     def add_torrent(
         self, torrent_data: str | bytes, download_dir: str | None = None

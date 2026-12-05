@@ -15,8 +15,10 @@ if typing.TYPE_CHECKING:
     from core.workers.archive_download_queue import ArchiveDownloadQueue
     from core.workers.retention import TimedDatabasePruner
     from core.workers.admin_report import TimedAdminReporter
+    from core.workers.notifications import NotificationDispatcher
     from core.workers.autoupdate import TimedAutoUpdater
     from core.workers.auto_wanted import TimedAutoWanted
+    from core.workers.schedulers import BaseScheduler
     from core.workers.webqueue import WebQueue
     from core.workers.link_monitor import LinkMonitor
     from core.workers.archive_work import ArchiveWorker
@@ -34,11 +36,12 @@ class WorkerContext:
     archive_download_queue: "ArchiveDownloadQueue | None" = None
     timed_database_pruner: "TimedDatabasePruner | None" = None
     timed_admin_reporter: "TimedAdminReporter | None" = None
+    notification_dispatcher: "NotificationDispatcher | None" = None
     timed_auto_updater: "TimedAutoUpdater | None" = None
     timed_link_monitors: list["LinkMonitor"] = []
 
-    def get_active_initialized_workers(self):
-        workers = []
+    def get_active_initialized_workers(self) -> list["BaseScheduler"]:
+        workers: list[BaseScheduler] = []
         if self.timed_auto_wanted:
             workers.append(self.timed_auto_wanted)
         if self.download_progress_checker:
@@ -49,6 +52,8 @@ class WorkerContext:
             workers.append(self.timed_database_pruner)
         if self.timed_admin_reporter:
             workers.append(self.timed_admin_reporter)
+        if self.notification_dispatcher:
+            workers.append(self.notification_dispatcher)
         if self.timed_auto_updater:
             workers.append(self.timed_auto_updater)
         workers.extend(self.timed_link_monitors)
@@ -62,7 +67,7 @@ class WorkerContext:
             from workers.models import SchedulerState
             states_by_name = {s.name: s for s in SchedulerState.schedulers()}
             if states_by_name:
-                workers = []
+                workers: list[SchedulerState | BaseScheduler] = []
                 initialized = self.get_active_initialized_workers()
                 seen_names = set()
                 for w in initialized:
@@ -292,6 +297,27 @@ class WorkerContext:
         if start_threads and admin_report_cfg.enable:
             self.timed_admin_reporter.start_running(timer=admin_report_cfg.check_interval_minutes)
 
+        from core.workers.notifications import NotificationDispatcher
+
+        notifications_cfg = crawler_settings.notifications
+        self.notification_dispatcher = NotificationDispatcher(
+            crawler_settings,
+            timer=notifications_cfg.dispatch_interval_seconds,
+        )
+
+        obj, _ = SchedulerState.objects.get_or_create(
+            name=self.notification_dispatcher.thread_name,
+            defaults={
+                "display_name": "Notification Dispatcher",
+                "schedule_type": "scheduler",
+                "cycle_timer": self.notification_dispatcher.timer,
+            },
+        )
+        self.notification_dispatcher.last_run = obj.last_run
+        self.notification_dispatcher.pk = obj.name
+        if start_threads and notifications_cfg.enable:
+            self.notification_dispatcher.start_running(timer=notifications_cfg.dispatch_interval_seconds)
+
         if start_threads and self.is_worker_process:
             self.prune_stale_scheduler_states()
 
@@ -347,6 +373,8 @@ class WorkerContext:
             self.timed_database_pruner.stop_running(force_local=True)
         if self.timed_admin_reporter:
             self.timed_admin_reporter.stop_running(force_local=True)
+        if self.notification_dispatcher:
+            self.notification_dispatcher.stop_running(force_local=True)
         if self.timed_auto_wanted:
             self.timed_auto_wanted.stop_running(force_local=True)
         if self.timed_auto_updater:

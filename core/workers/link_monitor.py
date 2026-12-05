@@ -124,6 +124,9 @@ class LinkMonitor(BaseScheduler):
                 arguments_to_crawler.extend(["--restrict-wanted-galleries", str(wanted_gallery.pk)])
         if extra_args:
             arguments_to_crawler.extend(extra_args)
+        if self.web_queue is None:
+            logger.warning("No web_queue configured for link monitor %s", self.link_name)
+            return
         self.web_queue.enqueue_args_list(
             arguments_to_crawler,
             override_options=self._build_options(monitored_link),

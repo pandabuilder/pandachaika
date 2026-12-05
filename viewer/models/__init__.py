@@ -68,6 +68,7 @@ from viewer.models.matching import (
     GalleryMatchGroup,
     GalleryMatchGroupEntry,
 )
+from viewer.models.notifications import NotificationChannel, NotificationDelivery
 from viewer.models.user import (
     AdminReportSubscription,
     Profile,
@@ -79,11 +80,9 @@ from viewer.models.user import (
 )
 from viewer.models.wanted import (
     FoundGallery,
-    FoundWantedImageOnArchive,
     GalleryMatch,
     WantedGallery,
     WantedGalleryManager,
-    WantedImage,
     upload_found_wanted_image_thumbnail_handler,
     upload_wanted_image_handler,
     upload_wanted_image_thumbnail_handler,
@@ -174,6 +173,9 @@ __all__ = [
     "GalleryGroupPossibleMatches",
     "GalleryMatchGroup",
     "GalleryMatchGroupEntry",
+    # Notifications
+    "NotificationChannel",
+    "NotificationDelivery",
     # User
     "AdminReportSubscription",
     "Profile",
@@ -184,11 +186,9 @@ __all__ = [
     "users_with_perm",
     # Wanted
     "FoundGallery",
-    "FoundWantedImageOnArchive",
     "GalleryMatch",
     "WantedGallery",
     "WantedGalleryManager",
-    "WantedImage",
     "upload_found_wanted_image_thumbnail_handler",
     "upload_wanted_image_handler",
     "upload_wanted_image_thumbnail_handler",

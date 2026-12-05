@@ -54,7 +54,9 @@ def filter_galleries_no_request(
     filter_args: dict[str, Any] | QueryDict,
     *,
     max_tags: int | None = MAX_API_TAG_FILTERS,
+    include_deleted: bool = False,
 ) -> "QuerySet[Gallery]":
+    """include_deleted also returns deleted galleries (only normal ones otherwise), for authenticated exports."""
 
     # sort and filter results by parameters
     order = "posted"
@@ -65,7 +67,12 @@ def filter_galleries_no_request(
     if asc_desc and isinstance(asc_desc, str) and asc_desc == "desc":
         order = "-" + order
 
-    results = Gallery.objects.eligible_for_use().order_by(order)
+    if include_deleted:
+        results = Gallery.objects.filter(
+            status__in=(Gallery.StatusChoices.NORMAL, Gallery.StatusChoices.DELETED)
+        ).order_by(order)
+    else:
+        results = Gallery.objects.eligible_for_use().order_by(order)
 
     if filter_args["public"]:
         results = results.filter(public=bool(filter_args["public"]))

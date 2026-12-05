@@ -47,6 +47,7 @@ from viewer.utils.requests import double_check_auth, authenticate_by_token
 from viewer.views.head import render_error
 from viewer.services.archive_extraction import ArchiveExtractionService
 from viewer.services import cold_storage
+from viewer.services.compare import CompareObjectsService
 
 logger = logging.getLogger(__name__)
 crawler_settings = settings.CRAWLER_SETTINGS
@@ -65,6 +66,7 @@ ARCHIVE_PAGE_TASK_TYPES = {
     "extract_context": "contextual_extractor_worker",
     "recalc_info": "fileinfo_worker",
     "calc_sha1": "calculate_sha1_worker",
+    "fill_image_data": "fill_image_data_worker",
     "mark_similar": "mark_similar_worker",
     "convert": "convert_archive_worker",
 }
@@ -693,20 +695,34 @@ def image_data_list(request: HttpRequest, pk: int) -> HttpResponse:
 
     has_contextual_props = False
     contextual_image_count = 0
-    # Contextual info is only shown to authenticated users.
-    if request.user.is_authenticated and results and results.object_list:
+    if results and results.object_list:
         image_ct = ContentType.objects.get_for_model(Image)
         image_pks = [img.pk for img in results.object_list if img.pk]
+        # Contextual info is only shown to authenticated users, and so are the hashes other than the public ones.
+        props_filter = Q(tag="hash-compare")
+        if request.user.is_authenticated:
+            props_filter |= Q(tag="manga-extractor")
+        else:
+            props_filter &= Q(name__in=CompareObjectsService.public_algorithms)
         props_by_img: dict[int, list[ItemProperties]] = {}
-        for prop in ItemProperties.objects.filter(
-            content_type=image_ct, object_id__in=image_pks, tag="manga-extractor"
-        ).order_by("name"):
+        hashes_by_img: dict[int, list[tuple[str, str]]] = {}
+        for prop in ItemProperties.objects.filter(props_filter, content_type=image_ct, object_id__in=image_pks).order_by(
+            "name"
+        ):
+            if prop.tag == "hash-compare":
+                if prop.name != "sha1" and prop.value:
+                    hashes_by_img.setdefault(prop.object_id, []).append((prop.name, prop.value))
+                continue
             if prop.name == "bubble_transcripts":
                 parsed = prop.parsed_json
                 if isinstance(parsed, list):
                     setattr(prop, "bubble_list", parsed)
             props_by_img.setdefault(prop.object_id, []).append(prop)
         for img in results.object_list:
+            # SHA1 always comes first, from the image itself.
+            img_hashes = [("sha1", img.sha1)] if img.sha1 else []
+            img_hashes.extend(hashes_by_img.get(img.pk, []))
+            setattr(img, "hash_list", img_hashes)
             img_props = props_by_img.get(img.pk, [])
             setattr(img, "contextual_properties", img_props)
             if img_props:
@@ -1263,6 +1279,36 @@ def calculate_images_sha1(request: HttpRequest, pk: int) -> HttpResponse:
         raise Http404("Archive does not exist")
 
 
+@require_POST
+def fill_image_data(request: HttpRequest, pk: int) -> HttpResponse:
+    """Calculate only the image data the archive is missing (queued to background worker)."""
+
+    if not request.user.has_perm("viewer.publish_archive"):
+        return render_error(request, "You don't have the permission to fill the image data.")
+
+    try:
+        with transaction.atomic():
+            archive = Archive.objects.select_for_update().get(pk=pk)
+            target_url = get_safe_referer(request, archive.get_absolute_url())
+
+            active_task = client.get_active_archive_task(archive.pk, "fill_image_data_worker")
+            if active_task:
+                return task_action_response(
+                    request, active_task, target_url, "Filling the image data is already queued or in progress.", messages.INFO
+                )
+
+            logger.info("Queueing image data fill for Archive: {}".format(archive.get_absolute_url()))
+            task = client.enqueue(
+                args=[archive.pk],
+                task_type="fill_image_data_worker",
+                user=request.user,
+                event_action="FILL_IMAGE_DATA",
+            )
+            return task_action_response(request, task, target_url, "Queued filling the missing image data.")
+    except Archive.DoesNotExist:
+        raise Http404("Archive does not exist")
+
+
 @login_required
 @require_POST
 def recalc_info(request: HttpRequest, pk: int) -> HttpResponse:
@@ -1540,9 +1586,8 @@ def delete_archive(request: HttpRequest, pk: int) -> HttpResponse:
 
             return HttpResponseRedirect(reverse("viewer:main-page"))
 
-    d = {"archive": archive}
-
-    inlined = request.GET.get("inline", None)
+    inlined = bool(request.GET.get("inline", None))
+    d = {"archive": archive, "inlined": inlined}
 
     if inlined:
         return render(request, "viewer/include/delete_archive.html", d)

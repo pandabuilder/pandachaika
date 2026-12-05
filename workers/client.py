@@ -189,6 +189,7 @@ TASK_TYPE_ALIAS_GROUPS: list[set[str]] = [
     {"extract_worker", "extract_archives"},
     {"reduce_worker", "reduce_archives", "reduce_archive"},
     {"calculate_sha1_worker", "calculate_images_sha1"},
+    {"fill_image_data_worker"},
     {"convert_archive_worker", "check_and_convert_filetype", "convert_archive"},
     {"clone_archive_worker", "clone_plus", "clone_archive"},
     {"split_archive_worker", "split_archive", "split_archives"},
@@ -209,6 +210,7 @@ TASK_TYPE_ALIAS_GROUPS: list[set[str]] = [
     {"archive_batch_worker"},
     {"gallery_batch_worker"},
     {"reconcile_downloads_worker", "reconcile_downloads"},
+    {"media_cleanup_worker", "cleanup_media_dirs"},
     {"update_provider_wanted_worker"},
     {"send_email_worker"},
 ]

@@ -557,52 +557,6 @@ class RegistryApiArchiveEndpointsTests(BaseRegistryApiMixin, TestCase):
         response = self._api_get(self.anon_client, **{"archive-group-entry-archive": 999999})
         self.assertEqual(response.status_code, 404)
 
-    def test_get_archive_wanted_image_unauthenticated_404(self):
-        response = self._api_get(self.anon_client, **{"archive-wanted-image": self.archive_pub.pk})
-        self.assertEqual(response.status_code, 404)
-
-    def test_get_archive_wanted_image_invalid_id(self):
-        response = self._api_get(self.auth_client, **{"archive-wanted-image": "not-an-int"})
-        self.assertEqual(response.status_code, 404)
-
-    def test_get_archive_wanted_image_not_found(self):
-        response = self._api_get(self.auth_client, **{"archive-wanted-image": 999999})
-        self.assertEqual(response.status_code, 404)
-
-    @patch.object(Archive, "get_wanted_images_similarity_mark")
-    def test_get_archive_wanted_image_no_active_wanted_images(self, mock_mark):
-        mock_mark.return_value = (-2, [])
-        response = self._api_get(self.auth_client, **{"archive-wanted-image": self.archive_pub.pk})
-        self.assertEqual(response.status_code, 404)
-        data = json.loads(response.content)
-        self.assertEqual(data["result"], "No active WantedImages.")
-
-    @patch.object(Archive, "get_wanted_images_similarity_mark")
-    def test_get_archive_wanted_image_cannot_run_match(self, mock_mark):
-        mock_mark.return_value = (-1, [])
-        response = self._api_get(self.auth_client, **{"archive-wanted-image": self.archive_pub.pk})
-        self.assertEqual(response.status_code, 404)
-        data = json.loads(response.content)
-        self.assertEqual(data["result"], "Could not run Image Match.")
-
-    @patch.object(Archive, "get_wanted_images_similarity_mark")
-    def test_get_archive_wanted_image_success(self, mock_mark):
-        mock_wanted_img = MagicMock()
-        mock_wanted_img.get_image_url.return_value = "/media/wanted/test.jpg"
-        mock_wanted_img.image_name = "test.jpg"
-        mock_wanted_img.minimum_features = 10
-
-        mock_mark.return_value = (0, [(mock_wanted_img, 15, True, b"dummy_img_data")])
-        response = self._api_get(self.auth_client, **{"archive-wanted-image": self.archive_pub.pk})
-        self.assertEqual(response.status_code, 200)
-        data = json.loads(response.content)
-        self.assertIn("archive", data)
-        self.assertIn("matches", data)
-        self.assertEqual(len(data["matches"]), 1)
-        self.assertEqual(data["matches"][0]["name"], "test.jpg")
-        self.assertTrue(data["matches"][0]["found_match"])
-        self.assertIn("data:image/jpeg;base64,", data["matches"][0]["found_image"])
-
 
 class RegistryApiGalleryEndpointsTests(BaseRegistryApiMixin, TestCase):
     """Tests for gallery-related GET endpoints in registry.py."""

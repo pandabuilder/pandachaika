@@ -52,7 +52,7 @@ def map_external_gallery_data_to_internal(gallery_data: DataDict) -> GalleryData
     internal_gallery_data.extra_provider_data = list()
 
     if "parent_gid" in gallery_data:
-        internal_gallery_data.parent_gallery_gid = gallery_data["parent_gid"]
+        internal_gallery_data.parent_gallery_gid = str(gallery_data["parent_gid"])
         if "parent_key" in gallery_data:
             parent_link = link_from_gid_token_fjord(gallery_data["parent_gid"], gallery_data["parent_key"])
             internal_gallery_data.extra_provider_data.append(("parent", "text", parent_link))
