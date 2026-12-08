@@ -169,6 +169,8 @@ FILTER_CHIP_LABELS: dict[str, str] = {
     "no-custom-tags": "No custom tags",
     "with-custom-tags": "Has custom tags",
     "with-scopeless-tags": "Has scopeless tags",
+    "with-context-info": "Has context info",
+    "no-context-info": "No context info",
     "gallery-in-queue": "Gallery in submit queue",
     "marked": "Marked",
     "and-mark-conditions": "Match all mark conditions",

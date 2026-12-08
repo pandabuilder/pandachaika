@@ -1,8 +1,7 @@
 import io
 import os
-import shutil
 import tempfile
-import zipfile
+import typing
 from concurrent.futures import Future
 from concurrent.futures.process import BrokenProcessPool
 from unittest.mock import MagicMock, patch
@@ -10,14 +9,16 @@ from unittest.mock import MagicMock, patch
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import SimpleTestCase, TestCase
+import numpy as np
 from PIL import ExifTags, Image as PImage, ImageChops, ImageOps
 
-from core.base.image_ops import downscale_upright
+from core.base.image_ops import downscale_upright, img_to_thumbnail
 from core.base.process_pool import run_tasks_in_pool, shutdown_process_pool
 from viewer.models import Archive
 from viewer.services.archive_extraction import ArchiveExtractionService
 from viewer.tests.pool_tasks import double_or_fail, double_or_kill_process
+from viewer.tests.support import TempMediaMixin, zip_bytes
 
 
 def make_image(
@@ -37,14 +38,6 @@ def make_image(
         exif[ExifTags.Base.Orientation] = orientation
     buf = io.BytesIO()
     im.save(buf, fmt, exif=exif)
-    return buf.getvalue()
-
-
-def make_zip(members: dict[str, bytes]) -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        for name, data in members.items():
-            zf.writestr(name, data)
     return buf.getvalue()
 
 
@@ -89,10 +82,60 @@ class DownscaleUprightTests(SimpleTestCase):
                         make_image((400, 300), fmt, mode, None if fmt == "GIF" else orientation)
                     )
 
+    def test_16_bit_grayscale_is_scaled_not_clamped(self) -> None:
+        # Pillow's convert() clamps 16-bit values to 255, which turned these pages almost all white.
+        gray = PImage.linear_gradient("L").resize((90, 120))
+        wide = PImage.fromarray(np.asarray(gray, dtype=np.uint16) * 257)
+        buf = io.BytesIO()
+        wide.save(buf, "PNG")
+        opened = PImage.open(io.BytesIO(buf.getvalue()))
+        self.assertTrue(opened.mode.startswith("I"))
+
+        result = downscale_upright(opened, self.get_box)
+
+        self.assertEqual(result.mode, "RGB")
+        self.assertEqual(result.size, gray.size)
+        self.assertLessEqual(max(ImageChops.difference(result.convert("L"), gray).tobytes()), 1)
+
     def test_small_images_are_not_enlarged(self) -> None:
         self.assertEqual(
             downscale_upright(PImage.open(io.BytesIO(make_image((60, 40)))), self.get_box).size, (60, 40)
         )
+
+
+class ImgToThumbnailTests(SimpleTestCase):
+    @staticmethod
+    def open_16_bit_png(values: np.ndarray) -> PImage.Image:
+        buf = io.BytesIO()
+        PImage.fromarray(values.astype(np.uint16)).save(buf, "PNG")
+        return PImage.open(io.BytesIO(buf.getvalue()))
+
+    def test_16_bit_grayscale_keeps_its_brightness(self) -> None:
+        # Each image used to be stretched from its own darkest to brightest value: flat pages divided by zero, and
+        # low-contrast ones came out with more contrast than the page.
+        low_contrast = np.tile(np.linspace(20000, 50000, 300), (400, 1))
+        for name, values in (
+            ("white", np.full((400, 300), 65535)),
+            ("black", np.zeros((400, 300))),
+            ("gray", np.full((400, 300), 32896)),
+            ("low contrast", low_contrast),
+        ):
+            with self.subTest(name):
+                opened = self.open_16_bit_png(values)
+                self.assertTrue(opened.mode.startswith("I"))
+
+                result = img_to_thumbnail(opened)
+
+                self.assertEqual(result.mode, "RGB")
+                self.assertEqual(result.size, (250, 333))
+                low, high = typing.cast(tuple[int, int], result.convert("L").getextrema())
+                self.assertAlmostEqual(low, values.min() / 257, delta=2)
+                self.assertAlmostEqual(high, values.max() / 257, delta=2)
+
+    def test_float_grayscale_is_scaled_from_0_to_1(self) -> None:
+        result = img_to_thumbnail(PImage.new("F", (300, 400), 0.5))
+        for value in typing.cast(tuple[int, int], result.convert("L").getextrema()):
+            self.assertAlmostEqual(value, 0.5 * 255, delta=1)
 
 
 class RunTasksInPoolTests(TestCase):
@@ -145,18 +188,21 @@ class RunTasksInPoolTests(TestCase):
             self.assertEqual(run_tasks_in_pool(double_or_fail, [1, 2, 3]), [100, 4, 6])
 
 
-class ArchiveExtractionTests(TestCase):
+class ArchiveExtractionTests(TempMediaMixin, TestCase):
+    user: User
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="extractor", password="password123")
+
     def setUp(self) -> None:
-        self.media_root = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.media_root, ignore_errors=True)
-        media_override = override_settings(MEDIA_ROOT=self.media_root)
-        media_override.enable()
-        self.addCleanup(media_override.disable)
-        self.user = User.objects.create_user(username="extractor", password="password123")
+        super().setUp()
 
     def create_archive(self, zip_data: bytes) -> Archive:
         archive = Archive.objects.create(title="Extraction", user=self.user)
         archive.zipped.save("extraction.zip", ContentFile(zip_data), save=True)
+        archive.create_missing_images()
         return archive
 
     def extracted_files(self) -> list[str]:
@@ -171,7 +217,7 @@ class ArchiveExtractionTests(TestCase):
 
     def test_extract_keeps_the_files_and_their_order(self) -> None:
         pages = {f"{i:02d}.jpg": make_image((100 + i, 200)) for i in range(1, 8)}
-        archive = self.create_archive(make_zip({**pages, "info.txt": b"text"}))
+        archive = self.create_archive(zip_bytes({**pages, "info.txt": b"text"}))
         activity_callback = MagicMock()
         setattr(archive, "_activity_callback", activity_callback)
 
@@ -193,7 +239,7 @@ class ArchiveExtractionTests(TestCase):
         vertical = settings.CRAWLER_SETTINGS.vertical_image_max_width
         horizontal = settings.CRAWLER_SETTINGS.horizontal_image_max_width
         archive = self.create_archive(
-            make_zip(
+            zip_bytes(
                 {
                     "01.png": make_image((vertical * 2, vertical * 3), "PNG"),
                     "02.jpg": make_image((horizontal * 2, horizontal)),
@@ -212,8 +258,8 @@ class ArchiveExtractionTests(TestCase):
 
     def test_extract_nested_zip(self) -> None:
         pages = [make_image((100 + i, 150)) for i in range(3)]
-        nested = make_zip({"01.jpg": pages[1], "02.jpg": pages[2]})
-        archive = self.create_archive(make_zip({"01.jpg": pages[0], "02.zip": nested}))
+        nested = zip_bytes({"01.jpg": pages[1], "02.jpg": pages[2]})
+        archive = self.create_archive(zip_bytes({"01.jpg": pages[0], "02.zip": nested}))
 
         self.assertTrue(ArchiveExtractionService.extract(archive))
 
@@ -230,10 +276,10 @@ class ArchiveExtractionTests(TestCase):
         members = {
             "01.jpg": make_image(),
             "02.png": page,
-            "03.zip": make_zip({"01.png": nested_page}),
+            "03.zip": zip_bytes({"01.png": nested_page}),
             "info.txt": text,
         }
-        zip_data = make_zip(members)
+        zip_data = zip_bytes(members)
         for name, content in (("image", page), ("nested zip", nested_page), ("other file", text)):
             for resized in (False, True):
                 with self.subTest(name=name, resized=resized):
@@ -247,7 +293,7 @@ class ArchiveExtractionTests(TestCase):
                     self.assert_not_extracted(archive)
 
     def test_invalid_image_fails_without_leaving_files(self) -> None:
-        archive = self.create_archive(make_zip({"01.jpg": make_image(), "02.jpg": b"not an image"}))
+        archive = self.create_archive(zip_bytes({"01.jpg": make_image(), "02.jpg": b"not an image"}))
         with self.assertRaises(OSError):
             ArchiveExtractionService.extract(archive)
         self.assert_not_extracted(archive)

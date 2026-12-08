@@ -66,13 +66,17 @@ class StatsApiUnitTestCase(SimpleTestCase):
 
 
 class StatsApiDbTestCase(TestCase):
-    def setUp(self):
-        self.factory = RequestFactory()
-        self.user = User.objects.create_user(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(
             username="testuser",
             email="test@example.com",
             password="testpassword",
         )
+
+    def setUp(self):
+        self.factory = RequestFactory()
 
     def test_stats_api_heatmap_with_db_data(self):
         """End-to-end test with test database records when database is available."""

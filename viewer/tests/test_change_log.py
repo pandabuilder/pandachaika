@@ -173,8 +173,10 @@ class GalleryChangeTrackingTests(TestCase):
 
 
 class ArchiveChangeTrackingTests(TestCase):
-    def setUp(self):
-        self.user = User.objects.create_user("owner")
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user("owner")
 
     def test_archive_changes(self):
         gallery = Gallery.objects.create(gid="1", provider="panda")
@@ -202,12 +204,14 @@ class ArchiveChangeTrackingTests(TestCase):
 
 
 class ArchiveCustomTagTrackingTests(TestCase):
-    def setUp(self):
-        self.user = User.objects.create_superuser("admin", password="x")
-        self.archive = Archive.objects.create(title="A", zipped="a.zip", user=self.user)
-        self.custom = Tag.objects.create(scope="custom", name="mine")
-        self.other = Tag.objects.create(scope="custom", name="other")
-        self.system = Tag.objects.create(scope="artist", name="from-gallery")
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_superuser("admin", password="x")
+        cls.archive = Archive.objects.create(title="A", zipped="a.zip", user=cls.user)
+        cls.custom = Tag.objects.create(scope="custom", name="mine")
+        cls.other = Tag.objects.create(scope="custom", name="other")
+        cls.system = Tag.objects.create(scope="artist", name="from-gallery")
 
     def rows(self):
         return [(r.custom_tags_added, r.custom_tags_removed) for r in ArchiveChange.objects.filter(archive=self.archive).order_by("id")]

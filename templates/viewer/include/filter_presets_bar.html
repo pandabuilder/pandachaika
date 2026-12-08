@@ -368,7 +368,7 @@
     btn.addEventListener('click', async function () {
       const id = btn.dataset.fpId;
       const name = btn.dataset.fpName || 'this preset';
-      if (!confirm(`Delete Smart View "${name}"?`)) return;
+      if (!(await PG.confirm(`Delete Smart View "${name}"?`, { confirmText: 'Delete' }))) return;
       showError(manageError, '');
       try {
         const res = await fetch(`${apiUrl}${id}/`, {

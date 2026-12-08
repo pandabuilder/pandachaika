@@ -50,9 +50,7 @@ from workers import client
 logger = logging.getLogger(__name__)
 
 
-def process_gallery_page(
-    request: HttpRequest, gallery: Gallery, tool: str | None = None, view_style: str = "old"
-) -> HttpResponse:
+def process_gallery_page(request: HttpRequest, gallery: Gallery, tool: str | None = None) -> HttpResponse:
 
     if tool is not None and request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
@@ -175,13 +173,10 @@ def process_gallery_page(
         }
     )
 
-    template = "viewer/gallery_new.html" if view_style == "new" else "viewer/gallery_old.html"
-    return render(request, template, d)
+    return render(request, "viewer/gallery.html", d)
 
 
-def gallery_details_gid_provider(
-    request: HttpRequest, tool: str | None = None, view_style: str = "old"
-) -> HttpResponse:
+def gallery_details_gid_provider(request: HttpRequest, tool: str | None = None) -> HttpResponse:
     if "gid" in request.GET:
         gallery_gid = request.GET["gid"]
         qs = Gallery.objects.select_related("first_gallery", "parent_gallery", "magazine").prefetch_related(
@@ -200,13 +195,11 @@ def gallery_details_gid_provider(
     if not (gallery.public or request.user.is_authenticated):
         raise Http404("Gallery does not exist")
 
-    return process_gallery_page(request, gallery, tool, view_style)
+    return process_gallery_page(request, gallery, tool)
 
 
-def gallery_details(
-    request: HttpRequest, pk: int, tool: str | None = None, view_style: str = "old"
-) -> HttpResponse:
-    """Gallery details page. ``view_style`` works like in ``archive_details``."""
+def gallery_details(request: HttpRequest, pk: int, tool: str | None = None) -> HttpResponse:
+    """Gallery details page."""
     try:
         gallery = (
             Gallery.objects.select_related("first_gallery", "parent_gallery", "magazine")
@@ -218,7 +211,7 @@ def gallery_details(
     if not (gallery.public or request.user.is_authenticated):
         raise Http404("Gallery does not exist")
 
-    return process_gallery_page(request, gallery, tool, view_style)
+    return process_gallery_page(request, gallery, tool)
 
 
 @login_required
@@ -394,7 +387,7 @@ def gallery_thumb(request: HttpRequest, pk: int) -> HttpResponse:
     if not has_thumb:
         return HttpResponseRedirect(static("imgs/no_cover.png"))
 
-    if "HTTP_X_FORWARDED_HOST" in request.META:
+    if crawler_settings.urls.behind_proxy:
         response = HttpResponse()
         response["Content-Type"] = "image/jpeg"
         # response["Content-Disposition"] = 'attachment; filename*=UTF-8\'\'{0}'.format(
@@ -730,14 +723,7 @@ def quick_gallery_search(request: HttpRequest) -> QuerySet[Gallery]:
     qsearch = request.GET.get("qsearch", "")
 
     # URL search
-    url = qsearch
-
-    parsers = crawler_settings.provider_context.get_parsers(crawler_settings)
-    gallery_ids_providers = list()
-    for parser in parsers:
-        if parser.id_from_url_implemented():
-            accepted_urls = parser.filter_accepted_urls((url,))
-            gallery_ids_providers.extend([(parser.id_from_url(x), parser.name) for x in accepted_urls])
+    gallery_ids_providers = crawler_settings.provider_context.match_gallery_url(qsearch, crawler_settings)
 
     if gallery_ids_providers:
         query = reduce(operator.or_, (Q(gid=gid, provider=provider) for gid, provider in gallery_ids_providers))
@@ -863,6 +849,8 @@ def filter_galleries_simple(params: dict[str, Any]) -> GalleryQuerySet:
         results = results.annotate(
             num_contains=Count("gallery_contains"), num_chapters=Count("magazine_chapters")
         ).filter(Q(num_contains__eq=0) & Q(num_chapters__eq=0))
+    if "missing_thumbnail" in params and params["missing_thumbnail"]:
+        results = results.missing_thumbnail_file()
     return results
 
 

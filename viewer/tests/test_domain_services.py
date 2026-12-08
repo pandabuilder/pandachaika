@@ -397,7 +397,7 @@ class DomainServicesTestCase(TestCase):
             if archive and archive.thumbnail and archive.thumbnail.name and os.path.exists(archive.thumbnail.path):
                 os.unlink(archive.thumbnail.path)
 
-    def test_generate_image_set_bulk_delete_and_create(self):
+    def test_create_missing_images_only_fills_an_empty_image_set(self):
         temp_zip = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
         archive = None
         try:
@@ -413,22 +413,18 @@ class DomainServicesTestCase(TestCase):
                 archive.zipped.save("gen_image_set.zip", File(f), save=False)
 
             with patch.object(Image.objects, "bulk_create", wraps=Image.objects.bulk_create) as mock_bulk_create:
-                res = archive.generate_image_set()
-                self.assertTrue(res)
+                self.assertTrue(archive.create_missing_images())
                 mock_bulk_create.assert_called_once()
-                self.assertEqual(archive.image_set.count(), 3)
+            self.assertEqual(
+                list(archive.image_set.order_by("archive_position").values_list("archive_position", "position")),
+                [(1, 1), (2, 2), (3, 3)],
+            )
 
-            # Re-running with force=True should bulk delete and bulk create again
-            with (
-                patch.object(Image.objects, "bulk_create", wraps=Image.objects.bulk_create) as mock_bulk_create,
-                patch.object(Image, "delete") as mock_img_delete,
-            ):
-                res = archive.generate_image_set(force=True)
-                self.assertTrue(res)
-                mock_bulk_create.assert_called_once()
-                # per-row img.delete() must not be called
-                mock_img_delete.assert_not_called()
-                self.assertEqual(archive.image_set.count(), 3)
+            # Images already exist, so a second run leaves them alone.
+            with patch.object(Image.objects, "bulk_create", wraps=Image.objects.bulk_create) as mock_bulk_create:
+                self.assertFalse(archive.create_missing_images())
+                mock_bulk_create.assert_not_called()
+            self.assertEqual(archive.image_set.count(), 3)
         finally:
             if os.path.exists(temp_zip.name):
                 os.unlink(temp_zip.name)
@@ -450,7 +446,7 @@ class DomainServicesTestCase(TestCase):
             with open(temp_zip.name, "rb") as f:
                 archive.zipped.save("extract_bulk.zip", File(f), save=False)
 
-            archive.generate_image_set()
+            archive.create_missing_images()
             self.assertEqual(archive.image_set.count(), 2)
 
             with (

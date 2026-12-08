@@ -411,9 +411,30 @@ notifications:
   # Default: 30
   history_days: 30
 
+  # Operational notifications (failed tasks, provider bans, scheduler errors,
+  # new submissions) about the same thing are sent to a channel at most once per
+  # this many minutes. What happens in between is sent together at the end.
+  # 0: no cooldown.
+  # Default: 60.0
+  operational_cooldown_minutes: 60.0
+
   # Pushover application API token used by the Pushover channels that don't
   # set their own, so users only need their user key.
   pushover_app_token: ''
+
+  # Don't let webhook channels reach loopback, private, link-local (cloud
+  # metadata such as 169.254.169.254), shared (CGNAT), multicast or other
+  # non-public addresses, except the hosts in webhook_allowed_hosts. Turn it on
+  # when users other than the operator can create webhooks
+  # (viewer.use_webhook_notifications).
+  # Default: false
+  webhook_block_private_addresses: false
+
+  # Hosts webhooks may reach even when webhook_block_private_addresses is on:
+  # a host name (homeassistant.lan), every subdomain of a domain
+  # (*.example.lan), an IP address or a CIDR network (192.168.1.0/24).
+  # Default: []
+  webhook_allowed_hosts: []
 
 # ------------------------------------------------------------------------------
 # Backlog Search Crawler
@@ -506,9 +527,21 @@ elasticsearch:
   # Default: 'viewer_match'
   match_index_name: viewer_match
 
-  # Only index public archives, hiding private archives from search.
+  # Only index public archives and galleries. Not needed to hide private items: the search pages, the Explorer and
+  # the search API only show public items to anonymous users. Only turn it on when something else reads the index
+  # directly.
   # Default: false
   only_index_public: false
+
+  # Enable the content index (page transcripts, speech bubbles and contextual metrics from
+  # manga-extractor) and the Content Search page. Archives are indexed when their contextual
+  # info is extracted; fill it for existing ones with: manage.py push-to-index -rc -pc
+  # Default: false
+  enable_content: false
+
+  # Elasticsearch index name for archive and page contents (manga-extractor data).
+  # Default: 'viewer_content'
+  content_index_name: viewer_content
 
   # Request timeout (in seconds) for Elasticsearch queries.
   # Default: 20
@@ -840,7 +873,8 @@ urls:
   # Default: ''
   viewer_main_url: ''
 
-  # Set to true if running behind a reverse proxy (Nginx, Traefik, Caddy) to fix absolute URL generation.
+  # Set to true if running behind a reverse proxy (Nginx, Traefik, Caddy) to fix absolute URL generation
+  # and enable X-Accel-Redirect file/image serving.
   # Default: false
   behind_proxy: false
 
@@ -862,13 +896,6 @@ urls:
     - images_sha1_similarity
     - images_phash_similarity
 
-  # Serve the new archive and gallery detail pages at /archive/<id>/ and /gallery/<id>/.
-  # The old ones stay at /archive_old/<id>/ and /gallery_old/<id>/. When false, /archive/ and /gallery/
-  # show the old pages and the new ones are at /archive_new/<id>/ and /gallery_new/<id>/.
-  # Read at startup: changing it needs a restart.
-  # Default: false
-  new_detail_views_as_default: false
-
   # Base URL of an external CDN or media server used to offload heavy archive downloads.
   # Default: ''
   external_media_server: ''
@@ -880,6 +907,11 @@ urls:
   # Canonical public-facing URL (scheme + domain) used to construct absolute URLs in background tasks.
   # Default: ''
   main_webserver_url: ''
+
+  # Name of this site, shown in notifications and admin report emails to tell instances apart.
+  # Empty: the host of main_webserver_url.
+  # Default: ''
+  site_name: ''
 
   # Route standard search queries directly to Elasticsearch endpoints.
   # Default: false
@@ -1149,6 +1181,11 @@ manga_extractor:
           - japanese_metrics.katakana_count
           - japanese_metrics.kanji_ratio
           - japanese_metrics.estimated_jlpt_level
+          # Speech bubble boxes (with their text) and the page size they refer to: lets Content Search
+          # point at the matching bubble on the page.
+          - bubbles
+          - width
+          - height
 
         # Prune previously stored 'manga-extractor' fields removed from the above lists on re-extraction.
         # Default: true

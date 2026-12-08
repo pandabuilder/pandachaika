@@ -374,7 +374,7 @@ issue (see viewer.services.release_series._suggest) is pre-checked. "Add checked
       event.preventDefault();
       const selected = Array.from(document.querySelectorAll(bulk.dataset.rsBacklogBulk)).filter(x => x.checked).map(itemFrom);
       if (!selected.length) {
-        alert('Select at least one missing issue.');
+        PG.alert('Select at least one missing issue.', { title: 'Nothing selected' });
         return;
       }
       open(selected);
@@ -388,7 +388,7 @@ issue (see viewer.services.release_series._suggest) is pre-checked. "Add checked
   if (addBtn) addBtn.addEventListener('click', async function () {
     const checked = Array.from(results.querySelectorAll('input.rs-hit:checked'));
     if (!checked.length) return;
-    if (!confirm('Queue ' + checked.length + ' link' + (checked.length === 1 ? '' : 's') + ' in the web crawler?')) return;
+    if (!(await PG.confirm('Queue ' + checked.length + ' link' + (checked.length === 1 ? '' : 's') + ' in the web crawler?'))) return;
     const body = new FormData();
     checked.forEach(cb => body.append('url', cb.value));
     body.append('reason', reasonEl ? reasonEl.value : '');

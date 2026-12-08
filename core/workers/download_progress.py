@@ -259,6 +259,7 @@ class DownloadProgressChecker(BaseScheduler):
                     did_work = bool(self.check_downloads())
                 except Exception as e:
                     logger.error(f"Error in DownloadProgressChecker job cycle: {e}")
+                    self.report_error(e)
 
                 # Persist immediately only when active; idle ticks stay in memory for batched heartbeat sync.
                 self.update_last_run(django_tz.now(), persist=did_work)

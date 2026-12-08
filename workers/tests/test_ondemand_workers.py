@@ -16,8 +16,12 @@ User = get_user_model()
 
 class OnDemandWorkerTests(TestCase):
 
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="ondemanduser", password="password123")
+
     def setUp(self):
-        self.user = User.objects.create_user(username="ondemanduser", password="password123")
         self.settings = Settings(load_from_disk=False)
         self.settings.is_worker_process = False  # Simulates web process
         self.runner_settings = Settings(load_from_disk=False)
@@ -36,11 +40,12 @@ class OnDemandWorkerTests(TestCase):
         self.assertEqual(task.status, TaskQueue.Status.COMPLETED)
         self.assertEqual(task.result, summary)
 
-    def test_task_types_without_a_result_leave_it_null(self):
+    def test_handlers_without_a_dict_result_leave_it_null(self):
         from unittest.mock import patch
 
         task = TaskQueue.objects.create(task_type="folder_crawler", args=["/test/folder"])
         claimed = self.runner.claim_next_job()
+        # A bare mock returns a MagicMock, which isn't a summary.
         with patch("core.local.foldercrawler.FolderCrawler.start_crawling"):
             self.runner.execute_job(claimed)
         task.refresh_from_db()
@@ -210,7 +215,7 @@ class OnDemandWorkerTests(TestCase):
         self.assertEqual(claimed.pk, task.pk)
         self.assertTrue(client.is_archive_publishing(a1.pk))
 
-        def fake_set_public(reason="", skip_zip_check=False):
+        def fake_set_public(reason=""):
             a1.public = True
             a1.reason = reason
             a1.save()
@@ -222,7 +227,7 @@ class OnDemandWorkerTests(TestCase):
         ):
             self.runner.execute_job(claimed)
             mock_test_zip.assert_called_once()
-            mock_set_public.assert_called_once_with(reason="publish test", skip_zip_check=True)
+            mock_set_public.assert_called_once_with(reason="publish test")
 
         claimed.refresh_from_db()
         self.assertEqual(claimed.status, TaskQueue.Status.COMPLETED)

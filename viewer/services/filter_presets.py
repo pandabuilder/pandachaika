@@ -66,6 +66,7 @@ GALLERY_FLAG_FILTERS = [
     "not_contained_container",
     "not_contained_magazine",
     "empty_comment",
+    "missing_thumbnail",
     "tags_or",
     "is-not-in-groups",
     "is-in-single-group",

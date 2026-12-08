@@ -114,9 +114,11 @@ class CleanParamsTests(SimpleTestCase):
 
 
 class LegacyImportTests(TestCase):
-    def setUp(self):
-        self.wani = Provider.objects.create(slug="wanimagazine", name="wanimagazine")
-        self.mugi = Provider.objects.create(slug="mugimugi", name="mugimugi")
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.wani = Provider.objects.create(slug="wanimagazine", name="wanimagazine")
+        cls.mugi = Provider.objects.create(slug="mugimugi", name="mugimugi")
         Provider.objects.create(slug="panda", name="panda")
 
     def attr(self, provider, name, value, data_type="text"):
@@ -194,9 +196,13 @@ class LegacyImportTests(TestCase):
 
 
 class ImportExportViewTests(TestCase):
-    def setUp(self):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
         Provider.objects.create(slug="panda", name="panda")
-        self.admin = User.objects.create_user(username="aw_staff", password="password", is_staff=True)
+        cls.admin = User.objects.create_user(username="aw_staff", password="password", is_staff=True)
+
+    def setUp(self):
         self.client.force_login(self.admin)
 
     def test_staff_only(self):
@@ -266,8 +272,12 @@ class ImportExportViewTests(TestCase):
 
 
 class FormViewTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin = User.objects.create_user(username="aw_form", password="password", is_staff=True)
+
     def setUp(self):
-        self.admin = User.objects.create_user(username="aw_form", password="password", is_staff=True)
         self.client.force_login(self.admin)
 
     def post_data(self, **extra):

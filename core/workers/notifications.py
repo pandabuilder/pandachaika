@@ -41,6 +41,7 @@ class NotificationDispatcher(BaseScheduler):
                     )
             except Exception as e:
                 logger.critical("Error while sending notifications: %s", e)
+                self.report_error(e)
             finally:
                 # Always record the run, so a failing run doesn't make the scheduler spin.
                 self.update_last_run(django_tz.now())

@@ -255,9 +255,13 @@ class PandaLinkCaptureTests(TestCase):
     URL_A = "https://e-hentai.org/g/1001/aaaaaaaaaa/"
     URL_B = "https://e-hentai.org/g/1002/bbbbbbbbbb/"
 
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.provider = Provider.objects.create(name="Panda", slug="panda")
+        cls.link = make_link()
+
     def setUp(self):
-        self.provider = Provider.objects.create(name="Panda", slug="panda")
-        self.link = make_link()
         self.settings = Settings(load_from_disk=True)
         self.settings.monitored_link = self.link
         self.parser = Parser(self.settings)

@@ -1,24 +1,14 @@
 import json
 from unittest.mock import patch
 
-from django.contrib.auth import get_user_model
 from django.contrib.messages import get_messages
-from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from viewer.models import Archive, EventLog
 from viewer.tests.factories import ArchiveFactory
-
-User = get_user_model()
-
-
-def make_user(username: str, *perms: str):
-    user = User.objects.create_user(username=username, password="password")
-    for perm in perms:
-        user.user_permissions.add(Permission.objects.get(codename=perm, content_type__app_label="viewer"))
-    return User.objects.get(pk=user.pk)
+from viewer.tests.support import make_user, run_pending_tasks
 
 
 def public_archive(**kwargs) -> Archive:
@@ -76,17 +66,6 @@ class BinnedArchivesAreUnpublishedTests(TestCase):
         self.assertTrue(archive.binned)
         self.assertFalse(archive.public)
 
-    def _run_pending_tasks(self) -> None:
-        from core.base.setup import Settings
-        from workers.models import TaskQueue
-        from workers.runner import WorkerRunner
-
-        runner = WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False)
-        for task in TaskQueue.objects.filter(status=TaskQueue.Status.PENDING).order_by("pk"):
-            task.status = TaskQueue.Status.PROCESSING
-            task.save(update_fields=["status"])
-            runner.execute_job(task)
-
     def test_batch_recycle_unpublishes(self):
         archive = public_archive()
         self.client.force_login(make_user("recycler", "manage_archive", "recycle_archive"))
@@ -95,7 +74,7 @@ class BinnedArchivesAreUnpublishedTests(TestCase):
             reverse("viewer:manage-archives"),
             {f"sel-{archive.pk}": str(archive.pk), "recycle_archives": "1", "reason": "duplicate"},
         )
-        self._run_pending_tasks()
+        run_pending_tasks()
 
         archive.refresh_from_db()
         self.assertTrue(archive.binned)
@@ -109,7 +88,7 @@ class BinnedArchivesAreUnpublishedTests(TestCase):
             reverse("viewer:manage-archives"),
             {f"sel-{recycled.pk}": str(recycled.pk), "recycle_archives": "1"},
         )
-        self._run_pending_tasks()
+        run_pending_tasks()
         self.client.logout()
 
         data = json.loads(self.client.get(reverse("viewer:main-page"), {"json": "1"}).content)

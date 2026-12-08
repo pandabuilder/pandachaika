@@ -27,6 +27,7 @@ from viewer.models import (
     WantedGallery,
 )
 from viewer.templatetags.viewer_extras import event_action_class
+from viewer.tests.support import run_task
 from viewer.utils.general import page_size
 from viewer.views.admin import _recent_log_level_counts
 from viewer.views.collaborators.upload import submit_queue_statuses
@@ -81,11 +82,15 @@ class HelpersTest(TestCase):
 
 
 class PagesTest(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin = User.objects.create_superuser("admin", "admin@example.invalid", "pw")
+        cls.gallery = Gallery.objects.create(gid="1", token="t", provider="panda", title="Gallery One", filecount=10, filesize=1000)
+        cls.other_gallery = Gallery.objects.create(gid="2", token="t", provider="panda", title="Gallery Two", filecount=10, filesize=1000)
+
     def setUp(self):
-        self.admin = User.objects.create_superuser("admin", "admin@example.invalid", "pw")
         self.client.force_login(self.admin)
-        self.gallery = Gallery.objects.create(gid="1", token="t", provider="panda", title="Gallery One", filecount=10, filesize=1000)
-        self.other_gallery = Gallery.objects.create(gid="2", token="t", provider="panda", title="Gallery Two", filecount=10, filesize=1000)
 
     def test_pages_render(self):
         for name in ("submit-queue", "match-archives", "activity-event-log", "downloads", "logs"):
@@ -273,14 +278,10 @@ class PagesTest(TestCase):
 
         response = self.client.post(url, {f"sel-{self.other_gallery.pk}": str(self.other_gallery.pk), "publish_galleries": ""})
         self.assertRedirects(response, url, fetch_redirect_response=False)
-        from core.base.setup import Settings
         from workers.models import TaskQueue
-        from workers.runner import WorkerRunner
 
         task = TaskQueue.objects.filter(task_type="gallery_batch_worker").latest("pk")
-        task.status = TaskQueue.Status.PROCESSING
-        task.save(update_fields=["status"])
-        WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False).execute_job(task)
+        run_task(task)
         self.other_gallery.refresh_from_db()
         self.assertTrue(self.other_gallery.public)
 
@@ -351,15 +352,11 @@ class PagesTest(TestCase):
         resp = self.client.post(url, {"run_for_all": "1", "real_delete_galleries": ""})
         self.assertRedirects(resp, url, fetch_redirect_response=False)
 
-        from core.base.setup import Settings
         from workers.models import TaskQueue
-        from workers.runner import WorkerRunner
 
         task = TaskQueue.objects.filter(task_type="gallery_batch_worker").latest("pk")
         self.assertEqual(task.args, [self.gallery.pk])
-        task.status = TaskQueue.Status.PROCESSING
-        task.save(update_fields=["status"])
-        WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False).execute_job(task)
+        run_task(task)
 
         self.assertFalse(Gallery.objects.filter(pk=self.gallery.pk).exists())
         self.assertTrue(Gallery.objects.filter(pk=self.other_gallery.pk).exists())
@@ -453,14 +450,10 @@ class PagesTest(TestCase):
 
         response = self.client.post(url, {f"sel-{self.other_gallery.pk}": str(self.other_gallery.pk), "publish_galleries": ""})
         self.assertRedirects(response, url, fetch_redirect_response=False)
-        from core.base.setup import Settings
         from workers.models import TaskQueue
-        from workers.runner import WorkerRunner
 
         task = TaskQueue.objects.filter(task_type="gallery_batch_worker").latest("pk")
-        task.status = TaskQueue.Status.PROCESSING
-        task.save(update_fields=["status"])
-        WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False).execute_job(task)
+        run_task(task)
         self.other_gallery.refresh_from_db()
         self.assertTrue(self.other_gallery.public)
 
@@ -496,25 +489,25 @@ class PagesTest(TestCase):
             },
         )
         self.assertRedirects(resp, url, fetch_redirect_response=False)
-        from core.base.setup import Settings
         from workers.models import TaskQueue
-        from workers.runner import WorkerRunner
 
         task = TaskQueue.objects.filter(task_type="gallery_batch_worker").latest("pk")
-        task.status = TaskQueue.Status.PROCESSING
-        task.save(update_fields=["status"])
-        WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False).execute_job(task)
+        run_task(task)
         self.assertEqual(GalleryMatchGroup.objects.count(), 1)
 
 
 class RedesignedPagesTest(TestCase):
     """Stats, tools, found galleries and the staff archive/gallery review pages on dm-pages."""
 
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin = User.objects.create_superuser("admin", "admin@example.invalid", "pw")
+        cls.gallery = Gallery.objects.create(gid="1", token="t", provider="panda", title="Gallery One", filecount=10, filesize=1000)
+        cls.other_gallery = Gallery.objects.create(gid="2", token="t", provider="fakku", title="Gallery Two", filecount=10, filesize=1000)
+
     def setUp(self):
-        self.admin = User.objects.create_superuser("admin", "admin@example.invalid", "pw")
         self.client.force_login(self.admin)
-        self.gallery = Gallery.objects.create(gid="1", token="t", provider="panda", title="Gallery One", filecount=10, filesize=1000)
-        self.other_gallery = Gallery.objects.create(gid="2", token="t", provider="fakku", title="Gallery Two", filecount=10, filesize=1000)
 
     def test_pages_render_with_dm_pages(self):
         url_names = (
@@ -604,14 +597,10 @@ class RedesignedPagesTest(TestCase):
             url, {f"sel-{archive.pk}": str(archive.pk), "change_archive_reason": "", "archive_reason": "new reason"}
         )
         self.assertRedirects(response, url, fetch_redirect_response=False)
-        from core.base.setup import Settings
         from workers.models import TaskQueue
-        from workers.runner import WorkerRunner
 
         task = TaskQueue.objects.filter(task_type="archive_batch_worker").latest("pk")
-        task.status = TaskQueue.Status.PROCESSING
-        task.save(update_fields=["status"])
-        WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False).execute_job(task)
+        run_task(task)
         archive.refresh_from_db()
         self.assertEqual(archive.reason, "new reason")
 
@@ -638,16 +627,12 @@ class RedesignedPagesTest(TestCase):
             )
             self.assertRedirects(resp, url, fetch_redirect_response=False)
 
-            from core.base.setup import Settings
             from workers.models import TaskQueue
-            from workers.runner import WorkerRunner
 
             task = TaskQueue.objects.filter(task_type="delete_archive_worker").latest("pk")
             self.assertEqual(task.args, [expunged_archive.pk])
             self.assertTrue(task.options["delete_gallery"])
-            task.status = TaskQueue.Status.PROCESSING
-            task.save(update_fields=["status"])
-            WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False).execute_job(task)
+            run_task(task)
 
         self.assertFalse(Archive.objects.filter(pk=expunged_archive.pk).exists())
         self.assertFalse(Gallery.objects.filter(pk=self.gallery.pk).exists())
@@ -676,14 +661,10 @@ class RedesignedPagesTest(TestCase):
         url = reverse("viewer:repeated-archives")
         response = self.client.post(url, {f"del-{diff.pk}": str(diff.pk), "delete_archives": ""})
         self.assertRedirects(response, url, fetch_redirect_response=False)
-        from core.base.setup import Settings
         from workers.models import TaskQueue
-        from workers.runner import WorkerRunner
 
         task = TaskQueue.objects.filter(task_type="delete_archive_worker").latest("pk")
-        task.status = TaskQueue.Status.PROCESSING
-        task.save(update_fields=["status"])
-        WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False).execute_job(task)
+        run_task(task)
         self.assertFalse(Archive.objects.filter(pk=diff.pk).exists())
 
         response = self.client.post(url, {"delete_archives": ""})

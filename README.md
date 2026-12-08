@@ -180,5 +180,7 @@ docker rm -f pg-panda-test
 - [Auto Wanted Sources](docs/AUTO_WANTED.md)
 - [Release Completeness](docs/RELEASE_SERIES.md)
 - [Archive Cold Storage](docs/COLD_STORAGE.md)
+- [Backup and Restore](docs/BACKUP.md)
 - [Notifications (Pushover, webhooks, email)](docs/NOTIFICATIONS.md)
+- [Custom Themes & Visual Styling](docs/THEMING.md)
 - [Changelog](CHANGELOG.md)

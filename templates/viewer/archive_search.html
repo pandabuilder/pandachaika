@@ -1,426 +1,504 @@
 {% extends "viewer/base.html" %}
+{% load static compress viewer_extras %}
 {% block title %}Search | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
-{% load static %}
+
+{% block extra_head %}
+  {% compress css %}
+    <link href="{% static 'css/vendor/jal/style.css' %}" type="text/css" media="all" rel="stylesheet" />
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+  <style>
+    .as-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    .as-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+      gap: 0.75rem;
+    }
+    .as-card {
+      display: flex;
+      flex-direction: column;
+      background: var(--pg-bg-inset);
+      border: 1px solid var(--pg-border-subtle);
+      border-radius: var(--pg-radius-panel);
+      overflow: hidden;
+      transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .as-card:hover {
+      border-color: var(--pg-accent-blue);
+      transform: translateY(-2px);
+      box-shadow: var(--pg-shadow-card-hover);
+    }
+    .as-card-cover-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--pg-bg-darkest);
+      aspect-ratio: 3 / 4;
+      overflow: hidden;
+      text-decoration: none;
+    }
+    .as-card-cover {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      border: 0;
+    }
+    .as-card-body {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      padding: 0.45rem 0.55rem 0.5rem;
+      gap: 0.3rem;
+    }
+    .as-card-title {
+      color: var(--pg-text-primary);
+      text-decoration: none;
+      font-size: 0.92rem;
+      font-weight: 500;
+      line-height: 1.3;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+      overflow: hidden;
+      min-height: 2.35em;
+      overflow-wrap: anywhere;
+    }
+    .as-card-title:hover { color: var(--pg-accent-blue); }
+    .as-card-meta {
+      font-size: 0.84rem;
+      color: var(--pg-text-secondary);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.25rem 0.45rem;
+      margin-top: auto;
+      padding-top: 0.25rem;
+      border-top: 1px solid var(--pg-border-subtle);
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+{% endblock %}
 
 {% block content %}
-  {% load viewer_extras %}
-  {% if messages %}
-    {% for message in messages %}
-      <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %}"
-           role="alert">{{ message }}</div>
-    {% endfor %}
-  {% endif %}
-  <!-- Form  -->
+<div class="container-fluid py-3">
+  {% include "viewer/include/dm_messages.html" %}
+
   {% if user.is_staff %}
-  <form id="archive-row-action-form" method="POST" class="d-none">{% csrf_token %}</form>
+    <form id="archive-row-action-form" method="POST" class="d-none">{% csrf_token %}</form>
   {% endif %}
+
   <form action="{% url 'viewer:archive-search' %}" method="GET">
     <div id="main-search" class="collapse{% if prm.main_filters %} show{% endif %}">
-      {% if search_presets %}
-        <div class="page-line d-flex flex-wrap align-items-center gap-1">
-          <span class="small text-muted me-1"><i class="fas fa-bookmark me-1"></i>Smart Views:</span>
-          {% for p in search_presets %}
-            <a class="btn btn-sm {% if active_preset and active_preset.pk == p.pk %}btn-info{% else %}btn-outline-secondary{% endif %}"
-               href="{% url 'viewer:archive-search' %}?preset={{ p.slug }}"
-               title="{{ p.description }}">{{ p.name }}</a>
-          {% endfor %}
-          {% if active_preset %}
-            <a class="btn btn-sm btn-outline-light ms-1" href="{% url 'viewer:archive-rss' %}?preset={{ active_preset.slug }}" title="RSS feed for this Smart View"><i class="fas fa-rss me-1"></i>RSS</a>
-          {% endif %}
-        </div>
-      {% endif %}
-      {% for field in form %}
-        <div class="page-line">
-          {{ field.errors }}
-          {{ field }}
-        </div>
-      {% endfor %}
-      <div id="extra_filters" class="page-line collapse{% if prm.extra_filters %} show{% endif %}">
-        <div class="row g-1 align-items-center">
-          {% if user.is_staff %}
-              <div class="col-md-auto">
-                <input class="form-control" name="filename" value="{{ display_prms.filename }}" placeholder="Filename"/>
-              </div>
-              <div class="col-md-auto">
-                <input name="match_type" class="form-control" value="{{ display_prms.match_type }}" placeholder="Match Type"/>
-              </div>
-          {% endif %}
-          {% for field in form_simple %}
-              <div class="col-md-auto">
-              <div class="input-group align-items-center">
-                {{ field.label_tag }}{{ field }}
-              </div>
-              </div>
-          {% endfor %}
-        </div>
-      </div>
-      <div class="page-line row g-1 align-items-center">
-      <div class="col-md-auto">
-      <div class="input-group align-items-center">
-        <label for="sort">Sort</label>
-        <select id="sort" name="sort" class="form-control">
-          <option value="posted" {% if prm.sort == "posted" %} selected{% endif %}>posted date</option>
-          {% if user.is_authenticated %}
-            <option value="create_date" {% if prm.sort == "create_date" %} selected{% endif %}>create date</option>
-            <option value="last_modified" {% if prm.sort == "last_modified" %} selected{% endif %}>last modified</option>
-            <option value="public_date" {% if prm.sort == "public_date" %} selected{% endif %}>public date</option>
-          {% else %}
-            <option value="public_date" {% if prm.sort == "public_date" %} selected{% endif %}>public date</option>
-          {% endif %}
-          <option value="title" {% if prm.sort == "title" %} selected{% endif %}>title</option>
-          <option value="title_jpn" {% if prm.sort == "title_jpn" %} selected{% endif %}>title jpn</option>
-          <option value="rating" {% if prm.sort == "rating" %} selected{% endif %}>rating</option>
-          <option value="filecount" {% if prm.sort == "filecount" %} selected{% endif %}>images</option>
-          <option value="filesize" {% if prm.sort == "filesize" %} selected{% endif %}>size</option>
-          <option value="category" {% if prm.sort == "category" %} selected{% endif %}>category</option>
-        </select>
-      </div>
-      </div>
-      <div class="col-md-auto">
-        <select id="asc_desc" name="asc_desc" class="form-control" title="sort_order" aria-label="sort_order">
-          <option value="asc" {% if prm.asc_desc == "asc" %} selected{% endif %}>ascending</option>
-          <option value="desc" {% if prm.asc_desc == "desc" %} selected{% endif %}>descending</option>
-        </select>
-      </div>
-      <div class="col-md-auto">
-        <button type="submit" name="apply" class="btn btn-info">Search</button>
-        <button type="submit" name="clear" class="btn btn-light">Clear</button>
-        <button type="button" class="btn btn-secondary" data-bs-toggle="collapse" data-bs-target="#extra_filters">More filters</button>
-        <button type="submit" name="gen-ddl" class="btn btn-light">Generate DDLs</button>
-        <button type="submit" name="rss" onclick="this.form.action='{% url "viewer:archive-rss" %}'; this.form.submit(); this.form.action='{% url "viewer:main-page" %}'; return false;" class="btn btn-light">View as RSS</button>
-        <button type="submit" name="json" class="btn btn-light">As JSON</button>
-      </div>
-        {% if user.is_authenticated %}
-            <div class="col-md-auto">
-                <div class="form-check">
-                    <input id="checkbox1" class="form-check-input" type="checkbox" name="only_favorites" value="1" {% if display_prms.only_favorites == '1' %}checked{% endif %}><label for="checkbox1">Favorite</label>
-                </div>
-            </div>
-            <div class="col-md-auto">
-                <div class="form-check">
-                    <input id="checkbox2" class="form-check-input" type="checkbox" name="non_public" value="1" {% if display_prms.non_public == '1' %}checked{% endif %}><label for="checkbox2">Private</label>
-                </div>
-            </div>
-            <div class="col-md-auto">
-                <div class="form-check">
-                    <input id="checkbox3" class="form-check-input" type="checkbox" name="public" value="1" {% if display_prms.public == '1' %}checked{% endif %}><label for="checkbox3">Public</label>
-                </div>
-            </div>
-        {% endif %}
-      </div>
-    </div>
-    {% if results %}
-      <ul class="result-container">
-        <!-- Next/Prev page links  -->
-        <li>
-          <div class="row{% if prm.view == "cover" %} page-line{% endif %}">
-            <div class="col-md-4">
-              {% if results.paginator.num_pages > 1 %}
-                <nav>
-                  <ul class="pagination">
-                    <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
-                      <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-                        <span aria-hidden="true">&laquo;</span>
-                      </a>
-                    </li>
-                    {% for p in display_prms.page_range %}
-                      <li class="page-item{% if p == results.number %} active{% endif %}">
-                        <a class="page-link" href="?{% url_replace 'page' p %}">{{ p }}</a>
-                      </li>
-                    {% empty %}
-                      <li class="page-item active"><a class="page-link" href="?{% url_replace 'page' '1' %}">1</a></li>
-                    {% endfor %}
-                    <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
-                      <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}"
-                         aria-label="Last">
-                        <span aria-hidden="true">&raquo;</span>
-                      </a>
-                    </li>
-                  </ul>
-                </nav>
+      <div class="dm-card">
+        <div class="p-3">
+          {% if search_presets %}
+            <div class="d-flex flex-wrap align-items-center gap-1 mb-2 pb-2 border-bottom" style="border-color: var(--pg-border-subtle) !important;">
+              <span class="dm-lbl me-1"><i class="fas fa-bookmark text-info me-1"></i>Smart Views</span>
+              {% for p in search_presets %}
+                <a class="dm-chip dm-chip-link{% if active_preset and active_preset.pk == p.pk %} active{% endif %}"
+                   href="{% url 'viewer:archive-search' %}?preset={{ p.slug }}"
+                   title="{{ p.description }}">{{ p.name }}</a>
+              {% endfor %}
+              {% if active_preset %}
+                <a class="btn btn-sm btn-outline-info ms-1" href="{% url 'viewer:archive-rss' %}?preset={{ active_preset.slug }}" title="RSS feed for this Smart View">
+                  <i class="fas fa-rss me-1"></i>RSS
+                </a>
               {% endif %}
             </div>
-            <div class="col-md-4">
-              <nav aria-label="Middle navigation">
-                <ul class="pagination justify-content-center">
-                  {% if results.has_previous %}
-                    <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.previous_page_number %}">Previous</a></li>
-                  {% else %}
-                    <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
-                  {% endif %}
-                  <li class="page-item">
-                    <div class="mid-item">{{ results.paginator.count }} results</div>
-                  </li>
-                  {% if results.has_next %}
-                    <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.next_page_number %}">Next</a></li>
-                  {% else %}
-                    <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
-                  {% endif %}
-                </ul>
-              </nav>
+          {% endif %}
+
+          <div class="row g-2 mb-2">
+            {% for field in form %}
+              <div class="col-md-6">
+                {{ field.errors }}
+                {{ field }}
+              </div>
+            {% endfor %}
+          </div>
+
+          <div id="extra_filters" class="collapse{% if prm.extra_filters %} show{% endif %} mb-2 pt-2 border-top" style="border-color: var(--pg-border-subtle) !important;">
+            <div class="row g-2 align-items-end">
+              {% if user.is_staff %}
+                <div class="col-md-auto">
+                  <label class="form-label dm-lbl" for="as-filename">Filename</label>
+                  <input id="as-filename" class="form-control form-control-sm" name="filename" value="{{ display_prms.filename }}" placeholder="Filename"/>
+                </div>
+                <div class="col-md-auto">
+                  <label class="form-label dm-lbl" for="as-match-type">Match type</label>
+                  <input id="as-match-type" name="match_type" class="form-control form-control-sm" value="{{ display_prms.match_type }}" placeholder="Match Type"/>
+                </div>
+              {% endif %}
+              {% for field in form_simple %}
+                <div class="col-md-auto">
+                  <label class="form-label dm-lbl" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                  {{ field }}
+                </div>
+              {% endfor %}
+            </div>
+          </div>
+
+          <div class="row g-2 align-items-end">
+            <div class="col-auto">
+              <label class="form-label dm-lbl" for="sort">Sort</label>
+              <select id="sort" name="sort" class="form-select form-select-sm">
+                <option value="posted"{% if prm.sort == "posted" %} selected{% endif %}>posted date</option>
+                {% if user.is_authenticated %}
+                  <option value="create_date"{% if prm.sort == "create_date" %} selected{% endif %}>create date</option>
+                  <option value="last_modified"{% if prm.sort == "last_modified" %} selected{% endif %}>last modified</option>
+                  <option value="public_date"{% if prm.sort == "public_date" %} selected{% endif %}>public date</option>
+                {% else %}
+                  <option value="public_date"{% if prm.sort == "public_date" %} selected{% endif %}>public date</option>
+                {% endif %}
+                <option value="title"{% if prm.sort == "title" %} selected{% endif %}>title</option>
+                <option value="title_jpn"{% if prm.sort == "title_jpn" %} selected{% endif %}>title jpn</option>
+                <option value="rating"{% if prm.sort == "rating" %} selected{% endif %}>rating</option>
+                <option value="filecount"{% if prm.sort == "filecount" %} selected{% endif %}>images</option>
+                <option value="filesize"{% if prm.sort == "filesize" %} selected{% endif %}>size</option>
+                <option value="category"{% if prm.sort == "category" %} selected{% endif %}>category</option>
+              </select>
+            </div>
+            <div class="col-auto">
+              <label class="form-label dm-lbl" for="asc_desc">Order</label>
+              <select id="asc_desc" name="asc_desc" class="form-select form-select-sm" title="sort_order" aria-label="sort_order">
+                <option value="asc"{% if prm.asc_desc == "asc" %} selected{% endif %}>ascending</option>
+                <option value="desc"{% if prm.asc_desc == "desc" %} selected{% endif %}>descending</option>
+              </select>
             </div>
 
+            {% if user.is_authenticated %}
+              <div class="col-auto">
+                <div class="dm-toggles">
+                  <input id="checkbox1" class="btn-check" type="checkbox" name="only_favorites" value="1"{% if display_prms.only_favorites == '1' %} checked{% endif %}>
+                  <label class="btn btn-outline-secondary" for="checkbox1">Favorite</label>
+                  <input id="checkbox2" class="btn-check" type="checkbox" name="non_public" value="1"{% if display_prms.non_public == '1' %} checked{% endif %}>
+                  <label class="btn btn-outline-secondary" for="checkbox2">Private</label>
+                  <input id="checkbox3" class="btn-check" type="checkbox" name="public" value="1"{% if display_prms.public == '1' %} checked{% endif %}>
+                  <label class="btn btn-outline-secondary" for="checkbox3">Public</label>
+                </div>
+              </div>
+            {% endif %}
+
+            <div class="col-auto ms-auto d-flex flex-wrap gap-1">
+              <button type="submit" name="apply" class="btn btn-info btn-sm"><i class="fas fa-search me-1"></i>Search</button>
+              <button type="submit" name="clear" class="btn btn-outline-secondary btn-sm">Clear</button>
+              <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="collapse" data-bs-target="#extra_filters">More filters</button>
+              <button type="submit" name="gen-ddl" class="btn btn-outline-secondary btn-sm">Generate DDLs</button>
+              <button type="submit" name="rss" onclick="this.form.action='{% url "viewer:archive-rss" %}'; this.form.submit(); this.form.action='{% url "viewer:main-page" %}'; return false;" class="btn btn-outline-secondary btn-sm"><i class="fas fa-rss me-1"></i>RSS</button>
+              <button type="submit" name="json" class="btn btn-outline-secondary btn-sm">JSON</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    {% if results %}
+      <div class="dm-card">
+        <!-- Top pagination & view mode bar -->
+        <div class="dm-card-header">
+          <div class="dm-pager as-toolbar">
+            {% if results.paginator.num_pages > 1 %}
+              <nav aria-label="Page numbers">
+                <ul class="pagination pagination-sm">
+                  <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
+                    <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First"><span aria-hidden="true">&laquo;</span></a>
+                  </li>
+                  {% for p in display_prms.page_range %}
+                    <li class="page-item{% if p == results.number %} active{% endif %}">
+                      <a class="page-link" href="?{% url_replace 'page' p %}">{{ p }}</a>
+                    </li>
+                  {% empty %}
+                    <li class="page-item active"><a class="page-link" href="?{% url_replace 'page' '1' %}">1</a></li>
+                  {% endfor %}
+                  <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
+                    <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last"><span aria-hidden="true">&raquo;</span></a>
+                  </li>
+                </ul>
+              </nav>
+            {% endif %}
+
+            <nav aria-label="Middle navigation">
+              <ul class="pagination pagination-sm">
+                {% if results.has_previous %}
+                  <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.previous_page_number %}">Previous</a></li>
+                {% else %}
+                  <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
+                {% endif %}
+                <li class="page-item disabled">
+                  <span class="page-link dm-pager-info">{{ results.paginator.count }} results</span>
+                </li>
+                {% if results.has_next %}
+                  <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.next_page_number %}">Next</a></li>
+                {% else %}
+                  <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
+                {% endif %}
+              </ul>
+            </nav>
+
             {% if extra_options %}
-              <div class="col-md-4 justify-content-end">
-                <nav>
-                  <ul class="pagination justify-content-end">
+              <nav aria-label="View mode">
+                <ul class="pagination pagination-sm">
                   {% for option in extra_options %}
                     <li class="page-item{% if option == prm.view %} active{% endif %}">
                       <a class="page-link" rel="nofollow" href="?{% url_replace 'view' option %}">{{ option }}</a>
                     </li>
                   {% endfor %}
-                  </ul>
-                </nav>
-              </div>
+                </ul>
+              </nav>
             {% endif %}
           </div>
-        </li>
-        <!-- Results  -->
-        <li>
-          {% if prm.view == "cover" %}
-            <div class="arch-cont">
+        </div>
+
+        <!-- Results -->
+        {% if prm.view == "cover" %}
+          <div class="p-3">
+            <div class="as-grid">
               {% for archive in results.object_list %}
-                <div class="gallery">
-                  <a class="cover" href="{% url 'viewer:archive' archive.pk %}">
-                    <div class="cover-title{% if not archive.crc32 %} archive-incomplete{% endif %}" title="{{ archive.title }}">{{ archive.best_title }}</div>
+                <div class="as-card">
+                  <a class="as-card-cover-wrap" href="{% url 'viewer:archive' archive.pk %}">
                     {% with thumbnail_details=archive.get_available_thumbnail_plus_size %}
-                    <img class="image-container mx-auto" alt="" title="{{ archive.best_title }}"
-                        width="{{ thumbnail_details.2 }}" height="{{ thumbnail_details.1 }}" src="{{ thumbnail_details.0 }}"/>
+                      <img class="as-card-cover" alt="" title="{{ archive.best_title }}" width="{{ thumbnail_details.2 }}" height="{{ thumbnail_details.1 }}" src="{{ thumbnail_details.0 }}" loading="lazy"/>
                     {% endwith %}
                   </a>
-                  <div class="caption">
-                    {{ archive.filecount }} | {{ archive.filesize|filesizeformat }} | {% if archive.crc32 %}<a href="{% url 'viewer:archive-download' archive.pk %}">DL</a>{% else %}DL{% endif %} | <a class="tag-preview" tabindex="0" role="button" data-bs-toggle="popover" data-bs-trigger="focus" data-bs-pk="{{ archive.pk }}">Tags</a> | <a href="{% url 'viewer:api' %}?archive={{ archive.pk }}">JSON</a>
-                    {% if user.is_authenticated and archive.extracted %}| <a href="{% url 'viewer:new-image-viewer' archive.pk '1' %}?{% url_replace 'extracted' '1' %}">View</a>{% endif %}
+                  <div class="as-card-body">
+                    <a class="as-card-title{% if not archive.crc32 %} archive-incomplete{% endif %}" href="{% url 'viewer:archive' archive.pk %}" title="{{ archive.title }}">{{ archive.best_title }}</a>
+                    <div class="as-card-meta">
+                      <span>{{ archive.filecount }}p</span>
+                      <span>{{ archive.filesize|filesizeformat }}</span>
+                      <span>{% if archive.crc32 %}<a href="{% url 'viewer:archive-download' archive.pk %}">DL</a>{% else %}DL{% endif %}</span>
+                      <a class="tag-preview" tabindex="0" role="button" data-bs-toggle="popover" data-bs-trigger="focus" data-bs-pk="{{ archive.pk }}">Tags</a>
+                      <a href="{% url 'viewer:api' %}?archive={{ archive.pk }}">JSON</a>
+                      {% if user.is_authenticated and archive.extracted %}
+                        <a href="{% url 'viewer:new-image-viewer' archive.pk '1' %}?{% url_replace 'extracted' '1' %}">View</a>
+                      {% endif %}
+                    </div>
                   </div>
-
                 </div>
               {% endfor %}
             </div>
-          {% elif prm.view == "list" %}
-            <div class="table-responsive">
-            <table class="table table-sm table-bordered result-table mb-0">
+          </div>
+        {% elif prm.view == "list" %}
+          <div class="table-responsive">
+            <table class="table table-dm table-hover table-sm">
               <thead>
-              <tr>{% if prm.sort == "create_date" and user.is_authenticated %}
-                <th class="w-5"><a href="?{% url_replace 'sort' 'create_date' %}">Created</a></th>
-              {% elif prm.sort == "public_date" %}
-                <th><a href="?{% url_replace 'sort' 'public_date' %}">Added</a></th>
-              {% elif prm.sort == "last_modified" and user.is_authenticated %}
-                <th><a href="?{% url_replace 'sort' 'last_modified' %}">Modified</a></th>
-              {% else %}
-                <th><a href="?{% url_replace 'sort' 'posted' %}">Posted</a></th>
-              {% endif %}
+                <tr>
+                  {% if prm.sort == "create_date" and user.is_authenticated %}
+                    <th class="w-5"><a href="?{% url_replace 'sort' 'create_date' %}">Created</a></th>
+                  {% elif prm.sort == "public_date" %}
+                    <th><a href="?{% url_replace 'sort' 'public_date' %}">Added</a></th>
+                  {% elif prm.sort == "last_modified" and user.is_authenticated %}
+                    <th><a href="?{% url_replace 'sort' 'last_modified' %}">Modified</a></th>
+                  {% else %}
+                    <th><a href="?{% url_replace 'sort' 'posted' %}">Posted</a></th>
+                  {% endif %}
                   <th><a href="?{% url_replace 'sort' 'title' %}">Title</a></th>
                   <th>Source</th>
                   <th>Reason</th>
-                <th><a href="?{% url_replace 'sort' 'filecount' %}">Images</a></th>
-                <th><a href="?{% url_replace 'sort' 'filesize' %}">Size</a></th>
-              </tr>
+                  <th class="text-end"><a href="?{% url_replace 'sort' 'filecount' %}">Images</a></th>
+                  <th class="text-end"><a href="?{% url_replace 'sort' 'filesize' %}">Size</a></th>
+                </tr>
               </thead>
               <tbody>
-              {% for archive in results.object_list %}
-                <tr class="result-list">
-                  {% if prm.sort == "create_date" and user.is_authenticated %}
-                    <td>{{ archive.create_date|date:"SHORT_DATE_FORMAT" }}</td>
-                  {% elif prm.sort == "public_date" %}
-                    <td>{{ archive.public_date|date:"SHORT_DATE_FORMAT" }}</td>
-                  {% elif prm.sort == "last_modified" and user.is_authenticated %}
-                    <td>{{ archive.last_modified|date:"SHORT_DATE_FORMAT" }}</td>
-                  {% else %}
-                    <td>{{ archive.gallery.posted|date:"SHORT_DATE_FORMAT" }}</td>
-                  {% endif %}
-                    <td><a href="{% url 'viewer:archive' archive.pk %}" class="{% if not archive.crc32 %}archive-incomplete{% endif %}" title="{{ archive.title_jpn|default:"" }}">{{ archive.best_title }}</a></td>
+                {% for archive in results.object_list %}
+                  <tr>
+                    {% if prm.sort == "create_date" and user.is_authenticated %}
+                      <td class="text-nowrap">{{ archive.create_date|date:"SHORT_DATE_FORMAT" }}</td>
+                    {% elif prm.sort == "public_date" %}
+                      <td class="text-nowrap">{{ archive.public_date|date:"SHORT_DATE_FORMAT" }}</td>
+                    {% elif prm.sort == "last_modified" and user.is_authenticated %}
+                      <td class="text-nowrap">{{ archive.last_modified|date:"SHORT_DATE_FORMAT" }}</td>
+                    {% else %}
+                      <td class="text-nowrap">{{ archive.gallery.posted|date:"SHORT_DATE_FORMAT" }}</td>
+                    {% endif %}
+                    <td class="dm-wrap">
+                      <a href="{% url 'viewer:archive' archive.pk %}" class="{% if not archive.crc32 %}archive-incomplete{% endif %}" title="{{ archive.title_jpn|default:"" }}">{{ archive.best_title }}</a>
+                    </td>
                     <td>{{ archive.source_type }}</td>
                     <td>{{ archive.reason }}</td>
-                  <td>{{ archive.filecount }}</td>
-                  <td>{{ archive.filesize|filesizeformat }}</td>
-                </tr>
-              {% endfor %}
+                    <td class="text-end text-nowrap">{{ archive.filecount }}</td>
+                    <td class="text-end text-nowrap">{{ archive.filesize|filesizeformat }}</td>
+                  </tr>
+                {% endfor %}
               </tbody>
             </table>
-            </div>
-          {% elif prm.view == "extended" %}
-            <table class="table table-sm result-table">
-              <tbody>
-              {% for archive in results.object_list %}
-                <tr>
-                  <td class="td-extended">
-                    <a href="{% url 'viewer:archive' archive.pk %}">
-                      {% with thumbnail_details=archive.get_available_thumbnail_plus_size %}
-                      <img alt="" title="{{ archive.title }}"
-                          width="{{ thumbnail_details.2 }}" height="{{ thumbnail_details.1 }}" src="{{ thumbnail_details.0 }}"/>
-                      {% endwith %}
-                    </a>
-                  </td>
-                  <td class="td-extended">
-                    <h5 class="{% if not archive.crc32 %}archive-incomplete{% endif %}">{{ archive.best_title }}</h5>
-                    <h6>{{ archive.title_jpn|default_if_none:"" }}</h6>
+          </div>
+        {% elif prm.view == "extended" %}
+          <div class="dm-ext-list">
+            {% for archive in results.object_list %}
+              <div class="dm-ext-row">
+                <a class="dm-ext-cover-link" href="{% url 'viewer:archive' archive.pk %}">
+                  {% with thumbnail_details=archive.get_available_thumbnail_plus_size %}
+                    <img class="dm-ext-cover" alt="" title="{{ archive.title }}" width="{{ thumbnail_details.2 }}" height="{{ thumbnail_details.1 }}" src="{{ thumbnail_details.0 }}" loading="lazy"/>
+                  {% endwith %}
+                </a>
+
+                <dl class="dm-ext-meta">
+                  <dt>Count</dt><dd>{{ archive.filecount }}</dd>
+                  <dt>Size</dt><dd>{{ archive.filesize|filesizeformat }}</dd>
+                  {% if archive.gallery %}
+                    <dt>Category</dt><dd>{{ archive.gallery.category|default:"-" }}</dd>
+                    <dt>Posted</dt><dd>{{ archive.gallery.posted|date:"SHORT_DATE_FORMAT"|default:"-" }}</dd>
+                  {% endif %}
+                  {% if user.is_authenticated %}
+                    <dt>Created</dt><dd>{{ archive.create_date|date:"SHORT_DATE_FORMAT" }}</dd>
+                    <dt>Published</dt><dd>{{ archive.public_date|date:"SHORT_DATE_FORMAT"|default:"-" }}</dd>
+                  {% else %}
+                    <dt>Added</dt><dd>{{ archive.public_date|date:"SHORT_DATE_FORMAT"|default:"-" }}</dd>
+                  {% endif %}
+                  <dt>Source</dt><dd>{{ archive.source_type|default:"-" }}</dd>
+                  {% if archive.reason %}<dt>Reason</dt><dd>{{ archive.reason }}</dd>{% endif %}
+                  {% if archive.gallery %}
+                    {% if archive.gallery.uploader %}<dt>Uploader</dt><dd>{{ archive.gallery.uploader }}</dd>{% endif %}
+                    {% if archive.gallery.rating %}<dt>Rating</dt><dd>{{ archive.gallery.rating }}</dd>{% endif %}
+                    <dt>Fjord</dt><dd>{{ archive.gallery.fjord|yesno }}</dd>
+                    {% if user.is_authenticated %}<dt>Hidden</dt><dd>{{ archive.gallery.hidden|yesno }}</dd>{% endif %}
+                  {% endif %}
+                </dl>
+
+                <div class="dm-ext-main">
+                  <div>
+                    <h5 class="dm-ext-title {% if not archive.crc32 %}archive-incomplete{% endif %}">
+                      <a href="{% url 'viewer:archive' archive.pk %}">{{ archive.best_title }}</a>
+                    </h5>
+                    {% if archive.title_jpn %}<div class="dm-ext-subtitle">{{ archive.title_jpn }}</div>{% endif %}
+                  </div>
+
+                  {% if user.is_staff %}
+                    <div class="dm-ext-path">{{ archive.zipped }}</div>
+                  {% endif %}
+
+                  <div class="dm-ext-actions">
                     {% if user.is_staff %}
-                      <div><em>{{ archive.zipped }}</em></div>
-                      <div>
                       {% if archive.extracted %}
                         <a class="btn btn-sm btn-info" href="{% url 'viewer:new-image-viewer' archive.pk '1' %}?{% url_replace 'extracted' '1' %}">View online</a>
-                        <button type="submit" form="archive-row-action-form" formaction="{% url 'viewer:archive-reduce' archive.pk %}" class="btn btn-sm btn-light">Reduce archive</button>
+                        <button type="submit" form="archive-row-action-form" formaction="{% url 'viewer:archive-reduce' archive.pk %}" class="btn btn-sm btn-outline-secondary">Reduce archive</button>
                       {% else %}
-                        <button type="submit" form="archive-row-action-form" formaction="{% url 'viewer:archive-extract' archive.pk %}" class="btn btn-sm btn-light">Expand archive</button>
-                        <button type="submit" form="archive-row-action-form" formaction="{% url 'viewer:archive-extract' archive.pk %}?resized=1" class="btn btn-sm btn-light">Expand (resized) archive</button>
+                        <button type="submit" form="archive-row-action-form" formaction="{% url 'viewer:archive-extract' archive.pk %}" class="btn btn-sm btn-outline-secondary">Expand archive</button>
+                        <button type="submit" form="archive-row-action-form" formaction="{% url 'viewer:archive-extract' archive.pk %}?resized=1" class="btn btn-sm btn-outline-secondary">Expand (resized)</button>
                       {% endif %}
-                        <a class="btn btn-sm btn-light" href="{% url 'viewer:archive-download' archive.pk %}">Download archive</a>
-                        <a class="btn btn-sm btn-light" href="{% url 'viewer:archive-download' archive.pk %}?original=1">Download with original name</a>
-                        <a class="btn btn-sm btn-light" href="{% url 'viewer:api' %}?archive={{ archive.pk }}">JSON info</a>
-                      </div>
-                    {% else %}
-                      <div>
-                        <a class="btn btn-sm btn-light" href="{% url 'viewer:archive-download' archive.pk %}">Download archive</a>
-                        <a class="btn btn-sm btn-light" href="{% url 'viewer:archive-download' archive.pk %}?original=1">Download with original name</a>
-                        <a class="btn btn-sm btn-light" href="{% url 'viewer:api' %}?archive={{ archive.pk }}">JSON info</a>
-                      </div>
                     {% endif %}
-                    <div>
-                      {% with both_tag_lists=archive.regular_and_custom_tag_lists %}
-                      {% if both_tag_lists.0 %}
-                        <ul class="tags">
-                          {% for tag_list in both_tag_lists.0 %}
-                            <li>
-                              {% if tag_list.0 %}
-                                <label class="label-extended">{{ tag_list.0 }}:</label>
-                              {% endif %}
-                              {% for tag in tag_list.1 %}
-                                <a href="{% url 'viewer:archive-tag-search' 'tag' tag %}">
-                                  {% if tag_list.0 %}{{ tag.name }}{% else %}
-                                    {{ tag }}{% endif %}</a>
-                              {% endfor %}
-                            </li>{% endfor %}
-                        </ul>
-                      {% endif %}
-                      {% if both_tag_lists.1 %}
-                        <ul class="tags">
-                          {% for tag_list in both_tag_lists.1 %}
-                            <li>
-                              {% if tag_list.0 %}
-                                <label class="label-extended">{{ tag_list.0 }}:</label>
-                              {% endif %}
-                              {% for tag in tag_list.1 %}
-                                <a href="{% url 'viewer:archive-tag-search' 'tag' tag %}">
-                                  {% if tag_list.0 %}{{ tag.name }}{% else %}
-                                    {{ tag }}{% endif %}</a>
-                              {% endfor %}
-                            </li>{% endfor %}
-                        </ul>
-                      {% endif %}
-                    {% endwith %}
-                    </div>
-                    {% if archive.gallery %}<div><label class="label-extended">Source URL:</label>{{ archive.gallery.get_link|urlize_all_rel }}
-                    </div>{% else %}<div>No associated gallery</div>{% endif %}
-                  </td>
-                  <td class="td-extended">
-                    <div><label class="label-extended">Count:</label>{{ archive.filecount }}</div>
-                    <div><label class="label-extended">Size:</label>{{ archive.filesize|filesizeformat }}</div>
-                    {% if archive.gallery %}<div><label class="label-extended">Category:</label>{{ archive.gallery.category }}</div>{% endif %}
-                    {% if archive.gallery %}<div><label class="label-extended">Posted:</label>{{ archive.gallery.posted|date:"SHORT_DATE_FORMAT" }}</div>{% endif %}
-                    {% if user.is_authenticated %}
-                      <div><label class="label-extended">Created:</label>{{ archive.create_date|date:"SHORT_DATE_FORMAT" }}</div>
-                      <div><label class="label-extended">Published:</label>{{ archive.public_date|date:"SHORT_DATE_FORMAT" }}</div>
-                    {% else %}
-                      <div><label class="label-extended">Added:</label>{{ archive.public_date|date:"SHORT_DATE_FORMAT" }}</div>
+                    <a class="btn btn-sm btn-outline-info" href="{% url 'viewer:archive-download' archive.pk %}">Download</a>
+                    <a class="btn btn-sm btn-outline-secondary" href="{% url 'viewer:archive-download' archive.pk %}?original=1">Original name</a>
+                    <a class="btn btn-sm btn-outline-secondary" href="{% url 'viewer:api' %}?archive={{ archive.pk }}">JSON</a>
+                  </div>
+
+                  {% with both_tag_lists=archive.regular_and_custom_tag_lists %}
+                    {% if both_tag_lists.0 %}
+                      <ul class="dm-ext-tags">
+                        {% for tag_list in both_tag_lists.0 %}
+                          <li>
+                            {% if tag_list.0 %}<span class="dm-ext-tag-scope">{{ tag_list.0 }}:</span>{% endif %}
+                            {% for tag in tag_list.1 %}
+                              <a href="{% url 'viewer:archive-tag-search' 'tag' tag %}">{% if tag_list.0 %}{{ tag.name }}{% else %}{{ tag }}{% endif %}</a>
+                            {% endfor %}
+                          </li>
+                        {% endfor %}
+                      </ul>
                     {% endif %}
-                    {% if archive.gallery %}<div><label class="label-extended">Fjord:</label>{{ archive.gallery.fjord|yesno }}</div>{% endif %}
-                  </td>
-                  <td class="td-extended">
-                    <div><label class="label-extended">Source:</label>{{ archive.source_type }}</div>
-                    <div><label class="label-extended">Reason:</label>{{ archive.reason }}</div>
-                    {% if archive.gallery %}<div><label class="label-extended">Uploader:</label>{{ archive.gallery.uploader }}</div>{% endif %}
-                    {% if archive.gallery %}<div><label class="label-extended">Rating:</label>{{ archive.gallery.rating }}</div>{% endif %}
-                    {% if user.is_authenticated and archive.gallery %}<div><label class="label-extended">Hidden:</label>{{ archive.gallery.hidden|yesno }}</div>{% endif %}
-                  </td>
-                </tr>
-              {% endfor %}
-              </tbody>
-            </table>
-          {% endif %}
-        </li>
-        {% if results.paginator.num_pages > 1 %}
-          <!-- Next/Prev page links  -->
-          <li>
-            {% if results.paginator.num_pages > 1 %}
-              <div class="row{% if prm.view == "cover" %} page-line{% endif %}">
-                <div class="col-md-4">
-                  <nav>
-                    <ul class="pagination">
-                      <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
-                        <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-                          <span aria-hidden="true">&laquo;</span>
-                        </a>
-                      </li>
-                      {% for p in display_prms.page_range %}
-                        <li class="page-item{% if p == results.number %} active{% endif %}">
-                          <a class="page-link" href="?{% url_replace 'page' p %}">{{ p }}</a>
-                        </li>
-                      {% empty %}
-                        <li class="page-item active"><a class="page-link" href="?{% url_replace 'page' '1' %}">1</a></li>
-                      {% endfor %}
-                      <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
-                        <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}"
-                           aria-label="Last">
-                          <span aria-hidden="true">&raquo;</span>
-                        </a>
-                      </li>
-                    </ul>
-                  </nav>
+                    {% if both_tag_lists.1 %}
+                      <ul class="dm-ext-tags dm-ext-custom-tags">
+                        {% for tag_list in both_tag_lists.1 %}
+                          <li>
+                            {% if tag_list.0 %}<span class="dm-ext-tag-scope">{{ tag_list.0 }}:</span>{% endif %}
+                            {% for tag in tag_list.1 %}
+                              <a href="{% url 'viewer:archive-tag-search' 'tag' tag %}">{% if tag_list.0 %}{{ tag.name }}{% else %}{{ tag }}{% endif %}</a>
+                            {% endfor %}
+                          </li>
+                        {% endfor %}
+                      </ul>
+                    {% endif %}
+                  {% endwith %}
+
+                  <div class="dm-ext-source">
+                    {% if archive.gallery %}
+                      <span class="dm-ext-source-label">Source URL:</span>{{ archive.gallery.get_link|urlize_all_rel }}
+                    {% else %}
+                      <span class="dm-dim">No associated gallery</span>
+                    {% endif %}
+                  </div>
                 </div>
               </div>
-            {% endif %}
-          </li>
+            {% endfor %}
+          </div>
         {% endif %}
-      </ul>
+
+        {% if results.paginator.num_pages > 1 %}
+          <div class="p-2 px-3 border-top" style="border-color: var(--pg-border-subtle) !important;">
+            <div class="dm-pager">
+              <nav aria-label="Bottom pagination">
+                <ul class="pagination pagination-sm">
+                  <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
+                    <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First"><span aria-hidden="true">&laquo;</span></a>
+                  </li>
+                  {% for p in display_prms.page_range %}
+                    <li class="page-item{% if p == results.number %} active{% endif %}">
+                      <a class="page-link" href="?{% url_replace 'page' p %}">{{ p }}</a>
+                    </li>
+                  {% empty %}
+                    <li class="page-item active"><a class="page-link" href="?{% url_replace 'page' '1' %}">1</a></li>
+                  {% endfor %}
+                  <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
+                    <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last"><span aria-hidden="true">&raquo;</span></a>
+                  </li>
+                </ul>
+              </nav>
+              <span class="dm-pager-info">Page {{ results.number }} of {{ results.paginator.num_pages }} ({{ results.paginator.count }} results)</span>
+            </div>
+          </div>
+        {% endif %}
+      </div>
     {% else %}
-      <h4 class="text-center">
-        <strong>No results</strong>
-      </h4>
+      <div class="dm-card">
+        <div class="dm-empty">
+          <i class="fas fa-search"></i><strong>No results</strong>
+        </div>
+      </div>
     {% endif %}
   </form>
+</div>
 {% endblock %}
 {% block afterJQ %}
-  {% load compress %}
-  {% compress css %}
-    <link href="{% static 'css/vendor/jal/style.css' %}" type="text/css" media="all" rel="stylesheet" />
-  {% endcompress %}
   {% compress js %}
     <script src="{% static 'js/vendor/jal.js' %}"></script>
   {% endcompress %}
   {% if prm.view == "cover" %}
     <script>
-        let tagData = {};
-        const tagUrl = '{% url 'viewer:api' %}?at=';
-        function tagToHtml (tag) {
-            return '<div class="tag">' + tag + '</div>'
-        }
-        document.addEventListener("DOMContentLoaded", function() {
-            document.querySelectorAll('.tag-preview')?.forEach((element) => {
-                element.addEventListener("click", function (event) {
-                    let el = event.currentTarget;
-                    const pk = event.currentTarget.dataset['bsPk'];
-                    if (tagData[pk]) {
-                        return tagData[pk];
-                    } else {
-                        fetch(tagUrl + pk).then(function (response) {
-                            return response.json();
-                        }).then(function (body) {
-                            if (body.tags) {
-                                tagData[pk] = body.tags.map(tagToHtml);
-
-                                const popover = new bootstrap.Popover(el, {
-                                    content: tagData[pk].join(""),
-                                    html: true,
-                                })
-                                popover.show();
-
-                            }
-                        });
-                    }
+      let tagData = {};
+      const tagUrl = '{% url 'viewer:api' %}?at=';
+      function tagToHtml(tag) {
+        return '<div class="tag">' + tag + '</div>';
+      }
+      document.addEventListener("DOMContentLoaded", function() {
+        document.querySelectorAll('.tag-preview').forEach((element) => {
+          element.addEventListener("click", function(event) {
+            let el = event.currentTarget;
+            const pk = event.currentTarget.dataset['bsPk'];
+            if (tagData[pk]) {
+              return tagData[pk];
+            }
+            fetch(tagUrl + pk).then(function(response) {
+              return response.json();
+            }).then(function(body) {
+              if (body.tags) {
+                tagData[pk] = body.tags.map(tagToHtml);
+                const popover = new bootstrap.Popover(el, {
+                  content: tagData[pk].join(""),
+                  html: true,
                 });
+                popover.show();
+              }
             });
+          });
         });
+      });
     </script>
   {% endif %}
 {% endblock %}

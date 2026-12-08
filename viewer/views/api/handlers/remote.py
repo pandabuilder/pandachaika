@@ -34,39 +34,28 @@ REMOTE_OPERATIONS = (
 )
 
 
-def _find_archive_for_link(parsers: list[Any], link: str) -> Archive | None:
-    for parser in parsers:
-        if parser.id_from_url_implemented():
-            urls_filtered = parser.filter_accepted_urls((link,))
-            for url_filtered in urls_filtered:
-                gallery_gid = parser.id_from_url(url_filtered)
-                if gallery_gid:
-                    archive = Archive.objects.filter(gallery__gid=gallery_gid, gallery__provider=parser.name).first()
-                    if archive:
-                        return archive
-            if urls_filtered:
-                break
-    return None
+def _find_archive_for_link(current_settings: Settings, link: str) -> Archive | None:
+    matched = current_settings.provider_context.match_first_gallery_url(link, current_settings)
+    if not matched:
+        return None
+    gallery_gid, provider_name = matched
+    return Archive.objects.filter(gallery__gid=gallery_gid, gallery__provider=provider_name).first()
 
 
-def _find_existing_archives_count(parsers: list[Any], links: list[str]) -> int:
+def _find_existing_archives_count(current_settings: Settings, links: list[str]) -> int:
     count = 0
     for link in links:
-        if _find_archive_for_link(parsers, link):
+        if _find_archive_for_link(current_settings, link):
             count += 1
     return count
 
 
-def _find_existing_galleries_count(parsers: list[Any], links: list[str]) -> int:
+def _find_existing_galleries_count(current_settings: Settings, links: list[str]) -> int:
     count = 0
     for link in links:
-        for parser in parsers:
-            if not parser.id_from_url_implemented() or not parser.filter_accepted_urls((link,)):
-                continue
-            gid = parser.id_from_url(link)
-            if gid and Gallery.objects.filter(gid=gid, provider=parser.name).exists():
-                count += 1
-            break
+        matched = current_settings.provider_context.match_first_gallery_url(link, current_settings)
+        if matched and Gallery.objects.filter(gid=matched[0], provider=matched[1]).exists():
+            count += 1
     return count
 
 
@@ -147,8 +136,7 @@ def _add_links_as_deleted(
         current_settings.ignore_global_filters = True
         extra_args.append("--ignore-global-filters")
 
-    parsers = current_settings.provider_context.get_parsers(current_settings)
-    existing_galleries = _find_existing_galleries_count(parsers, links)
+    existing_galleries = _find_existing_galleries_count(current_settings, links)
     message = "Adding as deleted: " + (links[0] if len(links) == 1 else f"{len(links)} links")
     if existing_galleries:
         message += f" ({existing_galleries} already in the database, won't be changed)"
@@ -191,7 +179,6 @@ def _operation_webcrawler(request: HttpRequest, data: dict[str, Any], args: Any,
     if "downloader" in args:
         current_settings = Settings(load_from_config=crawler_settings.config)
         current_settings.allow_downloaders_only([args["downloader"]], True, True, True)
-        parsers = current_settings.provider_context.get_parsers(current_settings)
         current_settings.archive_user = user
         current_settings.archive_origin = Archive.ORIGIN_ADD_URL
         extra_args = []
@@ -199,7 +186,7 @@ def _operation_webcrawler(request: HttpRequest, data: dict[str, Any], args: Any,
             current_settings.ignore_global_filters = True
             extra_args.append("--ignore-global-filters")
 
-        existing_archives = _find_existing_archives_count(parsers, links)
+        existing_archives = _find_existing_archives_count(current_settings, links)
         task = client.enqueue(
             args=links + extra_args,
             task_type="web_crawler",
@@ -223,8 +210,7 @@ def _operation_webcrawler(request: HttpRequest, data: dict[str, Any], args: Any,
         extra_args.append("--ignore-global-filters")
 
     if args.get("parentLink"):
-        parsers = current_settings.provider_context.get_parsers(current_settings)
-        parent_archive = _find_archive_for_link(parsers, args["parentLink"])
+        parent_archive = _find_archive_for_link(current_settings, args["parentLink"])
         if parent_archive and parent_archive.gallery:
             parent_link = parent_archive.gallery.get_link()
             link_label = links[0] if len(links) == 1 else f"{len(links)} links"
@@ -265,8 +251,7 @@ def _operation_webcrawler(request: HttpRequest, data: dict[str, Any], args: Any,
                 response["action"] = "confirmDeletion"
             return _with_task(request, response, task)
 
-    parsers = current_settings.provider_context.get_parsers(current_settings)
-    existing_archives = _find_existing_archives_count(parsers, links)
+    existing_archives = _find_existing_archives_count(current_settings, links)
     response["message"] = _crawling_message(links, existing_archives)
     response["result"] = str(len(links))
 

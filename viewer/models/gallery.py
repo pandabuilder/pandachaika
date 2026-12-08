@@ -4,7 +4,6 @@ import os
 import shutil
 import typing
 import uuid
-from collections import defaultdict
 from datetime import datetime, timedelta
 from os.path import join as pjoin
 from tempfile import NamedTemporaryFile
@@ -18,8 +17,8 @@ from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import ValidationError
 from django.core.files import File
 from django.db import models, transaction
-from django.db.models import CharField, Count, F, Q, QuerySet, Value
-from django.db.models.functions import Concat, Length, Replace
+from django.db.models import Count, F, Q, QuerySet
+from django.db.models.functions import Length
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 from django.templatetags.static import static
@@ -156,6 +155,10 @@ class GalleryQuerySet(models.QuerySet["Gallery"]):
         ).order_by("-create_date")
 
     def report_as_missing_galleries(self, **kwargs: typing.Any) -> typing.Self:
+        unreliable_filesize_providers = settings.PROVIDER_CONTEXT.unreliable_filesize_providers()
+        filesize_mismatch_q = ~Q(filesize=F("archive__filesize"))
+        if unreliable_filesize_providers:
+            filesize_mismatch_q &= ~Q(provider__in=unreliable_filesize_providers)
         return (
             self.annotate(number_of_archives=Count("archive"))
             .filter(
@@ -169,8 +172,7 @@ class GalleryQuerySet(models.QuerySet["Gallery"]):
                 )
                 | Q(
                     Q(status=Gallery.StatusChoices.NORMAL),
-                    # Hardcode fakku restriction, older galleries had a reported filesize that was wrong.
-                    (~Q(filesize=F("archive__filesize")) & ~Q(provider="fakku")),
+                    filesize_mismatch_q,
                     Q(number_of_archives=1),
                     ~Q(filesize=0),
                     Q(archive__isnull=False),
@@ -193,6 +195,12 @@ class GalleryQuerySet(models.QuerySet["Gallery"]):
 
     def eligible_for_use(self, **kwargs: typing.Any) -> typing.Self:
         return self.filter(Q(status=Gallery.StatusChoices.NORMAL), **kwargs)
+
+    def missing_thumbnail_file(self) -> typing.Self:
+        """Galleries with a thumbnail URL whose thumbnail was never downloaded."""
+        return self.exclude(Q(thumbnail_url__isnull=True) | Q(thumbnail_url="")).filter(
+            Q(thumbnail="") | Q(thumbnail__isnull=True)
+        )
 
 
 class GalleryManager(models.Manager["Gallery"]):
@@ -246,6 +254,9 @@ class GalleryManager(models.Manager["Gallery"]):
 
     def eligible_for_use(self, **kwargs: typing.Any) -> GalleryQuerySet:
         return self.get_queryset().eligible_for_use(**kwargs)
+
+    def missing_thumbnail_file(self) -> GalleryQuerySet:
+        return self.get_queryset().missing_thumbnail_file()
 
     def filter_dl_type(self, dl_type_filter: str, **kwargs: typing.Any) -> QuerySet:
         return self.filter(dl_type__icontains=dl_type_filter, **kwargs)
@@ -702,6 +713,8 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
                 name="gallery_parent_gid_idx",
                 condition=Q(parent_gallery_gid__isnull=False),
             ),
+            # Size matching (LocalSizeMatcher, gallery match groups).
+            models.Index(fields=["filesize"], name="gallery_filesize_idx"),
         ]
 
     def get_chain_first_gid(self) -> str:
@@ -966,174 +979,11 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
     def match_against_wanted_galleries(
         self, wanted_filters: "QuerySet[WantedGallery] | None" = None, skip_already_found: bool = True
     ) -> "list[WantedGallery]":
-        from viewer.models.wanted import WantedGallery
+        from viewer.services.wanted_matching import WantedMatchingService
 
-        found_wanted_galleries: list[WantedGallery] = []
-
-        if wanted_filters is None:
-            wanted_filters = WantedGallery.objects.all()
-
-        if skip_already_found:
-            wanted_filters = wanted_filters.filter(~Q(foundgallery__gallery=self))
-
-        if self.title or self.title_jpn:
-            q_objects = Q()
-            q_objects_unwanted = Q()
-            q_objects_regexp = Q()
-            q_objects_regexp_icase = Q()
-            q_objects_unwanted_regexp = Q()
-            q_objects_unwanted_regexp_icase = Q()
-            if self.title:
-                wanted_filters = wanted_filters.annotate(g_title=Value(self.title, output_field=CharField()))
-
-                q_objects.add(
-                    Q(g_title__ss=Concat(Value("%"), Replace(F("search_title"), Value(" "), Value("%")), Value("%"))),
-                    Q.OR,
-                )
-                q_objects_unwanted.add(
-                    ~Q(
-                        g_title__ss=Concat(Value("%"), Replace(F("unwanted_title"), Value(" "), Value("%")), Value("%"))
-                    ),
-                    Q.AND,
-                )
-
-                q_objects_regexp.add(Q(g_title__regex=F("search_title")), Q.OR)
-                q_objects_regexp_icase.add(Q(g_title__iregex=F("search_title")), Q.OR)
-                q_objects_unwanted_regexp.add(~Q(g_title__regex=F("unwanted_title")), Q.AND)
-                q_objects_unwanted_regexp_icase.add(~Q(g_title__iregex=F("unwanted_title")), Q.AND)
-
-            if self.title_jpn:
-                wanted_filters = wanted_filters.annotate(g_title_jpn=Value(self.title_jpn, output_field=CharField()))
-                q_objects.add(
-                    Q(
-                        g_title_jpn__ss=Concat(
-                            Value("%"), Replace(F("search_title"), Value(" "), Value("%")), Value("%")
-                        )
-                    ),
-                    Q.OR,
-                )
-                q_objects_unwanted.add(
-                    ~Q(
-                        g_title_jpn__ss=Concat(
-                            Value("%"), Replace(F("unwanted_title"), Value(" "), Value("%")), Value("%")
-                        )
-                    ),
-                    Q.AND,
-                )
-
-                q_objects_regexp.add(Q(g_title_jpn__regex=F("search_title")), Q.OR)
-                q_objects_regexp_icase.add(Q(g_title_jpn__iregex=F("search_title")), Q.OR)
-                q_objects_unwanted_regexp.add(~Q(g_title_jpn__regex=F("unwanted_title")), Q.AND)
-                q_objects_unwanted_regexp_icase.add(~Q(g_title_jpn__iregex=F("unwanted_title")), Q.AND)
-
-            filtered_wanted = wanted_filters.filter(
-                Q(search_title__isnull=True)
-                | Q(search_title="")
-                | Q(Q(regexp_search_title=False), q_objects)
-                | Q(Q(regexp_search_title=True, regexp_search_title_icase=False), q_objects_regexp)
-                | Q(Q(regexp_search_title=True, regexp_search_title_icase=True), q_objects_regexp_icase)
-            ).filter(
-                Q(unwanted_title__isnull=True)
-                | Q(unwanted_title="")
-                | Q(Q(regexp_unwanted_title=False), q_objects_unwanted)
-                | Q(Q(regexp_unwanted_title=True, regexp_unwanted_title_icase=False), q_objects_unwanted_regexp)
-                | Q(Q(regexp_unwanted_title=True, regexp_unwanted_title_icase=True), q_objects_unwanted_regexp_icase)
-            )
-
-        else:
-            filtered_wanted = wanted_filters.filter(Q(search_title__isnull=True) | Q(search_title="")).filter(
-                Q(unwanted_title__isnull=True) | Q(unwanted_title="")
-            )
-
-        if self.category:
-            filtered_wanted = filtered_wanted.filter(
-                Q(category__isnull=True) | Q(category="") | Q(category__iexact=self.category)
-            )
-            filtered_wanted = filtered_wanted.filter(Q(categories=None) | Q(categories__name=self.category))
-
-        if self.filecount:
-            filtered_wanted = filtered_wanted.filter(
-                Q(wanted_page_count_upper=0) | Q(wanted_page_count_upper__gte=self.filecount)
-            )
-            filtered_wanted = filtered_wanted.filter(
-                Q(wanted_page_count_lower=0) | Q(wanted_page_count_lower__lte=self.filecount)
-            )
-
-        if self.provider:
-            filtered_wanted = filtered_wanted.filter(Q(wanted_providers=None) | Q(wanted_providers__slug=self.provider))
-            filtered_wanted = filtered_wanted.filter(
-                Q(unwanted_providers=None) | ~Q(unwanted_providers__slug=self.provider)
-            )
-
-        if self.posted:
-            filtered_wanted = filtered_wanted.filter(
-                Q(wait_for_time__isnull=True) | Q(wait_for_time__lte=django_tz.now() - self.posted)
-            )
-
-        filtered_list = list(filtered_wanted.distinct().prefetch_related("wanted_tags", "unwanted_tags"))
-        if not filtered_list:
-            return found_wanted_galleries
-
-        gallery_tags = self.tag_list()
-        gallery_tag_set = set(gallery_tags)
-        gallery_tags_scopes: list[str] | None = None
-
-        for wanted_filter in filtered_list:
-            accepted = True
-            wanted_tags = [str(x) for x in wanted_filter.wanted_tags.all()]
-            if wanted_tags:
-                wanted_tag_set = set(wanted_tags)
-                if not wanted_tag_set.issubset(gallery_tag_set):
-                    accepted = False
-                # Review based on 'accept if none' scope.
-                if not accepted and wanted_filter.wanted_tags_accept_if_none_scope:
-                    missing_tags = wanted_tag_set.difference(gallery_tag_set)
-                    # If all the missing tags start with the parameter,
-                    # and no other tag is in gallery with this parameter, mark as accepted
-                    scope_formatted = wanted_filter.wanted_tags_accept_if_none_scope + ":"
-                    if all(x.startswith(scope_formatted) for x in missing_tags) and not any(
-                        x.startswith(scope_formatted) for x in gallery_tags
-                    ):
-                        accepted = True
-                # Do not accept galleries that have more than 1 tag in the same wanted tag scope.
-                if accepted and wanted_filter.wanted_tags_exclusive_scope:
-                    accepted_tags = wanted_tag_set.intersection(gallery_tag_set)
-                    if gallery_tags_scopes is None:
-                        gallery_tags_scopes = [x.split(":", maxsplit=1)[0] for x in gallery_tags if len(x) > 1]
-                    wanted_gallery_tags_scopes = {x.split(":", maxsplit=1)[0] for x in accepted_tags if len(x) > 1}
-                    scope_count: dict[str, int] = defaultdict(int)
-                    for scope_name in gallery_tags_scopes:
-                        if scope_name in wanted_gallery_tags_scopes:
-                            if wanted_filter.exclusive_scope_name:
-                                if wanted_filter.exclusive_scope_name == scope_name:
-                                    scope_count[scope_name] += 1
-                            else:
-                                scope_count[scope_name] += 1
-                    for scope, count in scope_count.items():
-                        if count > 1:
-                            accepted = False
-                    if not accepted:
-                        continue
-
-            if not accepted:
-                continue
-
-            unwanted_tags = [str(x) for x in wanted_filter.unwanted_tags.all()]
-            if unwanted_tags:
-                if any(item in gallery_tag_set for item in unwanted_tags):
-                    continue
-
-            if wanted_filter.match_expression:
-                expression_matched = wanted_filter.evaluate_match_expression(self)
-                if not expression_matched:
-                    continue
-
-            found_wanted_galleries.append(wanted_filter)
-
-        return found_wanted_galleries
-
-
-
+        return WantedMatchingService.wanted_matching_gallery(
+            self, wanted_filters=wanted_filters, skip_already_found=skip_already_found
+        )
 
 
 class GalleryProviderData(models.Model):

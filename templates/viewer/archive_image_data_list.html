@@ -48,6 +48,8 @@
       max-width: 32rem;
     }
     .id-ctx-key { color: #7dd3fc; font-weight: 600; }
+    .id-row { scroll-margin-top: 4.5rem; }
+    .id-row:target > td { background: rgba(250, 204, 21, 0.12); }
     .id-bubble-list {
       background: var(--pg-bg-darkest);
       border: 1px solid var(--pg-border-subtle);
@@ -132,6 +134,13 @@
       </p>
     </div>
     <div class="d-flex flex-wrap gap-2">
+      {% if user.is_authenticated and content_search_enabled %}
+        <form method="get" action="{% url 'viewer:content-search' %}" class="d-flex" role="search">
+          <input type="hidden" name="archive" value="{{ archive.pk }}">
+          <input type="search" name="q" class="form-control form-control-sm" placeholder="Search this archive's text…" aria-label="Search the text of this archive's pages" style="min-width: 14rem;">
+          <button type="submit" class="btn btn-outline-info btn-sm ms-1" title="Content Search inside this archive"><i class="fas fa-comment-dots"></i></button>
+        </form>
+      {% endif %}
       <a href="{% url 'viewer:archive' archive.pk %}" class="btn btn-outline-info btn-sm">
         <i class="fas fa-arrow-left me-1"></i>Back to Archive
       </a>
@@ -276,7 +285,7 @@
         </thead>
         <tbody>
           {% for image in results %}
-            <tr class="id-row" data-dm-filter-text="{{ image.position }} {{ image.archive_position }} {{ image.image_name|default:'' }} {% for hash_name, hash_value in image.hash_list %}{{ hash_value }} {% endfor %}{{ image.image_format|default:'' }} {{ image.image_mode|default:'' }}">
+            <tr class="id-row" id="img-{{ image.position }}" data-dm-filter-text="{{ image.position }} {{ image.archive_position }} {{ image.image_name|default:'' }} {% for hash_name, hash_value in image.hash_list %}{{ hash_value }} {% endfor %}{{ image.image_format|default:'' }} {{ image.image_mode|default:'' }}">
               <td class="text-end id-num dm-muted" data-dm-value="{{ image.position }}">{{ image.position }}</td>
               <td class="text-end id-num" data-dm-value="{{ image.archive_position }}">{{ image.archive_position }}</td>
               <td class="dm-wrap">
@@ -366,6 +375,13 @@
                               {% else %}
                                 <span class="text-break">{{ prop.value }}</span>
                               {% endif %}
+                            </div>
+                          {% endwith %}
+                        {% elif prop.name == 'bubbles' %}
+                          {% with bubble_boxes=prop.value|json_list %}
+                            <div>
+                              <span class="id-ctx-key">bubbles:</span>
+                              {% if bubble_boxes is not None %}<span title="Speech bubble positions, shown on Content Search results">{{ bubble_boxes|length }} position{{ bubble_boxes|length|pluralize }}</span>{% else %}<span class="dm-dim">unreadable</span>{% endif %}
                             </div>
                           {% endwith %}
                         {% elif prop.name == 'transcript' %}
@@ -575,7 +591,7 @@
       }
 
       if (loadAllBtn) {
-        loadAllBtn.addEventListener('click', function () {
+        loadAllBtn.addEventListener('click', async function () {
           const allButtons = Array.from(document.querySelectorAll('#image-data-table tbody tr.id-row:not(.d-none) [data-id-preview-toggle]'));
           if (!allButtons.length) return;
 
@@ -585,7 +601,7 @@
             const detail = unextractedInQueue > 0
               ? unextractedInQueue + ' of these image(s) are not extracted and will be dynamically read from the zip file on the server.'
               : 'All ' + allButtons.length + ' full-resolution images will be loaded inline.';
-            if (!window.confirm('Load ' + allButtons.length + ' image previews inline?\n\n' + detail)) {
+            if (!(await PG.confirm('Load ' + allButtons.length + ' image previews inline?\n\n' + detail, { confirmText: 'Load', variant: 'warning' }))) {
               return;
             }
           }

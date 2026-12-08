@@ -8,20 +8,21 @@ from viewer.models import Gallery, Tag
 
 
 class StatsCollectionTestCase(TestCase):
-    def setUp(self):
-        self.client = Client()
-        self.admin_user = User.objects.create_superuser(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin_user = User.objects.create_superuser(
             username="admin_user",
             email="admin@example.com",
             password="testpassword",
         )
 
-        self.lang_en = Tag.objects.create(scope="language", name="english")
-        self.lang_jp = Tag.objects.create(scope="language", name="japanese")
-        self.artist_tag = Tag.objects.create(scope="artist", name="some_artist")
+        cls.lang_en = Tag.objects.create(scope="language", name="english")
+        cls.lang_jp = Tag.objects.create(scope="language", name="japanese")
+        cls.artist_tag = Tag.objects.create(scope="artist", name="some_artist")
 
         # Untranslated gallery 1 (no language tag)
-        self.gallery_untranslated_1 = Gallery.objects.create(
+        cls.gallery_untranslated_1 = Gallery.objects.create(
             title="Untranslated Gallery 1",
             gid="1001",
             provider="panda",
@@ -31,7 +32,7 @@ class StatsCollectionTestCase(TestCase):
         )
 
         # Untranslated gallery 2 (no language tag, has non-language tag)
-        self.gallery_untranslated_2 = Gallery.objects.create(
+        cls.gallery_untranslated_2 = Gallery.objects.create(
             title="Untranslated Gallery 2",
             gid="1002",
             provider="panda",
@@ -39,10 +40,10 @@ class StatsCollectionTestCase(TestCase):
             filecount=20,
             public=True,
         )
-        self.gallery_untranslated_2.tags.add(self.artist_tag)
+        cls.gallery_untranslated_2.tags.add(cls.artist_tag)
 
         # Untranslated gallery 3 (non-public)
-        self.gallery_untranslated_private = Gallery.objects.create(
+        cls.gallery_untranslated_private = Gallery.objects.create(
             title="Untranslated Gallery Private",
             gid="1003",
             provider="panda",
@@ -52,7 +53,7 @@ class StatsCollectionTestCase(TestCase):
         )
 
         # Translated gallery English
-        self.gallery_en = Gallery.objects.create(
+        cls.gallery_en = Gallery.objects.create(
             title="English Gallery",
             gid="1004",
             provider="panda",
@@ -60,10 +61,10 @@ class StatsCollectionTestCase(TestCase):
             filecount=100,
             public=True,
         )
-        self.gallery_en.tags.add(self.lang_en)
+        cls.gallery_en.tags.add(cls.lang_en)
 
         # Translated gallery Japanese
-        self.gallery_jp = Gallery.objects.create(
+        cls.gallery_jp = Gallery.objects.create(
             title="Japanese Gallery",
             gid="1005",
             provider="panda",
@@ -71,7 +72,10 @@ class StatsCollectionTestCase(TestCase):
             filecount=200,
             public=True,
         )
-        self.gallery_jp.tags.add(self.lang_jp)
+        cls.gallery_jp.tags.add(cls.lang_jp)
+
+    def setUp(self):
+        self.client = Client()
 
     def test_stats_collection_untranslated_aggregation(self):
         """Test stats_collection properly aggregates untranslated galleries without including translated ones."""

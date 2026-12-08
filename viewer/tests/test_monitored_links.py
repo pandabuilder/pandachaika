@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import threading
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
@@ -12,6 +13,7 @@ from core.base.setup import Settings
 from viewer.models import MonitoredLink, Provider, WantedGallery
 from workers.models import SchedulerState, TaskQueue
 from viewer.templatetags.dict_key import dict_key
+from viewer.tests.support import mute_db_log_handler
 from workers.runner import WorkerRunner
 
 User = get_user_model()
@@ -19,9 +21,11 @@ User = get_user_model()
 
 class MonitoredLinkModelTests(TestCase):
 
-    def setUp(self):
-        self.user = User.objects.create_user(username="linkuser", password="password123")
-        self.provider = Provider.objects.create(name="Test Provider", slug="test-prov")
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="linkuser", password="password123")
+        cls.provider = Provider.objects.create(name="Test Provider", slug="test-prov")
 
     def test_save_creates_scheduler_state(self):
         link = MonitoredLink.objects.create(
@@ -147,6 +151,8 @@ class MonitoredLinkModelTests(TestCase):
 class MonitoredLinkWorkerRunnerTests(TestCase):
 
     def setUp(self):
+        # The link monitor threads can't see the test's links and log that, committed, on their own connection.
+        mute_db_log_handler(self)
         self.settings = Settings(load_from_disk=False)
         self.settings.is_worker_process = True
         self.settings.monitored_links.enable = True
@@ -164,6 +170,10 @@ class MonitoredLinkWorkerRunnerTests(TestCase):
             if lm.job_thread and lm.job_thread.is_alive():
                 lm.job_thread.join(timeout=2.0)
         self.settings.workers.timed_link_monitors = []
+        # Monitors of deleted or pruned links are already off that list, but their threads may still be finishing.
+        for thread in threading.enumerate():
+            if thread.name.startswith("link_monitor_"):
+                thread.join(timeout=2.0)
 
     def test_worker_runner_handles_start_for_new_link(self):
         link = MonitoredLink.objects.create(
@@ -343,9 +353,11 @@ class MonitoredLinkWorkerRunnerTests(TestCase):
 
 class MonitoredLinkViewsTests(TestCase):
 
-    def setUp(self):
-        self.user = User.objects.create_user(username="viewer_user", password="password123")
-        self.user.user_permissions.add(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="viewer_user", password="password123")
+        cls.user.user_permissions.add(
             *Permission.objects.filter(
                 codename__in=[
                     "view_monitored_links",
@@ -355,10 +367,11 @@ class MonitoredLinkViewsTests(TestCase):
                 ]
             )
         )
+        cls.provider = Provider.objects.create(name="Main Provider", slug="main-prov")
 
+    def setUp(self):
         self.client = Client()
-        self.client.login(username="viewer_user", password="password123")
-        self.provider = Provider.objects.create(name="Main Provider", slug="main-prov")
+        self.client.force_login(self.user)
 
     def test_monitored_links_view_requires_permission(self):
         anon_client = Client()
@@ -803,16 +816,20 @@ class MonitoredLinksTemplateUnitTests(SimpleTestCase):
 class MonitoredLinkViewOnlyPermissionTests(TestCase):
     """Users with only view_monitored_links can see the list but not change anything."""
 
-    def setUp(self):
-        self.user = User.objects.create_user(username="view_only_user", password="password123")
-        self.user.user_permissions.add(Permission.objects.get(codename="view_monitored_links"))
-        self.client = Client()
-        self.client.login(username="view_only_user", password="password123")
-        self.link = MonitoredLink.objects.create(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="view_only_user", password="password123")
+        cls.user.user_permissions.add(Permission.objects.get(codename="view_monitored_links"))
+        cls.link = MonitoredLink.objects.create(
             name="Protected Link",
             url="https://example.com/protected",
             frequency=timedelta(minutes=10),
         )
+
+    def setUp(self):
+        self.client = Client()
+        self.client.force_login(self.user)
 
     def test_list_is_visible_without_management_controls(self):
         res = self.client.get(reverse("viewer:monitored-links"))

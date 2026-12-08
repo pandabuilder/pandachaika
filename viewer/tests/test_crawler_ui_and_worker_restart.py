@@ -18,27 +18,31 @@ User = get_user_model()
 
 
 class WebCrawlerViewTests(TestCase):
-    def setUp(self):
-        self.client = Client()
-        self.admin_user = User.objects.create_superuser(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin_user = User.objects.create_superuser(
             username="admin_crawler",
             email="admin_crawler@example.com",
             password="testpassword",
         )
-        self.non_staff_user = User.objects.create_user(
+        cls.non_staff_user = User.objects.create_user(
             username="normal_user",
             email="normal_user@example.com",
             password="testpassword",
         )
 
+    def setUp(self):
+        self.client = Client()
+
     def test_crawler_page_get_requires_staff(self):
-        self.client.login(username="normal_user", password="testpassword")
+        self.client.force_login(self.non_staff_user)
         resp = self.client.get(reverse("viewer:crawler"), follow=True)
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "You need to be an admin")
 
     def test_crawler_page_renders_options_and_priority(self):
-        self.client.login(username="admin_crawler", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp = self.client.get(reverse("viewer:crawler"))
         self.assertEqual(resp.status_code, 200)
         self.assertTemplateUsed(resp, "viewer/crawler.html")
@@ -71,7 +75,7 @@ class WebCrawlerViewTests(TestCase):
     def test_crawler_enqueue_from_uploaded_file(self, mock_enqueue):
         from django.core.files.uploadedfile import SimpleUploadedFile
 
-        self.client.login(username="admin_crawler", password="testpassword")
+        self.client.force_login(self.admin_user)
         file_content = b"https://example.com/g/file1/abc\nhttps://example.com/g/file2/def\n\n"
         uploaded = SimpleUploadedFile("urls.txt", file_content, content_type="text/plain")
         resp = self.client.post(
@@ -95,7 +99,7 @@ class WebCrawlerViewTests(TestCase):
     def test_crawler_enqueue_from_both_textarea_and_uploaded_file(self, mock_enqueue):
         from django.core.files.uploadedfile import SimpleUploadedFile
 
-        self.client.login(username="admin_crawler", password="testpassword")
+        self.client.force_login(self.admin_user)
         file_content = "https://example.com/g/file/123\r\nhttps://example.com/g/shared/dup\r\n".encode("utf-8-sig")
         uploaded = SimpleUploadedFile("links.txt", file_content, content_type="text/plain")
         resp = self.client.post(
@@ -119,7 +123,7 @@ class WebCrawlerViewTests(TestCase):
 
     @patch("workers.client.enqueue")
     def test_crawler_enqueue_split_links_from_textarea(self, mock_enqueue):
-        self.client.login(username="admin_crawler", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp = self.client.post(
             reverse("viewer:crawler"),
             data={
@@ -147,7 +151,7 @@ class WebCrawlerViewTests(TestCase):
     def test_crawler_enqueue_split_links_from_uploaded_file(self, mock_enqueue):
         from django.core.files.uploadedfile import SimpleUploadedFile
 
-        self.client.login(username="admin_crawler", password="testpassword")
+        self.client.force_login(self.admin_user)
         file_content = (
             b"https://example.com/f/1\n"
             b"https://example.com/f/2\n"
@@ -181,7 +185,7 @@ class WebCrawlerViewTests(TestCase):
     def test_crawler_enqueue_split_links_from_both_sources_with_flags(self, mock_enqueue):
         from django.core.files.uploadedfile import SimpleUploadedFile
 
-        self.client.login(username="admin_crawler", password="testpassword")
+        self.client.force_login(self.admin_user)
         file_content = b"https://example.com/f/1\nhttps://example.com/f/2\nhttps://example.com/f/3\n"
         uploaded = SimpleUploadedFile("urls.txt", file_content, content_type="text/plain")
         resp = self.client.post(
@@ -213,7 +217,7 @@ class WebCrawlerViewTests(TestCase):
 
     @patch("workers.client.enqueue")
     def test_crawler_enqueue_split_size_zero_or_invalid_does_not_split(self, mock_enqueue):
-        self.client.login(username="admin_crawler", password="testpassword")
+        self.client.force_login(self.admin_user)
         for invalid_size in ("0", "-3", "not_a_number", ""):
             mock_enqueue.reset_mock()
             resp = self.client.post(
@@ -232,7 +236,7 @@ class WebCrawlerViewTests(TestCase):
 
     @patch("workers.client.enqueue")
     def test_crawler_enqueue_default_priority_10(self, mock_enqueue):
-        self.client.login(username="admin_crawler", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp = self.client.post(
             reverse("viewer:crawler"),
             data={
@@ -248,7 +252,7 @@ class WebCrawlerViewTests(TestCase):
 
     @patch("workers.client.enqueue")
     def test_crawler_enqueue_custom_priority(self, mock_enqueue):
-        self.client.login(username="admin_crawler", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp = self.client.post(
             reverse("viewer:crawler"),
             data={
@@ -262,7 +266,7 @@ class WebCrawlerViewTests(TestCase):
 
     @patch("workers.client.enqueue")
     def test_crawler_enqueue_legacy_run_separate_priority_5(self, mock_enqueue):
-        self.client.login(username="admin_crawler", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp = self.client.post(
             reverse("viewer:crawler"),
             data={
@@ -278,7 +282,7 @@ class WebCrawlerViewTests(TestCase):
     @patch.object(admin.crawler_settings, "write")
     @patch.object(admin.crawler_settings, "load_config_from_file")
     def test_crawler_keep_this_settings_saves_transferable_options(self, mock_reload, mock_write, mock_enqueue):
-        self.client.login(username="admin_crawler", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp = self.client.post(
             reverse("viewer:crawler"),
             data={
@@ -468,7 +472,7 @@ class WebCrawlerViewTests(TestCase):
 
     @patch("workers.client.enqueue")
     def test_crawler_enqueue_with_ignore_global_filters(self, mock_enqueue):
-        self.client.login(username="admin_crawler", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp = self.client.post(
             reverse("viewer:crawler"),
             data={
@@ -486,7 +490,7 @@ class WebCrawlerViewTests(TestCase):
         from django.contrib.auth.models import Permission
         perm = Permission.objects.get(codename="crawler_adder")
         self.non_staff_user.user_permissions.add(perm)
-        self.client.login(username="normal_user", password="testpassword")
+        self.client.force_login(self.non_staff_user)
         resp = self.client.get(reverse("viewer:user-crawler"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'name="ignore-global-filters"')
@@ -497,7 +501,7 @@ class WebCrawlerViewTests(TestCase):
         from django.contrib.auth.models import Permission
         perm = Permission.objects.get(codename="crawler_adder")
         self.non_staff_user.user_permissions.add(perm)
-        self.client.login(username="normal_user", password="testpassword")
+        self.client.force_login(self.non_staff_user)
         resp = self.client.post(
             reverse("viewer:user-crawler"),
             data={
@@ -516,7 +520,7 @@ class WebCrawlerViewTests(TestCase):
     def test_user_crawler_add_as_deleted(self, mock_enqueue):
         from django.contrib.auth.models import Permission
         self.non_staff_user.user_permissions.add(Permission.objects.get(codename="crawler_adder"))
-        self.client.login(username="normal_user", password="testpassword")
+        self.client.force_login(self.non_staff_user)
         data = {"urls": "https://e-hentai.org/g/123/abc", "as-deleted": "1"}
 
         self.client.post(reverse("viewer:user-crawler"), data=data, HTTP_REFERER="/upload/")
@@ -542,7 +546,7 @@ class WebCrawlerViewTests(TestCase):
         from django.contrib.auth.models import Permission
         perm = Permission.objects.get(codename="crawler_adder")
         self.non_staff_user.user_permissions.add(perm)
-        self.client.login(username="normal_user", password="testpassword")
+        self.client.force_login(self.non_staff_user)
         resp = self.client.post(
             reverse("viewer:user-crawler"),
             data={"urls": "https://example.com/g/123/abc\r\n-f\r\n/etc/passwd\r\n --retry-failed"},
@@ -556,7 +560,7 @@ class WebCrawlerViewTests(TestCase):
 
     @patch("workers.client.enqueue")
     def test_crawler_enqueue_with_silent_processing(self, mock_enqueue):
-        self.client.login(username="admin_crawler", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp = self.client.post(
             reverse("viewer:crawler"),
             data={
@@ -570,7 +574,7 @@ class WebCrawlerViewTests(TestCase):
         self.assertTrue(kwargs["override_options"].silent_processing)
 
     def test_crawler_page_renders_silent_processing(self):
-        self.client.login(username="admin_crawler", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp = self.client.get(reverse("viewer:crawler"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'name="silent_processing"')
@@ -856,35 +860,39 @@ class WebCrawlerArgsAndFiltersTest(TestCase):
 
 
 class RestartWorkersApiAndToolsTests(TestCase):
-    def setUp(self):
-        self.client = Client()
-        self.admin_user = User.objects.create_superuser(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin_user = User.objects.create_superuser(
             username="admin_restart",
             email="admin_restart@example.com",
             password="testpassword",
         )
-        self.normal_user = User.objects.create_user(
+        cls.normal_user = User.objects.create_user(
             username="normal_restart",
             email="normal_restart@example.com",
             password="testpassword",
         )
 
+    def setUp(self):
+        self.client = Client()
+
     def test_api_restart_workers_unauthorized(self):
-        self.client.login(username="normal_restart", password="testpassword")
+        self.client.force_login(self.normal_user)
         resp = self.client.post(reverse("viewer:tools-api", args=["restart_workers"]))
         self.assertEqual(resp.status_code, 401)
         data = json.loads(resp.content)
         self.assertEqual(data["error"], "Not allowed")
 
     def test_restart_workers_require_post(self):
-        self.client.login(username="admin_restart", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp_api = self.client.get(reverse("viewer:tools-api", args=["restart_workers"]))
         self.assertEqual(resp_api.status_code, 405)
         resp_id = self.client.get(reverse("viewer:tools-id", args=["restart_workers"]), HTTP_REFERER="/tools/")
         self.assertEqual(resp_id.status_code, 405)
 
     def test_api_restart_workers_no_running_workers(self):
-        self.client.login(username="admin_restart", password="testpassword")
+        self.client.force_login(self.admin_user)
         SchedulerState.objects.filter(name="worker_runner").delete()
         WorkerProcess.objects.all().delete()
 
@@ -902,7 +910,7 @@ class RestartWorkersApiAndToolsTests(TestCase):
     @patch("os.kill")
     def test_api_restart_workers_with_active_workers(self, mock_os_kill):
         import socket
-        self.client.login(username="admin_restart", password="testpassword")
+        self.client.force_login(self.admin_user)
         now = django_tz.now()
         wp = WorkerProcess.objects.create(
             pid=98765,
@@ -926,7 +934,7 @@ class RestartWorkersApiAndToolsTests(TestCase):
     @patch("os.kill")
     def test_admin_view_tools_restart_workers(self, mock_os_kill):
         import socket
-        self.client.login(username="admin_restart", password="testpassword")
+        self.client.force_login(self.admin_user)
         WorkerProcess.objects.create(
             pid=54321,
             hostname=socket.gethostname(),
@@ -945,7 +953,7 @@ class RestartWorkersApiAndToolsTests(TestCase):
         self.assertEqual(state.command_requested, "restart")
 
     def test_tools_page_contains_restart_workers_link(self):
-        self.client.login(username="admin_restart", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp = self.client.get(reverse("viewer:tools"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, reverse("viewer:tools-id", args=["restart_workers"]))
@@ -994,14 +1002,18 @@ class WorkerRunnerRestartTests(TestCase):
 
 
 class RestartWebServerTests(TestCase):
-    def setUp(self):
-        self.client = Client()
-        self.admin_user = User.objects.create_superuser(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin_user = User.objects.create_superuser(
             username="admin_webserver",
             email="admin_webserver@example.com",
             password="testpassword",
         )
-        self.client.login(username="admin_webserver", password="testpassword")
+
+    def setUp(self):
+        self.client = Client()
+        self.client.force_login(self.admin_user)
 
     @unittest.skipUnless(hasattr(signal, "SIGHUP"), "requires SIGHUP")
     @patch("os.getppid", return_value=4321)
@@ -1038,12 +1050,12 @@ class RestartWebServerTests(TestCase):
 class ToolsPageCleanupTests(TestCase):
     def setUp(self):
         self.client = Client()
-        User.objects.create_superuser(
+        admin = User.objects.create_superuser(
             username="admin_tools_page",
             email="admin_tools_page@example.com",
             password="testpassword",
         )
-        self.client.login(username="admin_tools_page", password="testpassword")
+        self.client.force_login(admin)
 
     def test_tools_page_no_longer_lists_scheduler_controls_or_transfer(self):
         resp = self.client.get(reverse("viewer:tools"))
@@ -1071,13 +1083,17 @@ class ToolsPageCleanupTests(TestCase):
 
 
 class CrawlerPerGalleryCounterAndSplitBatchSummaryTests(TestCase):
-    def setUp(self):
-        self.client = Client()
-        self.admin_user = User.objects.create_superuser(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin_user = User.objects.create_superuser(
             username="admin_batch_logs",
             email="admin_batch_logs@example.com",
             password="testpassword",
         )
+
+    def setUp(self):
+        self.client = Client()
 
     def test_pass_gallery_data_counts_past_50_when_not_silent(self):
         """When silent_processing is disabled, 'Working with gallery X of Y' must continue past 50."""
@@ -1145,7 +1161,7 @@ class CrawlerPerGalleryCounterAndSplitBatchSummaryTests(TestCase):
 
     @patch("workers.client.enqueue")
     def test_crawler_split_attaches_shared_crawl_batch_metadata(self, mock_enqueue):
-        self.client.login(username="admin_batch_logs", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp = self.client.post(
             reverse("viewer:crawler"),
             data={
@@ -1176,7 +1192,7 @@ class CrawlerPerGalleryCounterAndSplitBatchSummaryTests(TestCase):
 
     @patch("workers.client.enqueue")
     def test_crawler_unsplit_does_not_attach_crawl_batch_metadata(self, mock_enqueue):
-        self.client.login(username="admin_batch_logs", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp = self.client.post(
             reverse("viewer:crawler"),
             data={

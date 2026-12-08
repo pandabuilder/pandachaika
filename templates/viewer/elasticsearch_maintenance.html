@@ -1,0 +1,463 @@
+{% extends "viewer/base.html" %}
+{% load static viewer_extras %}
+{% block title %}Elasticsearch Maintenance | {{ block.super }}{% endblock %}
+{% block sidebar %}{% endblock %}
+
+{% block extra_head %}
+  {% load compress %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+  <style>
+    .es-num { font-variant-numeric: tabular-nums; }
+    .es-badge { font-weight: 600; }
+    .es-badge-green { background: rgba(40, 167, 69, 0.16); color: #7ee787; border: 1px solid rgba(40, 167, 69, 0.4); }
+    .es-badge-yellow { background: rgba(255, 193, 7, 0.14); color: #ffd666; border: 1px solid rgba(255, 193, 7, 0.35); }
+    .es-badge-red { background: rgba(220, 53, 69, 0.16); color: #ff8a96; border: 1px solid rgba(220, 53, 69, 0.45); }
+    .es-badge-blue { background: rgba(54, 176, 249, 0.14); color: #7dd3fc; border: 1px solid rgba(54, 176, 249, 0.35); }
+    .es-badge-grey { background: rgba(139, 164, 190, 0.12); color: var(--pg-text-secondary); border: 1px solid rgba(139, 164, 190, 0.3); }
+    .es-dot { display: inline-block; width: 0.7em; height: 0.7em; border-radius: 50%; margin-right: 0.35rem; vertical-align: 0.05em; }
+    .es-dot-green { background: #4cd964; box-shadow: 0 0 6px rgba(76, 217, 100, 0.6); }
+    .es-dot-yellow { background: #ffc107; box-shadow: 0 0 6px rgba(255, 193, 7, 0.6); }
+    .es-dot-red { background: #f86c7d; box-shadow: 0 0 6px rgba(248, 108, 125, 0.6); }
+    .es-dot-grey { background: var(--pg-text-dim); }
+    .es-index-name { font-weight: 600; }
+    .es-index-name .fas { width: 1.25rem; text-align: center; color: var(--pg-accent-blue); margin-right: 0.25rem; }
+    .es-index-desc { font-size: 0.78rem; color: var(--pg-text-secondary); margin-left: 1.5rem; }
+    .es-sub { font-size: 0.78rem; color: var(--pg-text-secondary); }
+    .es-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.3rem; margin: 0; }
+    .es-actions .btn { white-space: nowrap; }
+    .es-warning { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.5rem 1rem; border-bottom: 1px solid var(--pg-border-subtle); font-size: 0.88rem; }
+    .es-warning:last-child { border-bottom: 0; }
+    .es-warning > .es-warning-text { flex: 1 1 20rem; }
+    .es-warning .fas { width: 1.1rem; text-align: center; }
+    .es-meter { min-width: 7rem; }
+    .es-meter .dm-bar-val { min-width: 2.8rem; }
+    .es-steps { list-style: none; margin: 0.25rem 0 0; padding: 0; font-size: 0.8rem; }
+    .es-progress-cell { min-width: 14rem; }
+    .es-error { max-width: 28rem; white-space: normal; }
+    .es-bulk-size { width: 6.5rem; }
+    .es-mapping-fields { font-size: 0.75rem; color: #ffd666; }
+  </style>
+{% endblock %}
+
+{% block content %}
+{% with ov=overview health=overview.health totals=overview.totals %}
+<div class="container-fluid py-3" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+  {% include "viewer/include/dm_messages.html" %}
+
+  <!-- Header -->
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h3 mb-1"><i class="fas fa-search text-info me-2"></i>Elasticsearch Maintenance</h2>
+      <p class="mb-0 small">
+        Cluster and index health, and the <code>push-to-index</code> operations. They run in the background workers, one task at a time.
+      </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <a href="{% url 'viewer:elasticsearch-maintenance' %}" class="btn btn-outline-info btn-sm"><i class="fas fa-sync-alt me-1"></i>Refresh</a>
+      <a href="{% url 'viewer:stats-workers' %}" class="btn btn-outline-secondary btn-sm"><i class="fas fa-tasks me-1"></i>Workers Dashboard</a>
+      <a href="{% url 'viewer:database-maintenance' %}" class="btn btn-outline-secondary btn-sm"><i class="fas fa-database me-1"></i>Database Maintenance</a>
+    </div>
+  </div>
+
+  {% if not ov.configured %}
+    <div class="dm-card">
+      <div class="dm-empty">
+        <i class="fas fa-plug"></i>
+        Elasticsearch isn't enabled in this process. Set <code>elasticsearch.enable</code>, <code>enable_match</code> or <code>enable_content</code>
+        (or <code>ELASTICSEARCH_ENABLE</code>, <code>ELASTICSEARCH_ENABLE_MATCH</code>, <code>ELASTICSEARCH_ENABLE_CONTENT</code>), point
+        <code>elasticsearch.url</code> at the cluster{% if ov.url %} (now <code>{{ ov.url }}</code>){% endif %}, and restart the web server and the workers.
+      </div>
+    </div>
+  {% elif not ov.reachable %}
+    <div class="alert alert-danger d-flex align-items-start gap-2" role="alert">
+      <i class="fas fa-exclamation-triangle mt-1"></i>
+      <div>
+        <strong>Can't reach Elasticsearch at <code>{{ ov.url }}</code>.</strong>
+        <div class="small">{{ ov.error }}</div>
+        <div class="small">Tasks queued now will fail until the cluster answers.</div>
+      </div>
+    </div>
+  {% endif %}
+
+  <!-- KPI tiles -->
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="dm-stat">
+        <div class="dm-lbl">Cluster status</div>
+        {% if health.status %}
+          <div class="dm-val {% if health.status == 'green' %}text-success{% elif health.status == 'yellow' %}text-warning{% else %}text-danger{% endif %}">
+            <span class="es-dot es-dot-{{ health.status }}"></span>{{ health.status|title }}
+          </div>
+          <div class="dm-stat-sub es-num">{{ health.active_shards_percent|floatformat:1 }}% shards active</div>
+        {% elif ov.configured %}
+          <div class="dm-val text-danger"><span class="es-dot es-dot-red"></span>Down</div>
+          <div class="dm-stat-sub">no answer</div>
+        {% else %}
+          <div class="dm-val text-secondary"><span class="es-dot es-dot-grey"></span>Off</div>
+          <div class="dm-stat-sub">not enabled</div>
+        {% endif %}
+      </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="dm-stat">
+        <div class="dm-lbl">Version</div>
+        <div class="dm-val text-info">{{ ov.version|default:"–" }}</div>
+        <div class="dm-stat-sub text-truncate" title="{{ ov.cluster_name }}">{{ ov.cluster_name|default:"unknown cluster" }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="dm-stat">
+        <div class="dm-lbl">Documents</div>
+        <div class="dm-val text-info es-num">{{ totals.docs|default:0 }}</div>
+        <div class="dm-stat-sub">{{ totals.indices|default:0 }} of {{ ov.indices|length }} indices · {{ totals.store_bytes|default:0|filesizeformat }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="dm-stat">
+        <div class="dm-lbl">Index issues</div>
+        {% with issues=totals.out_of_sync|add:totals.mapping_outdated|add:totals.missing|add:totals.blocked %}
+          <div class="dm-val es-num {% if not ov.reachable %}text-secondary{% elif issues %}text-warning{% else %}text-success{% endif %}">{% if ov.reachable %}{{ issues }}{% else %}–{% endif %}</div>
+        {% endwith %}
+        <div class="dm-stat-sub">
+          {% if ov.reachable %}{{ totals.out_of_sync }} out of sync · {{ totals.mapping_outdated }} outdated · {{ totals.missing }} missing{% else %}unknown{% endif %}
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="dm-stat">
+        <div class="dm-lbl">Nodes</div>
+        <div class="dm-val text-info es-num">{{ health.nodes|default:"–" }}</div>
+        <div class="dm-stat-sub">
+          {% if health %}{{ health.active_shards }} shards{% if health.unassigned_shards %} · <span class="text-warning">{{ health.unassigned_shards }} unassigned</span>{% endif %}{% else %}–{% endif %}
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+      <a class="dm-stat" href="{% url 'viewer:stats-workers' %}">
+        <div class="dm-lbl">Workers</div>
+        {% if worker_running %}
+          <div class="dm-val text-success"><i class="fas fa-circle me-1" style="font-size: 0.7em;"></i>Running</div>
+          <div class="dm-stat-sub">tasks will start</div>
+        {% else %}
+          <div class="dm-val text-danger"><i class="fas fa-exclamation-circle me-1"></i>Stopped</div>
+          <div class="dm-stat-sub">queued tasks will wait</div>
+        {% endif %}
+      </a>
+    </div>
+  </div>
+
+  <!-- Warnings -->
+  {% if ov.warnings %}
+    <div class="dm-card">
+      <div class="dm-card-header"><i class="fas fa-stethoscope text-warning me-1"></i>Needs attention</div>
+      {% for warning in ov.warnings %}
+        <div class="es-warning">
+          <span class="es-warning-text">
+            {% if warning.level == "danger" %}<i class="fas fa-times-circle text-danger me-1"></i>{% elif warning.level == "warning" %}<i class="fas fa-exclamation-triangle text-warning me-1"></i>{% else %}<i class="fas fa-info-circle text-info me-1"></i>{% endif %}
+            {{ warning.text }}
+          </span>
+          {% if warning.preset %}
+            <form method="post" action="{% url 'viewer:elasticsearch-maintenance-run' %}" class="task-action es-actions" data-task-fluid="true"
+                  hx-post="{% url 'viewer:elasticsearch-maintenance-run' %}" hx-target="this" hx-swap="outerHTML" hx-include="#es-bulk-size">
+              {% csrf_token %}
+              <button type="submit" name="preset" value="{{ warning.preset }}" class="btn btn-sm btn-outline-info"
+                      {% if warning.action == "Rebuild" or warning.action == "Recreate" %}data-dm-confirm="{{ warning.action }}: the index is emptied first, searches miss results until it's filled again. Continue?"{% endif %}>
+                <i class="fas fa-play me-1"></i>{{ warning.action }}
+              </button>
+            </form>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  <!-- Indices -->
+  <div class="dm-card">
+    <div class="dm-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span><i class="fas fa-cubes text-info me-1"></i>Indices</span>
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <label class="small dm-muted mb-0" for="es-bulk-size" title="Rows sent per bulk request when pushing">Bulk size</label>
+        <input id="es-bulk-size" name="bulk_size" type="number" min="1" max="{{ max_bulk_size }}" step="1" value="{{ default_bulk_size }}"
+               class="form-control form-control-sm es-bulk-size es-num" title="Rows sent per bulk request when pushing (1–{{ max_bulk_size }})">
+        {% if rebuild_all_task %}
+          {% task_status rebuild_all_task %}
+        {% else %}
+          <form method="post" action="{% url 'viewer:elasticsearch-maintenance-run' %}" class="task-action es-actions" data-task-fluid="true"
+                hx-post="{% url 'viewer:elasticsearch-maintenance-run' %}" hx-target="this" hx-swap="outerHTML" hx-include="#es-bulk-size">
+            {% csrf_token %}
+            <button type="submit" name="preset" value="rebuild_all" class="btn btn-sm btn-outline-danger"{% if not ov.configured %} disabled title="Elasticsearch isn't enabled"{% endif %}
+                    data-dm-confirm="Rebuild every index? All of them are emptied first: searches miss results until they're filled again.">
+              <i class="fas fa-hammer me-1"></i>Rebuild all
+            </button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-dm table-hover table-sm mb-0">
+        <thead>
+          <tr>
+            <th>Index</th>
+            <th>Health</th>
+            <th class="text-end">Documents</th>
+            <th class="text-end">Database</th>
+            <th class="text-end">Size</th>
+            <th>Mapping</th>
+            <th class="text-end">Searches</th>
+            <th class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in ov.indices %}
+            <tr>
+              <td class="dm-wrap">
+                <div class="es-index-name">
+                  <i class="fas {{ row.icon }}"></i>{{ row.label }} <code class="ms-1">{{ row.name }}</code>
+                  {% if not row.enabled %}<span class="badge es-badge es-badge-grey ms-1" title="This feature is disabled in the settings">feature off</span>{% endif %}
+                </div>
+                <div class="es-index-desc">{{ row.description }}</div>
+              </td>
+              <td>
+                {% if row.exists %}
+                  <span class="badge es-badge es-badge-{% if row.health == 'green' %}green{% elif row.health == 'yellow' %}yellow{% elif row.health == 'red' %}red{% else %}grey{% endif %}">
+                    {{ row.health|default:"?"|title }}
+                  </span>
+                  <div class="es-sub">
+                    {{ row.status }} · {{ row.primaries }}p/{{ row.replicas }}r
+                    {% for block in row.blocks %}<span class="badge es-badge es-badge-red ms-1" title="index.blocks.{{ block }}">{{ block }}</span>{% endfor %}
+                  </div>
+                {% elif row.exists is None %}
+                  <span class="badge es-badge es-badge-grey">Unknown</span>
+                {% else %}
+                  <span class="badge es-badge {% if row.enabled %}es-badge-red{% else %}es-badge-grey{% endif %}">Missing</span>
+                {% endif %}
+              </td>
+              <td class="text-end es-num">
+                {% if row.exists %}
+                  <div class="fw-semibold">{{ row.docs|default:0 }}</div>
+                  {% if row.key == "content" and row.indexed_rows is not None %}
+                    <div class="es-sub">{{ row.indexed_rows }} archive{{ row.indexed_rows|pluralize }}</div>
+                  {% endif %}
+                  {% if row.docs_deleted %}<div class="es-sub" title="Deleted documents not merged away yet">{{ row.docs_deleted }} deleted</div>{% endif %}
+                {% else %}–{% endif %}
+              </td>
+              <td class="text-end es-num">
+                {% if row.can_push %}
+                  <div>{{ row.source_count|default_if_none:"?" }}</div>
+                  {% if row.drift is not None and row.exists %}
+                    {% if row.drift == 0 %}
+                      <div class="es-sub dm-same"><i class="fas fa-check me-1"></i>in sync</div>
+                    {% elif row.drift < 0 %}
+                      <div class="es-sub dm-diff" title="Rows the index doesn't have">{{ row.drift_abs }} missing</div>
+                    {% else %}
+                      <div class="es-sub dm-diff" title="Documents without a row in the database (deleted or not public)">+{{ row.drift }} extra</div>
+                    {% endif %}
+                  {% endif %}
+                  <div class="es-sub">{% if row.key == "content" %}archives with content{% elif ov.flags.only_index_public %}public rows{% else %}rows{% endif %}</div>
+                {% else %}
+                  <span class="es-sub" title="Documents are only added for a moment while matching">temporary</span>
+                {% endif %}
+              </td>
+              <td class="text-end es-num">
+                {% if row.exists %}
+                  {{ row.store_bytes|default:0|filesizeformat }}
+                  {% if row.replicas %}<div class="es-sub">{{ row.primary_store_bytes|default:0|filesizeformat }} primary</div>{% endif %}
+                {% else %}–{% endif %}
+              </td>
+              <td>
+                {% if row.mapping %}
+                  {% if row.mapping.ok %}
+                    <span class="badge es-badge es-badge-green">Current</span>
+                  {% else %}
+                    <span class="badge es-badge es-badge-yellow">Outdated</span>
+                    <div class="es-mapping-fields" title="Fields mapped in the code that the index lacks or maps with another type">
+                      {% for field in row.mapping.missing %}{{ field }}{% if not forloop.last or row.mapping.changed %}, {% endif %}{% endfor %}{% for field in row.mapping.changed %}{{ field }} (type){% if not forloop.last %}, {% endif %}{% endfor %}
+                    </div>
+                  {% endif %}
+                {% else %}<span class="dm-dim">–</span>{% endif %}
+              </td>
+              <td class="text-end es-num">
+                {% if row.exists and row.query_total is not None %}
+                  {{ row.query_total }}
+                  <div class="es-sub" title="Average query time since the node started">{% if row.query_avg_ms is not None %}{{ row.query_avg_ms }} ms avg{% else %}no queries{% endif %}</div>
+                {% else %}–{% endif %}
+              </td>
+              <td class="text-end">
+                {% if row.active_task %}
+                  {% task_status row.active_task %}
+                {% else %}
+                  <form method="post" action="{% url 'viewer:elasticsearch-maintenance-run' %}" class="task-action es-actions" data-task-fluid="true"
+                        hx-post="{% url 'viewer:elasticsearch-maintenance-run' %}" hx-target="this" hx-swap="outerHTML" hx-include="#es-bulk-size">
+                    {% csrf_token %}
+                    {% if row.can_push %}
+                      <button type="submit" name="preset" value="push_{{ row.key }}" class="btn btn-sm btn-outline-info"{% if not ov.configured %} disabled{% endif %}
+                              title="Send every {% if row.key == 'content' %}archive with contextual info{% else %}row{% endif %} to the index: adds the missing documents and refreshes the others. Documents of deleted rows stay until a rebuild.">
+                        <i class="fas fa-upload me-1"></i>Push
+                      </button>
+                    {% endif %}
+                    <button type="submit" name="preset" value="recreate_{{ row.key }}" class="btn btn-sm btn-outline-warning"{% if not ov.configured %} disabled{% endif %}
+                            title="Delete the index and create it empty, with the current mapping"
+                            data-dm-confirm="Recreate the {{ row.label|lower }} index ({{ row.name }})? It's deleted and created empty{% if row.can_push %}: searches return nothing until it's pushed again{% endif %}.">
+                      <i class="fas fa-redo me-1"></i>Recreate
+                    </button>
+                    {% if row.can_push %}
+                      <button type="submit" name="preset" value="rebuild_{{ row.key }}" class="btn btn-sm btn-outline-danger"{% if not ov.configured %} disabled{% endif %}
+                              title="Recreate the index, then push every row to it"
+                              data-dm-confirm="Rebuild the {{ row.label|lower }} index ({{ row.name }})? It's emptied first: searches miss results until the push ends.">
+                        <i class="fas fa-hammer me-1"></i>Rebuild
+                      </button>
+                    {% endif %}
+                  </form>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if ov.reachable %}
+  <div class="row g-3">
+    <!-- Nodes -->
+    <div class="col-xl-8">
+      <div class="dm-card">
+        <div class="dm-card-header d-flex justify-content-between align-items-center">
+          <span><i class="fas fa-server text-info me-1"></i>Nodes</span>
+          {% if ov.watermarks %}
+            <span class="small dm-muted es-num" title="Disk watermarks: low stops new shards, high moves shards away, flood stage makes indices read-only">
+              watermarks {{ ov.watermarks.low|floatformat:0|default:"?" }}% / {{ ov.watermarks.high|floatformat:0|default:"?" }}% / {{ ov.watermarks.flood_stage|floatformat:0|default:"?" }}%
+            </span>
+          {% endif %}
+        </div>
+        <div class="table-responsive">
+          <table class="table table-dm table-hover table-sm mb-0">
+            <thead>
+              <tr>
+                <th>Node</th>
+                <th>Heap</th>
+                <th>Disk</th>
+                <th class="text-end">CPU</th>
+                <th class="text-end">Load (1/5/15m)</th>
+                <th class="text-end">Uptime</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for node in ov.nodes %}
+                <tr>
+                  <td class="dm-wrap">
+                    <div class="fw-semibold">{% if node.master %}<i class="fas fa-star text-warning me-1" title="Elected master"></i>{% endif %}{{ node.name }}</div>
+                    <div class="es-sub">{{ node.ip }} · roles <code>{{ node.roles }}</code>{% if node.version %} · {{ node.version }}{% endif %}</div>
+                  </td>
+                  <td class="es-meter">
+                    <div class="dm-bar-wrap">
+                      <div class="dm-bar-track"><span class="dm-bar{% if node.heap_percent >= 85 %} dm-bar-warning{% else %} dm-bar-green{% endif %}" style="width: {{ node.heap_percent|default:0 }}%;"></span></div>
+                      <span class="dm-bar-val">{{ node.heap_percent|default_if_none:"?" }}%</span>
+                    </div>
+                    {% if node.heap_max %}<div class="es-sub es-num">of {{ node.heap_max|filesizeformat }}</div>{% endif %}
+                  </td>
+                  <td class="es-meter">
+                    <div class="dm-bar-wrap">
+                      <div class="dm-bar-track"><span class="dm-bar{% if node.disk_level %} dm-bar-warning{% endif %}" style="width: {{ node.disk_percent|default:0|floatformat:0 }}%;"></span></div>
+                      <span class="dm-bar-val {% if node.disk_level == 'flood_stage' %}text-danger{% elif node.disk_level %}text-warning{% endif %}">{{ node.disk_percent|floatformat:0|default:"?" }}%</span>
+                    </div>
+                    {% if node.disk_total %}<div class="es-sub es-num">{{ node.disk_used|filesizeformat }} of {{ node.disk_total|filesizeformat }}</div>{% endif %}
+                  </td>
+                  <td class="text-end es-num">{{ node.cpu|default_if_none:"?" }}%<div class="es-sub">RAM {{ node.ram_percent|default_if_none:"?" }}%</div></td>
+                  <td class="text-end es-num small">{{ node.load|join:" / " }}</td>
+                  <td class="text-end es-num small">{{ node.uptime }}</td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="6" class="dm-empty"><i class="fas fa-server"></i>No node information.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Cluster -->
+    <div class="col-xl-4">
+      <div class="dm-card">
+        <div class="dm-card-header"><i class="fas fa-heartbeat text-info me-1"></i>Cluster</div>
+        <ul class="dm-kv es-num">
+          <li><span class="dm-kv-key">URL</span><span class="dm-kv-val"><code>{{ ov.url }}</code></span></li>
+          <li><span class="dm-kv-key">Version</span><span class="dm-kv-val">{{ ov.version }}<small>Lucene {{ ov.lucene_version }}</small></span></li>
+          {% if health %}
+            <li><span class="dm-kv-key">Nodes</span><span class="dm-kv-val">{{ health.nodes }}<small>{{ health.data_nodes }} data</small></span></li>
+            <li><span class="dm-kv-key">Shards</span><span class="dm-kv-val">{{ health.active_shards }} active<small>{{ health.active_primary_shards }} primary</small></span></li>
+            <li><span class="dm-kv-key">Moving shards</span><span class="dm-kv-val">{{ health.relocating_shards }} relocating<small>{{ health.initializing_shards }} initializing</small></span></li>
+            <li><span class="dm-kv-key">Unassigned shards</span><span class="dm-kv-val {% if health.unassigned_shards %}text-warning{% endif %}">{{ health.unassigned_shards }}</span></li>
+            <li><span class="dm-kv-key">Pending cluster tasks</span><span class="dm-kv-val">{{ health.pending_tasks }}</span></li>
+          {% endif %}
+        </ul>
+      </div>
+      <div class="dm-card">
+        <div class="dm-card-header"><i class="fas fa-sliders-h text-info me-1"></i>Settings</div>
+        <ul class="dm-kv">
+          <li><span class="dm-kv-key">Archive &amp; gallery search</span><span class="dm-kv-val">{% if ov.flags.enable %}<span class="text-success">on</span>{% else %}<span class="dm-dim">off</span>{% endif %}</span></li>
+          <li><span class="dm-kv-key">Match index</span><span class="dm-kv-val">{% if ov.flags.enable_match %}<span class="text-success">on</span>{% else %}<span class="dm-dim">off</span>{% endif %}</span></li>
+          <li><span class="dm-kv-key">Content index</span><span class="dm-kv-val">{% if ov.flags.enable_content %}<span class="text-success">on</span>{% else %}<span class="dm-dim">off</span>{% endif %}</span></li>
+          <li><span class="dm-kv-key" title="Archive and gallery saves update the index right away">Index on save</span><span class="dm-kv-val">archives {% if ov.flags.auto_refresh %}on{% else %}off{% endif %}<small>galleries {% if ov.flags.auto_refresh_gallery %}on{% else %}off{% endif %}</small></span></li>
+          <li><span class="dm-kv-key">Only index public</span><span class="dm-kv-val">{% if ov.flags.only_index_public %}yes{% else %}no{% endif %}</span></li>
+          <li><span class="dm-kv-key">Max result window</span><span class="dm-kv-val es-num">{{ ov.flags.max_result_window }}</span></li>
+          <li><span class="dm-kv-key">Request timeout</span><span class="dm-kv-val es-num">{{ ov.flags.timeout }}s</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if ov.errors %}
+    <div class="alert alert-warning small py-2" role="alert">
+      <i class="fas fa-exclamation-triangle me-1"></i>Some information couldn't be read:
+      {% for error in ov.errors %}<div class="ms-3">{{ error|truncatechars:240 }}</div>{% endfor %}
+    </div>
+  {% endif %}
+
+  {% include "viewer/include/es_maintenance_tasks.html" %}
+</div>
+{% endwith %}
+{% endblock %}
+
+{% block afterJQ %}
+  <script type="text/javascript" src="{% static 'js/vendor/htmx.min.js' %}"></script>
+  <script type="text/javascript" src="{% static 'js/task_actions.js' %}"></script>
+  {% load compress %}
+  {% compress js %}
+    <script src="{% static 'js/dm-pages.js' %}"></script>
+  {% endcompress %}
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      // The recent tasks card refreshes itself: render the relative times of the new copy.
+      document.body.addEventListener('htmx:load', function (evt) {
+        if (window.DM && evt.detail && evt.detail.elt) {
+          DM.relativeTimes(evt.detail.elt);
+        }
+      });
+      document.body.addEventListener('htmx:afterRequest', function (evt) {
+        const elt = evt.detail && evt.detail.elt;
+        if (!elt || !evt.detail.successful) {
+          return;
+        }
+        // A cancelled task shows up on reload, with its row actions back.
+        if (elt.matches('[data-es-cancel]')) {
+          window.location.reload();
+        }
+      });
+      // A task was just queued (checked before the swap: the form leaves the page with it): the tasks card starts
+      // following it.
+      document.body.addEventListener('htmx:beforeSwap', function (evt) {
+        const elt = evt.detail && evt.detail.elt;
+        if (elt && elt.matches('form.task-action') && evt.detail.xhr && evt.detail.xhr.status === 200
+            && document.getElementById('es-tasks')) {
+          setTimeout(function () {
+            htmx.ajax('GET', '{% url "viewer:elasticsearch-maintenance" %}?fragment=tasks', {target: '#es-tasks', swap: 'outerHTML'});
+          }, 0);
+        }
+      });
+    });
+  </script>
+{% endblock %}

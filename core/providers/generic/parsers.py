@@ -21,6 +21,10 @@ class GenericParser(BaseParser):
     ignore = False
 
     # Accepts anything, doesn't check if it's a valid link for any of the downloader.
+    @classmethod
+    def accepts_url(cls, url: str, settings=None) -> bool:
+        return True
+
     def filter_accepted_urls(self, urls: Iterable[str]) -> list[str]:
         return list(urls)
 

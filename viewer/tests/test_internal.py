@@ -5,7 +5,7 @@ unittest). These will both pass when you run "manage.py test".
 Replace these with more appropriate tests for your application.
 """
 
-from django.test import TestCase, Client, override_settings
+from django.test import TestCase, Client
 from django.contrib.auth.models import User, Permission
 from django.urls import reverse
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -13,10 +13,10 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 import json
 from unittest.mock import MagicMock
 import os
-import shutil
 import tempfile
 
 from viewer.models import Tag, Archive, Gallery, WantedGallery, ArchiveTag, FoundGallery, ArchiveManageEntry
+from viewer.tests.support import ClassTempMediaMixin, run_task
 
 
 class TagTestCase(TestCase):
@@ -153,7 +153,7 @@ class PrivateURLsTest(TestCase):
         self.assertTrue(resp.url.startswith("/login/?next=/logs/"))
 
     def test_HTTP404_for_invalid_archive(self):
-        self.client.login(username="testuser1", password="12345")
+        self.client.force_login(self.test_user1)
         resp = self.client.get(reverse("viewer:archive", args=[9999]))
         self.assertEqual(resp.status_code, 404)
         self.client.logout()
@@ -180,7 +180,7 @@ class PrivateURLsTest(TestCase):
     def test_logged_in_archive_search(self):
         # Login, and get the 3 archives.
         c = Client()
-        c.login(username="testuser1", password="12345")
+        c.force_login(self.test_user1)
         # List view
         response = c.get(reverse("viewer:archive-search"), {"title": "archive", "view": "list"})
         self.assertEqual(response.status_code, 200)
@@ -283,7 +283,7 @@ class GeneralPagesTest(TestCase):
 
     def test_repeated_archives(self):
         c = Client()
-        c.login(username="admin1", password="12345")
+        c.force_login(self.test_admin1)
         response = c.get(reverse("viewer:repeated-archives"), {"title": "gallery"})
         self.assertEqual(response.status_code, 200)
         # Check that pagination works (only 1 page)
@@ -300,14 +300,10 @@ class GeneralPagesTest(TestCase):
         )
         # Bulk actions redirect back to the listing (post/redirect/get).
         self.assertRedirects(response, reverse("viewer:repeated-archives"), fetch_redirect_response=False)
-        from core.base.setup import Settings
         from workers.models import TaskQueue
-        from workers.runner import WorkerRunner
 
         task = TaskQueue.objects.filter(task_type="delete_archive_worker").latest("pk")
-        task.status = TaskQueue.Status.PROCESSING
-        task.save(update_fields=["status"])
-        WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False).execute_job(task)
+        run_task(task)
         self.assertEqual(Archive.objects.count(), 5)
         response = c.get(reverse("viewer:repeated-archives"), {"title": "gallery"})
         self.assertEqual(len(response.context["results"]), 1)
@@ -346,9 +342,9 @@ class GeneralPagesTest(TestCase):
         c = Client()
         # c.login(username='admin1', password='12345')
         c_normal = Client()
-        c_normal.login(username="testuser1", password="12345")
+        c_normal.force_login(self.test_user1)
         c_staff = Client()
-        c_staff.login(username="admin1", password="12345")
+        c_staff.force_login(self.test_admin1)
         response = c.get(reverse("viewer:archive", args=[self.test_book2.pk]))
         self.assertEqual(response.status_code, 200)
         response = c.get(reverse("viewer:gallery", args=[self.test_gallery3.pk]))
@@ -373,7 +369,7 @@ class GeneralPagesTest(TestCase):
         collab_user.user_permissions.add(perm_view)
 
         c_collab = Client()
-        c_collab.login(username="collab1", password="12345")
+        c_collab.force_login(collab_user)
 
         # Collaborator can view private wanted gallery
         response = c_collab.get(reverse("viewer:wanted-gallery", args=[self.test_wanted_gallery1.pk]))
@@ -482,7 +478,7 @@ class JsonApiEndpointsTest(GeneralPagesTest):
 
     def test_api_gid_private_gallery_authenticated(self):
         client = Client()
-        client.login(username="testuser1", password="12345")
+        client.force_login(self.test_user1)
         response = self._api_get(
             client,
             gid=self.test_gallery1.gid,
@@ -505,7 +501,7 @@ class JsonApiEndpointsTest(GeneralPagesTest):
 
     def test_api_gids_authenticated_returns_multiple(self):
         client = Client()
-        client.login(username="testuser1", password="12345")
+        client.force_login(self.test_user1)
         response = self._api_get(
             client,
             gids=[self.test_gallery1.gid, self.test_gallery3.gid],
@@ -528,7 +524,7 @@ class JsonApiEndpointsTest(GeneralPagesTest):
 
     def test_api_wanted_gallery_private_authenticated(self):
         client = Client()
-        client.login(username="testuser1", password="12345")
+        client.force_login(self.test_user1)
         response = self._api_get(client, **{"wanted-gallery": self.test_wanted_gallery1.pk})
         self.assertEqual(response.status_code, 200)
         data = json.loads(response.content)
@@ -537,7 +533,7 @@ class JsonApiEndpointsTest(GeneralPagesTest):
 
     def test_api_wanted_galleries_by_id(self):
         client = Client()
-        client.login(username="testuser1", password="12345")
+        client.force_login(self.test_user1)
         response = self._api_get(
             client,
             **{
@@ -567,7 +563,7 @@ class JsonApiEndpointsTest(GeneralPagesTest):
 
     def test_api_wanted_gallery_post_create_success(self):
         client = Client()
-        client.login(username="perm_add", password="12345")
+        client.force_login(self.perm_user_add)
         payload = {
             "title": "New Created Wanted Gallery",
             "title_jpn": "新規募集ギャラリー",
@@ -603,13 +599,13 @@ class JsonApiEndpointsTest(GeneralPagesTest):
 
         # Authenticated but missing add_wantedgallery permission
         client = Client()
-        client.login(username="testuser1", password="12345")
+        client.force_login(self.test_user1)
         response = self._api_post(client, "wanted-gallery=", {"title": "Denied"})
         self.assertEqual(response.status_code, 403)
 
     def test_api_wanted_gallery_put_modify_success(self):
         client = Client()
-        client.login(username="perm_change", password="12345")
+        client.force_login(self.perm_user_change)
         payload = {
             "title": "Modified Title Put",
             "should_search": False,
@@ -639,7 +635,7 @@ class JsonApiEndpointsTest(GeneralPagesTest):
 
     def test_api_wanted_gallery_put_modify_partial(self):
         client = Client()
-        client.login(username="perm_change", password="12345")
+        client.force_login(self.perm_user_change)
         original_title = self.test_wanted_gallery2.title
         payload = {"should_search": False}
         response = self._api_put(client, f"wanted-gallery={self.test_wanted_gallery2.pk}", payload)
@@ -654,7 +650,7 @@ class JsonApiEndpointsTest(GeneralPagesTest):
 
     def test_api_wanted_gallery_put_with_id_in_body(self):
         client = Client()
-        client.login(username="perm_change", password="12345")
+        client.force_login(self.perm_user_change)
         payload = {
             "id": self.test_wanted_gallery2.pk,
             "reason": "Updated Reason Via Body ID",
@@ -669,7 +665,7 @@ class JsonApiEndpointsTest(GeneralPagesTest):
 
     def test_api_wanted_gallery_put_not_found(self):
         client = Client()
-        client.login(username="perm_change", password="12345")
+        client.force_login(self.perm_user_change)
         response = self._api_put(client, "wanted-gallery=999999", {"title": "Non-existent"})
         self.assertEqual(response.status_code, 404)
         data = json.loads(response.content)
@@ -682,7 +678,7 @@ class JsonApiEndpointsTest(GeneralPagesTest):
 
         # Authenticated without change_wantedgallery
         client = Client()
-        client.login(username="perm_add", password="12345")
+        client.force_login(self.perm_user_add)
         response = self._api_put(client, f"wanted-gallery={self.test_wanted_gallery1.pk}", {"title": "Denied"})
         self.assertEqual(response.status_code, 403)
 
@@ -691,7 +687,7 @@ class JsonApiEndpointsTest(GeneralPagesTest):
         temp_pk = temp.pk
 
         client = Client()
-        client.login(username="perm_delete", password="12345")
+        client.force_login(self.perm_user_delete)
         response = self._api_delete(client, f"wanted-gallery={temp_pk}")
         self.assertEqual(response.status_code, 200)
         data = json.loads(response.content)
@@ -706,7 +702,7 @@ class JsonApiEndpointsTest(GeneralPagesTest):
 
         # Authorized but not found
         client = Client()
-        client.login(username="perm_delete", password="12345")
+        client.force_login(self.perm_user_delete)
         response = self._api_delete(client, "wanted-gallery=999999")
         self.assertEqual(response.status_code, 404)
 
@@ -742,7 +738,7 @@ class JsonParserWebcrawlerTest(TestCase):
     def setUp(self):
         from django.test import Client
         self.client = Client()
-        self.client.login(username="api_user_json", password="password")
+        self.client.force_login(self.api_user)
 
     def _post_json_parser(self, body, client=None):
         c = client or self.client
@@ -755,7 +751,7 @@ class JsonParserWebcrawlerTest(TestCase):
     def test_unauthorized_user_rejected(self):
         from django.test import Client
         unauth_client = Client()
-        unauth_client.login(username="unauth_user_json", password="password")
+        unauth_client.force_login(self.unauthorized_user)
         response = self._post_json_parser(
             {"operation": "webcrawler", "args": {"link": "https://example.com/1"}},
             client=unauth_client,
@@ -1156,7 +1152,7 @@ class OperationalFixesTest(TestCase):
         self.assertEqual(data.get("error"), "Not allowed")
 
         # 2. Non-staff user to tools-api -> 401
-        c.login(username="user_op", password="password")
+        c.force_login(self.normal_user)
         response = c.get(reverse("viewer:tools-api", args=["main"]))
         self.assertEqual(response.status_code, 401)
         data = json.loads(response.content)
@@ -1164,7 +1160,7 @@ class OperationalFixesTest(TestCase):
 
         # 3. Staff user with invalid arguments -> 401
         c_staff = Client()
-        c_staff.login(username="admin_op", password="password")
+        c_staff.force_login(self.admin_user)
         self.assertEqual(c_staff.get(reverse("viewer:tools-api", args=["update_newer_than"])).status_code, 405)
         response = c_staff.post(reverse("viewer:tools-api", args=["update_newer_than"]), data={"newer_than": "invalid-date"})
         self.assertEqual(response.status_code, 401)
@@ -1200,7 +1196,7 @@ class OperationalFixesTest(TestCase):
             self.assertEqual(json.loads(resp_staff.content).get("error"), "Superuser required")
 
         c_super = Client()
-        c_super.login(username="super_op", password="password")
+        c_super.force_login(self.super_user)
 
         # 5a. Valid YAML
         response = c_super.post(
@@ -1359,14 +1355,10 @@ class OperationalFixesTest(TestCase):
             public=True,
         )
         c = Client()
-        for url in (
-            reverse("viewer:gallery", args=[xss_gallery.pk]),
-            reverse("viewer:gallery-new", args=[xss_gallery.pk]),
-        ):
-            resp = c.get(url)
-            self.assertEqual(resp.status_code, 200)
-            self.assertNotIn(b"<script>alert('xss')</script>", resp.content)
-            self.assertIn(b"&lt;script&gt;alert(&#x27;xss&#x27;)&lt;/script&gt;<br>Second line", resp.content)
+        resp = c.get(reverse("viewer:gallery", args=[xss_gallery.pk]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn(b"<script>alert('xss')</script>", resp.content)
+        self.assertIn(b"&lt;script&gt;alert(&#x27;xss&#x27;)&lt;/script&gt;<br>Second line", resp.content)
 
     def test_jal_text_widget_xss_escaped(self):
         from viewer.forms import JalTextWidget
@@ -1388,7 +1380,7 @@ class OperationalFixesTest(TestCase):
         from viewer.templatetags.viewer_extras import format_setting_value
 
         c_staff = Client()
-        c_staff.login(username="admin_op", password="password")
+        c_staff.force_login(self.admin_user)
 
         resp = c_staff.get(reverse("viewer:tools-id", args=["modify_settings_editor"]), follow=True)
         self.assertIn(b"superuser", resp.content)
@@ -1397,7 +1389,7 @@ class OperationalFixesTest(TestCase):
         self.assertIn(b"superuser", resp.content)
 
         c_super = Client()
-        c_super.login(username="super_op", password="password")
+        c_super.force_login(self.super_user)
         resp = c_super.get(reverse("viewer:tools-id", args=["modify_settings_editor"]))
         self.assertEqual(resp.status_code, 200)
 
@@ -1418,16 +1410,7 @@ class OperationalFixesTest(TestCase):
         self.assertEqual(formatted["wait_timer"], 2.5)
 
 
-_TEMP_MEDIA_DIR = tempfile.mkdtemp(prefix="panda_test_media_")
-
-
-@override_settings(MEDIA_ROOT=_TEMP_MEDIA_DIR)
-class GalleryAndArchiveViewsTest(TestCase):
-    @classmethod
-    def tearDownClass(cls):
-        super().tearDownClass()
-        shutil.rmtree(_TEMP_MEDIA_DIR, ignore_errors=True)
-
+class GalleryAndArchiveViewsTest(ClassTempMediaMixin, TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.test_admin = User.objects.create_user(username="test_admin_views", password="password123", is_staff=True)
@@ -1485,16 +1468,15 @@ class GalleryAndArchiveViewsTest(TestCase):
         resp = self.client.get(reverse("viewer:gallery", args=[self.gallery_public.pk]))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Sample Public Gallery")
-        self.assertContains(resp, "Public")
-        self.assertNotContains(resp, "btn-toggle-inline-cover")
-        self.assertNotContains(resp, "inline-cover-container")
+        self.assertContains(resp, "btn-toggle-inline-cover")
+        self.assertContains(resp, "inline-cover-container")
 
     def test_gallery_view_anonymous_private_redirect_or_404(self):
         resp = self.client.get(reverse("viewer:gallery", args=[self.gallery_private.pk]))
         self.assertEqual(resp.status_code, 404)
 
     def test_gallery_view_authenticated_private(self):
-        self.client.login(username="test_user_views", password="password123")
+        self.client.force_login(self.test_user)
         resp = self.client.get(reverse("viewer:gallery", args=[self.gallery_private.pk]))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Sample Private Gallery")
@@ -1506,15 +1488,15 @@ class GalleryAndArchiveViewsTest(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Sample Public Archive")
         self.assertContains(resp, "ABCD1234")
-        self.assertNotContains(resp, "btn-toggle-inline-cover")
-        self.assertNotContains(resp, "inline-cover-container")
+        self.assertContains(resp, "btn-toggle-inline-cover")
+        self.assertContains(resp, "inline-cover-container")
 
     def test_archive_view_anonymous_private_404(self):
         resp = self.client.get(reverse("viewer:archive", args=[self.archive_private.pk]))
         self.assertEqual(resp.status_code, 404)
 
     def test_archive_view_authenticated_private(self):
-        self.client.login(username="test_user_views", password="password123")
+        self.client.force_login(self.test_user)
         resp = self.client.get(reverse("viewer:archive", args=[self.archive_private.pk]))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Sample Private Archive")
@@ -1529,59 +1511,25 @@ class GalleryAndArchiveViewsTest(TestCase):
         else:
             self.assertNotContains(resp, "btn-toggle-inline-cover")
 
-    def _assert_detail_routing(self, default_new):
+    def test_detail_view_routing(self):
         gallery_pk = self.gallery_public.pk
         archive_pk = self.archive_public.pk
-        self._assert_style(reverse("viewer:gallery", args=[gallery_pk]), default_new)
-        self._assert_style(reverse("viewer:archive", args=[archive_pk]), default_new)
-        # The explicit routes ignore the setting.
-        self._assert_style(reverse("viewer:gallery-new", args=[gallery_pk]), True)
-        self._assert_style(reverse("viewer:archive-new", args=[archive_pk]), True)
-        self._assert_style(reverse("viewer:gallery-old", args=[gallery_pk]), False)
-        self._assert_style(reverse("viewer:archive-old", args=[archive_pk]), False)
-        self.assertEqual(reverse("viewer:gallery-new", args=[gallery_pk]), f"/gallery_new/{gallery_pk}/")
-        self.assertEqual(reverse("viewer:archive-old", args=[archive_pk]), f"/archive_old/{archive_pk}/")
-        # The removed ?view_style= parameter does nothing.
-        self._assert_style(reverse("viewer:gallery", args=[gallery_pk]) + "?view_style=new", default_new)
-        self._assert_style(reverse("viewer:archive", args=[archive_pk]) + "?view_style=old", default_new)
-
-    def _reload_urlconf(self) -> None:
-        import importlib
-
-        from django.urls import clear_url_caches, converters
-
-        import pandabackup.urls
-        import viewer.urls
-
-        # Reloading registers viewer.urls' converters again, which Django refuses.
-        for name in ("edit_mode", "tag_mode", "gallery_tag_mode"):
-            converters.REGISTERED_CONVERTERS.pop(name, None)
-        importlib.reload(viewer.urls)
-        importlib.reload(pandabackup.urls)
-        clear_url_caches()
-
-    def test_detail_view_routing_default_old(self):
-        self._assert_detail_routing(default_new=False)
-        self.client.login(username="test_user_views", password="password123")
-        self._assert_detail_routing(default_new=False)
-
-    def test_detail_view_routing_new_as_default(self):
-        from django.conf import settings
-
-        url_settings = settings.CRAWLER_SETTINGS.urls
-        original = url_settings.new_detail_views_as_default
-        url_settings.new_detail_views_as_default = True
-
-        def restore() -> None:
-            url_settings.new_detail_views_as_default = original
-            self._reload_urlconf()
-
-        self.addCleanup(restore)
-        self._reload_urlconf()
-
-        self._assert_detail_routing(default_new=True)
-        self.client.login(username="test_user_views", password="password123")
-        self._assert_detail_routing(default_new=True)
+        for logged_in in (False, True):
+            if logged_in:
+                self.client.force_login(self.test_user)
+            self._assert_style(reverse("viewer:gallery", args=[gallery_pk]), True)
+            self._assert_style(reverse("viewer:archive", args=[archive_pk]), True)
+            # Legacy /archive_new/ and /gallery_new/ routes redirect permanently to the canonical detail URLs.
+            self.assertRedirects(
+                self.client.get(reverse("viewer:gallery-new", args=[gallery_pk])),
+                reverse("viewer:gallery", args=[gallery_pk]),
+                status_code=301,
+            )
+            self.assertRedirects(
+                self.client.get(reverse("viewer:archive-new", args=[archive_pk])),
+                reverse("viewer:archive", args=[archive_pk]),
+                status_code=301,
+            )
 
 
 class TemplateTagsTest(TestCase):
@@ -1620,21 +1568,25 @@ class TemplateTagsTest(TestCase):
 
 
 class ToolsSettingsTestCase(TestCase):
-    def setUp(self):
-        self.client = Client()
-        self.admin_user = User.objects.create_superuser(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin_user = User.objects.create_superuser(
             username="admin_tools",
             email="admin_tools@example.com",
             password="testpassword",
         )
-        self.normal_user = User.objects.create_user(
+        cls.normal_user = User.objects.create_user(
             username="normal_tools",
             email="normal_tools@example.com",
             password="testpassword",
         )
 
+    def setUp(self):
+        self.client = Client()
+
     def test_tools_page_links_editor_only(self):
-        self.client.login(username="admin_tools", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp = self.client.get(reverse("viewer:tools"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, reverse("viewer:tools-id", args=["modify_settings_editor"]))
@@ -1642,13 +1594,13 @@ class ToolsSettingsTestCase(TestCase):
         self.assertNotContains(resp, "settings_file")
 
     def test_modify_settings_redirects_to_editor(self):
-        self.client.login(username="admin_tools", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp = self.client.get(reverse("viewer:tools-id", args=["modify_settings"]))
         self.assertEqual(resp.status_code, 302)
         self.assertRedirects(resp, reverse("viewer:tools-id", args=["modify_settings_editor"]))
 
     def test_modify_settings_editor_renders_settings_page(self):
-        self.client.login(username="admin_tools", password="testpassword")
+        self.client.force_login(self.admin_user)
         resp = self.client.get(reverse("viewer:tools-id", args=["modify_settings_editor"]))
         self.assertEqual(resp.status_code, 200)
         self.assertTemplateUsed(resp, "viewer/settings.html")
@@ -1743,23 +1695,27 @@ class LoginSecurityTestCase(TestCase):
 
 
 class PostOnlyEndpointsTestCase(TestCase):
-    def setUp(self):
-        self.user = User.objects.create_superuser(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_superuser(
             username="super_post_only",
             email="super_post@example.com",
             password="testpassword",
         )
-        self.client.login(username="super_post_only", password="testpassword")
-        self.archive = Archive.objects.create(
+        cls.archive = Archive.objects.create(
             title="Test Archive",
-            user=self.user,
+            user=cls.user,
             crc32="12345678",
         )
-        self.manage_entry = ArchiveManageEntry.objects.create(
-            archive=self.archive,
-            mark_user=self.user,
+        cls.manage_entry = ArchiveManageEntry.objects.create(
+            archive=cls.archive,
+            mark_user=cls.user,
             mark_reason="Test Mark",
         )
+
+    def setUp(self):
+        self.client.force_login(self.user)
 
     def test_api_logout_requires_post(self):
         # GET should be rejected with 405 Method Not Allowed

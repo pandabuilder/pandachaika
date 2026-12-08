@@ -1,20 +1,10 @@
-from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.urls import reverse
 
 from viewer.models import FoundGallery, Gallery, GalleryMatch, WantedGallery
 from viewer.services.gallery_selection import allowed_filter_keys, clean_filter, filter_galleries, parse_gallery_ids
 from viewer.tests.factories import ArchiveFactory, GalleryFactory
-
-User = get_user_model()
-
-
-def make_user(username: str, *perms: str, staff: bool = False):
-    user = User.objects.create_user(username=username, password="password", is_staff=staff)
-    for perm in perms:
-        user.user_permissions.add(Permission.objects.get(codename=perm, content_type__app_label="viewer"))
-    return User.objects.get(pk=user.pk)  # Fresh object, so the permission cache sees the new permissions.
+from viewer.tests.support import make_user
 
 
 class GallerySelectionTests(TestCase):
@@ -58,12 +48,16 @@ class GallerySelectionTests(TestCase):
 
 
 class GalleryPickerApiTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff = make_user("staff", staff=True)
+        cls.plain = make_user("plain")
+        cls.galleries = [GalleryFactory.create(title=f"Picker {i}") for i in range(25)]
+        cls.deleted = GalleryFactory.create(title="Picker deleted", status=Gallery.StatusChoices.DELETED)
+
     def setUp(self):
         self.url = reverse("viewer:api-gallery-picker")
-        self.staff = make_user("staff", staff=True)
-        self.plain = make_user("plain")
-        self.galleries = [GalleryFactory.create(title=f"Picker {i}") for i in range(25)]
-        self.deleted = GalleryFactory.create(title="Picker deleted", status=Gallery.StatusChoices.DELETED)
 
     def test_requires_login(self):
         self.assertEqual(self.client.get(self.url).status_code, 403)
@@ -111,13 +105,17 @@ class GalleryPickerApiTests(TestCase):
 
 
 class WantedGalleryAddFoundGalleriesTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.wanted = WantedGallery.objects.create(title="Wanted", search_title="wanted search", public=True)
+        cls.galleries = [GalleryFactory.create(title=f"Candidate {i}") for i in range(3)]
+        cls.deleted = GalleryFactory.create(title="Deleted", status=Gallery.StatusChoices.DELETED)
+        GalleryMatch.objects.create(wanted_gallery=cls.wanted, gallery=cls.galleries[0], match_accuracy=0.9)
+        GalleryMatch.objects.create(wanted_gallery=cls.wanted, gallery=cls.galleries[2], match_accuracy=0.5)
+
     def setUp(self):
-        self.wanted = WantedGallery.objects.create(title="Wanted", search_title="wanted search", public=True)
         self.url = reverse("viewer:wanted-gallery", args=[self.wanted.pk])
-        self.galleries = [GalleryFactory.create(title=f"Candidate {i}") for i in range(3)]
-        self.deleted = GalleryFactory.create(title="Deleted", status=Gallery.StatusChoices.DELETED)
-        GalleryMatch.objects.create(wanted_gallery=self.wanted, gallery=self.galleries[0], match_accuracy=0.9)
-        GalleryMatch.objects.create(wanted_gallery=self.wanted, gallery=self.galleries[2], match_accuracy=0.5)
 
     def post(self, gallery_ids: str):
         return self.client.post(self.url, {"tool": "add-found-galleries", "gallery_ids": gallery_ids}, follow=True)

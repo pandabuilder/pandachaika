@@ -7,8 +7,6 @@ import typing
 import uuid
 import zipfile
 import zlib
-from collections import Counter
-from operator import itemgetter
 from os.path import join as pjoin
 from urllib.parse import quote
 
@@ -25,7 +23,7 @@ from django.urls import reverse
 import django.utils.timezone as django_tz
 from django.utils.translation import gettext_lazy as _
 
-from core.base.tag_logic import ArchiveTagsComparer
+from core.base.image_ops import wide_grayscale_to_l
 from core.base.types import ArchiveGenericFile, DataDict
 from core.base.utilities import (
     calc_crc32,
@@ -33,11 +31,10 @@ from core.base.utilities import (
     get_images_from_zip,
     get_zip_fileinfo,
     get_zip_filesize,
-    hamming_distance,
     replace_illegal_name,
 )
 from viewer.models.change_log import ARCHIVE_TRACKED_FIELDS, TrackedChangesMixin
-from viewer.models.common import EMPTY_TITLE, IMAGE_PHASH_BLACK, IMAGE_PHASH_WHITE, ItemProperties, fs
+from viewer.models.common import EMPTY_TITLE, ItemProperties, fs
 from viewer.models.gallery import Gallery
 from viewer.models.tag import SortedTagList, Tag
 from viewer.services import CompareObjectsService, ElasticsearchIndexMixin
@@ -336,6 +333,9 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             ),
             models.Index(fields=["source_type"], name="archive_source_type_idx"),
             models.Index(fields=["reason"], name="archive_reason_idx"),
+            # Same file lookups: similar archive marks, the folder crawler and the CRC32 matcher.
+            models.Index(fields=["crc32"], name="archive_crc32_idx"),
+            models.Index(fields=["filesize", "filecount"], name="archive_filesize_filecount_idx"),
             GinIndex(
                 fields=["title"],
                 name="archive_title_trgm_gin",
@@ -374,9 +374,12 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
     def pretty_name(self) -> str:
         if not self.zipped.name:
             return ''
-        return "{0}{1}".format(
-            quote(replace_illegal_name(self.title or self.title_jpn or self.zipped.name)),
-            os.path.splitext(self.zipped.name)[1],
+        return quote(
+            "{0}{1}".format(
+                replace_illegal_name(self.title or self.title_jpn or self.zipped.name),
+                os.path.splitext(self.zipped.name)[1],
+            ),
+            safe="",
         )
 
     @property
@@ -481,7 +484,7 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         else:
             return "unknown", 0
 
-    def set_public(self, reason: str = "", skip_zip_check: bool = False) -> bool:
+    def set_public(self, reason: str = "") -> bool:
         """Publish the archive and its galleries. Archives in the Recycle Bin, or without a file, can't be."""
         if self.binned or not self.has_zipped_file() or not self.crc32:
             return False
@@ -490,9 +493,6 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             activity_cb()
         self.public = True
         self.public_date = django_tz.now()
-        self.generate_image_set(skip_zip_check=skip_zip_check)
-        if callable(activity_cb):
-            activity_cb()
         self.generate_thumbnails(skip_zip_check=True)
         if callable(activity_cb):
             activity_cb()
@@ -674,57 +674,25 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             profile=profile,
         )
 
-    def generate_image_set(self, force: bool = False, ignore_files: bool = False, skip_zip_check: bool = False) -> bool:
+    def create_images(self, image_count: int) -> None:
+        """Create one Image row per image in the zip, numbered by their position in it."""
+        if image_count:
+            Image.objects.bulk_create(
+                [
+                    Image(archive=self, archive_position=count, position=count, image=None)
+                    for count in range(1, image_count + 1)
+                ]
+            )
 
-        if not os.path.isfile(self.zipped.path):
+    def create_missing_images(self) -> bool:
+        """Repair an archive that has a zip but no Image rows. Ingestion creates them, so this is only for
+        archives whose ingestion stopped early. Returns whether rows were created."""
+        if self.image_set.exists() or not self.zipped or not os.path.isfile(self.zipped.path):
             return False
-        # large thumbnail and image set
-        if force or not self.image_set.exists():
-            my_zip = None
-            try:
-                my_zip = zipfile.ZipFile(self.zipped.path, "r")
-                if not skip_zip_check:
-                    bad_file = my_zip.testzip()
-                    if bad_file:
-                        logger.error(
-                            "Zip file CRC check failed on file %s for archive: %s on file: %s",
-                            bad_file,
-                            self,
-                            self.zipped.path,
-                        )
-                        my_zip.close()
-                        return False
-            except (zipfile.BadZipFile, NotImplementedError, zlib.error) as e:
-                logger.error(
-                    "Error opening or testing zipfile for archive: %s on file: %s: %s",
-                    self,
-                    self.zipped.path,
-                    e,
-                )
-                if my_zip:
-                    my_zip.close()
-                return False
-
-            filtered_files = get_images_from_zip(my_zip)
-
-            if ignore_files:
-                self.image_set.all().delete()
-            else:
-                for img in self.image_set.filter(extracted=True):
-                    img.image.delete(save=False)
-                    img.thumbnail.delete(save=False)
-                self.image_set.all().delete()
-            if filtered_files:
-                Image.objects.bulk_create(
-                    [
-                        Image(archive=self, archive_position=count, position=count, image=None)
-                        for count, _ in enumerate(filtered_files, start=1)
-                    ]
-                )
-
-            my_zip.close()
-
-        return True
+        with zipfile.ZipFile(self.zipped.path, "r") as my_zip:
+            image_count = len(get_images_from_zip(my_zip))
+        self.create_images(image_count)
+        return image_count > 0
 
     def fix_image_positions(self) -> None:
         images = list(self.image_set.all())
@@ -737,6 +705,9 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         prev_pk = self.pk
         deleted = super(Archive, self).delete(*args, **kwargs)
         self.schedule_index_delete(prev_pk)
+        from viewer.services.content_index import ContentIndexService
+
+        ContentIndexService.schedule_delete_archive(prev_pk)
         return deleted
 
     def simple_save(self, *args: typing.Any, **kwargs: typing.Any) -> None:
@@ -894,328 +865,35 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         )
         engine.match_archive(self)
 
-    def create_marks_for_similar_archives(self, excluded_archives: list[int] | None = None, use_recycled_archives: bool = False) -> None:
-        if self.crc32:
-            if use_recycled_archives:
-                similar_crc32 = Archive.objects.filter(crc32=self.crc32).exclude(pk=self.pk)
-            else:
-                similar_crc32 = Archive.objects.filter(crc32=self.crc32).exclude(pk=self.pk).exclude(binned=True)
+    def create_marks_for_similar_archives(
+        self, excluded_archives: list[int] | None = None, use_recycled_archives: bool = False
+    ) -> None:
+        from viewer.services.archive_similarity import ArchiveSimilarityService
 
-            # 4.2 means high level priority
-            if similar_crc32.count() > 0:
-                mark_comment = "\n".join(["special-link:" + x.get_absolute_url() for x in similar_crc32])
-
-                manager_entry, _ = ArchiveManageEntry.objects.update_or_create(
-                    archive=self,
-                    mark_reason="same_crc32",
-                    defaults={
-                        "mark_comment": mark_comment,
-                        "mark_priority": 4.2,
-                        "mark_check": True,
-                        "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                    },
-                )
-            else:
-                ArchiveManageEntry.objects.filter(
-                    archive=self, mark_reason="same_crc32", mark_user__isnull=True
-                ).delete()
-
-        if self.filesize and self.filecount:
-            if use_recycled_archives:
-                similar_fileinfo = (
-                    Archive.objects.filter(filesize=self.filesize, filecount=self.filecount)
-                    .exclude(pk=self.pk)
-                )
-            else:
-                similar_fileinfo = (
-                    Archive.objects.filter(filesize=self.filesize, filecount=self.filecount)
-                    .exclude(pk=self.pk)
-                    .exclude(binned=True)
-                )
-
-            # 4.1 means high level priority
-            if similar_fileinfo.count() > 0:
-                mark_comment = "\n".join(["special-link:" + x.get_absolute_url() for x in similar_fileinfo])
-
-                manager_entry, _ = ArchiveManageEntry.objects.update_or_create(
-                    archive=self,
-                    mark_reason="same_file_info",
-                    defaults={
-                        "mark_comment": mark_comment,
-                        "mark_priority": 4.1,
-                        "mark_check": True,
-                        "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                    },
-                )
-            else:
-                ArchiveManageEntry.objects.filter(
-                    archive=self, mark_reason="same_file_info", mark_user__isnull=True
-                ).delete()
-
-        if self.title:
-            if use_recycled_archives:
-                similar_title = Archive.objects.filter(title=self.title).exclude(pk=self.pk)
-            else:
-                similar_title = Archive.objects.filter(title=self.title).exclude(pk=self.pk).exclude(binned=True)
-
-
-            if similar_title.count() > 0:
-
-                mark_comment = "\n".join(["special-link:" + x.get_absolute_url() for x in similar_title])
-
-                # 0.5 means low level priority
-                manager_entry, _ = ArchiveManageEntry.objects.update_or_create(
-                    archive=self,
-                    mark_reason="same_title",
-                    defaults={
-                        "mark_comment": mark_comment,
-                        "mark_priority": 0.5,
-                        "mark_check": True,
-                        "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                    },
-                )
-            else:
-                ArchiveManageEntry.objects.filter(
-                    archive=self, mark_reason="same_title", mark_user__isnull=True
-                ).delete()
-
-        self.create_sha1_similarity_mark(excluded_archives, use_recycled_archives=use_recycled_archives)
-        self.create_phash_similarity_mark(excluded_archives, use_recycled_archives=use_recycled_archives, match_similar_tags=settings.CRAWLER_SETTINGS.auto_match_phash_tags_archives)
-        self.create_phash_gallery_similarity_mark()
-
-    def create_sha1_similarity_mark(self, excluded_archives: list[int] | None = None, use_recycled_archives: bool = False) -> None:
-        images_from_archive = self.image_set.filter(sha1__isnull=False)
-
-        if images_from_archive:
-            images_sha1 = images_from_archive.values_list("sha1", flat=True)
-
-            if use_recycled_archives:
-                similar_images = (
-                    Image.objects.filter(sha1__in=images_sha1)
-                    .exclude(pk__in=images_from_archive)
-                    # Remove this filter, does not make sense to remove archives with fewer images.
-                    # .filter(archive__filecount__gte=self.filecount)
-                    .distinct()
-                )
-            else:
-                similar_images = (
-                    Image.objects.filter(sha1__in=images_sha1)
-                    .exclude(pk__in=images_from_archive)
-                    # Remove this filter, does not make sense to remove archives with fewer images.
-                    # .filter(archive__filecount__gte=self.filecount)
-                    .exclude(archive__binned=True)
-                    .distinct()
-                )
-
-            if excluded_archives:
-                similar_images = similar_images.exclude(archive__pk__in=excluded_archives)
-
-            if similar_images:
-                similar_images_pk = similar_images.values_list("pk", flat=True)
-                archives_sha1 = Archive.objects.filter(image__in=similar_images_pk).distinct()
-                per_archives_comment = []
-
-                mark_priority = 0.0
-
-                for archive_sha1 in archives_sha1:
-                    other_images_sha1 = archive_sha1.image_set.filter(sha1__isnull=False).values_list("sha1", flat=True)
-                    found_sha1 = list((Counter(images_sha1) & Counter(other_images_sha1)).elements())
-
-                    if self.filecount and int(self.filecount) > 0:
-                        possible_priority = (len(found_sha1) / int(self.filecount)) * 4.0
-                        if possible_priority > mark_priority:
-                            mark_priority = possible_priority
-                    per_archives_comment.append(
-                        (
-                            len(found_sha1),
-                            "(special-link):({})({}): {} matches, other has {}, (special-link):(compare)({})".format(
-                                archive_sha1.pk,
-                                archive_sha1.get_absolute_url(),
-                                len(found_sha1),
-                                archive_sha1.filecount,
-                                reverse("viewer:compare-archives-viewer")
-                                + "?archives={}&archives={}".format(self.pk, archive_sha1.pk),
-                            ),
-                        )
-                    )
-
-                per_archives_comment = sorted(per_archives_comment, key=itemgetter(0), reverse=True)
-
-                if per_archives_comment:
-
-                    mark_comment = "\n".join([x[1] for x in per_archives_comment])
-
-                    manager_entry, _ = ArchiveManageEntry.objects.update_or_create(
-                        archive=self,
-                        mark_reason="images_sha1_similarity",
-                        defaults={
-                            "mark_comment": mark_comment,
-                            "mark_priority": mark_priority,
-                            "mark_check": True,
-                            "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                        },
-                    )
-                    return
-
-        ArchiveManageEntry.objects.filter(
-            archive=self, mark_reason="images_sha1_similarity", mark_user__isnull=True
-        ).delete()
-
-    def create_phash_similarity_mark(self, excluded_archives: list[int] | None = None, use_recycled_archives: bool = False, match_similar_tags: bool = False) -> None:
-        images_from_archive = self.image_set.all()
-
-        algorithm = "phash"
-
-        image_type = ContentType.objects.get_for_model(Image)
-
-        images_phashes = ItemProperties.objects.filter(
-            content_type=image_type, object_id__in=images_from_archive, tag="hash-compare", name=algorithm
+        ArchiveSimilarityService.create_marks_for_similar_archives(
+            self, excluded_archives, use_recycled_archives=use_recycled_archives
         )
 
-        delete_old_marks = True
-        delete_old_tags_marks = True
+    def create_sha1_similarity_mark(
+        self, excluded_archives: list[int] | None = None, use_recycled_archives: bool = False
+    ) -> None:
+        from viewer.services.archive_similarity import ArchiveSimilarityService
 
-        if images_phashes:
-            images_phashes_values = images_phashes.values_list("value", flat=True)
+        ArchiveSimilarityService.create_sha1_similarity_mark(
+            self, excluded_archives, use_recycled_archives=use_recycled_archives
+        )
 
-            similar_images = (
-                ItemProperties.objects.filter(
-                    tag="hash-compare", name=algorithm, content_type=image_type, value__in=images_phashes_values
-                )
-                .exclude(pk__in=images_phashes)
-                .distinct()
-            )
+    def create_phash_similarity_mark(
+        self,
+        excluded_archives: list[int] | None = None,
+        use_recycled_archives: bool = False,
+        match_similar_tags: bool = False,
+    ) -> None:
+        from viewer.services.archive_similarity import ArchiveSimilarityService
 
-            if similar_images:
-                similar_images_pk = similar_images.values_list("object_id", flat=True)
-                if use_recycled_archives:
-                    archives_phash = Archive.objects.filter(image__in=similar_images_pk).distinct()
-                else:
-                    archives_phash = Archive.objects.filter(image__in=similar_images_pk).exclude(binned=True).distinct()
-                if excluded_archives:
-                    archives_phash = archives_phash.exclude(pk__in=excluded_archives)
-                per_archives_comment = []
-                per_tag_archives_comment = []
-                if match_similar_tags:
-                    current_tags = self.tag_list()
-                else:
-                    current_tags = []
-
-                mark_priority = 0.0
-
-                for archive_phash in archives_phash:
-                    other_images_phash = ItemProperties.objects.filter(
-                        tag="hash-compare",
-                        name=algorithm,
-                        content_type=image_type,
-                        object_id__in=archive_phash.image_set.all(),
-                    ).values_list("value", flat=True)
-                    found_phash = list((Counter(images_phashes_values) & Counter(other_images_phash)).elements())
-
-                    # Special case: if all match images are 0000000000000000 or 8000000000000000 (black or white),
-                    # Skip
-                    if all([x == IMAGE_PHASH_BLACK for x in found_phash]) or all(
-                        [x == IMAGE_PHASH_WHITE for x in found_phash]
-                    ):
-                        continue
-
-                    if self.filecount and int(self.filecount) > 0:
-                        possible_priority = (len(found_phash) / int(self.filecount)) * 3.0
-                        if possible_priority > mark_priority:
-                            mark_priority = possible_priority
-                    per_archives_comment.append(
-                        (
-                            len(found_phash),
-                            "(special-link):({})({}): {} matches, other has {}, (special-link):(compare)({})".format(
-                                archive_phash.pk,
-                                archive_phash.get_absolute_url(),
-                                len(found_phash),
-                                archive_phash.filecount,
-                                reverse("viewer:compare-archives-viewer")
-                                + "?archives={}&archives={}&algos=phash".format(self.pk, archive_phash.pk),
-                            ),
-                        )
-                    )
-
-                    if match_similar_tags:
-                        compare_tags = archive_phash.tag_list()
-                        tag_comparer = ArchiveTagsComparer(self, archive_phash, current_tags, compare_tags, found_phash)
-
-                        translation_of_raw_anthology = tag_comparer.translation_of_raw_anthology()
-                        translation_of_raw_book = tag_comparer.translation_of_raw_book()
-
-                        if translation_of_raw_anthology:
-                            per_tag_archives_comment.append(
-                                (
-                                    archive_phash.pk,
-                                    "(special-link):({})({}): Translation of chapter in {}, (special-link):(compare)({})".format(
-                                        archive_phash.pk,
-                                        archive_phash.get_absolute_url(),
-                                        "magazine" if tag_comparer.compare_is_magazine else "tankoubon",
-                                        reverse("viewer:compare-archives-viewer")
-                                        + "?archives={}&archives={}&algos=phash".format(self.pk, archive_phash.pk),
-                                    ),
-                                )
-                            )
-
-                        if translation_of_raw_book:
-                            per_tag_archives_comment.append(
-                                (
-                                    archive_phash.pk,
-                                    "(special-link):({})({}): Translation of {}, (special-link):(compare)({})".format(
-                                        archive_phash.pk,
-                                        archive_phash.get_absolute_url(),
-                                        self.get_es_category(),
-                                        reverse("viewer:compare-archives-viewer")
-                                        + "?archives={}&archives={}&algos=phash".format(self.pk, archive_phash.pk),
-                                    ),
-                                )
-                            )
-
-                per_archives_comment = sorted(per_archives_comment, key=itemgetter(0), reverse=True)
-
-                if per_archives_comment:
-
-                    mark_comment = "\n".join([x[1] for x in per_archives_comment])
-
-                    manager_entry, _ = ArchiveManageEntry.objects.update_or_create(
-                        archive=self,
-                        mark_reason="images_phash_similarity",
-                        defaults={
-                            "mark_comment": mark_comment,
-                            "mark_priority": mark_priority,
-                            "mark_check": True,
-                            "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                        },
-                    )
-                    delete_old_marks = False
-
-                per_tag_archives_comment = sorted(per_tag_archives_comment, key=itemgetter(0), reverse=True)
-
-                if per_tag_archives_comment:
-                    mark_comment = "\n".join([x[1] for x in per_tag_archives_comment])
-
-                    manager_entry, _ = ArchiveManageEntry.objects.update_or_create(
-                        archive=self,
-                        mark_reason="phash_tags_similarity",
-                        defaults={
-                            "mark_comment": mark_comment,
-                            "mark_priority": 0.5,
-                            "mark_check": True,
-                            "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                        },
-                    )
-                    delete_old_tags_marks = False
-
-        if delete_old_marks:
-            ArchiveManageEntry.objects.filter(
-                archive=self, mark_reason="images_phash_similarity", mark_user__isnull=True
-            ).delete()
-
-        if delete_old_tags_marks:
-            ArchiveManageEntry.objects.filter(
-                archive=self, mark_reason="phash_tags_similarity", mark_user__isnull=True
-            ).delete()
+        ArchiveSimilarityService.create_phash_similarity_mark(
+            self, excluded_archives, use_recycled_archives=use_recycled_archives, match_similar_tags=match_similar_tags
+        )
 
     def recalc_filesize(self) -> None:
         if os.path.isfile(self.zipped.path):
@@ -1409,53 +1087,11 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             self.sync_gallery_metadata()
             self.save()
 
-    def create_phash_gallery_similarity_mark(self):
-        algorithm = "phash"
+    def create_phash_gallery_similarity_mark(self) -> None:
+        from viewer.services.archive_similarity import ArchiveSimilarityService
 
-        if self.gallery:
-            archive_type = ContentType.objects.get_for_model(Archive)
-            gallery_type = ContentType.objects.get_for_model(Gallery)
+        ArchiveSimilarityService.create_phash_gallery_similarity_mark(self)
 
-            gallery_hash_object = ItemProperties.objects.filter(
-                content_type=gallery_type,
-                object_id=self.gallery.pk,
-                tag="hash-compare",
-                name=algorithm,
-            ).first()
-
-            archive_hash_object = ItemProperties.objects.filter(
-                content_type=archive_type,
-                object_id=self.pk,
-                tag="hash-compare",
-                name=algorithm,
-            ).first()
-
-            if gallery_hash_object and archive_hash_object:
-                hamming_value = hamming_distance(archive_hash_object.value, gallery_hash_object.value)
-
-                if hamming_value > 0:
-                    mark_priority = (hamming_value / len(archive_hash_object.value)) * 2.0
-
-                    manager_entry, _ = ArchiveManageEntry.objects.update_or_create(
-                        archive=self,
-                        mark_reason="gallery_phash_similarity",
-                        defaults={
-                            "mark_comment": "Hamming distance to Gallery (thumbnail to thumbnail) (special-link):({})({}): is greater than 0 (max is 16): {}".format(
-                                self.gallery.pk,
-                                self.gallery.get_absolute_url(),
-                                hamming_value,
-                            ),
-                            "mark_priority": mark_priority,
-                            "mark_check": True,
-                            "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                        },
-                    )
-
-        else:
-            ArchiveManageEntry.objects.filter(
-                archive=self, mark_reason="gallery_phash_similarity", mark_user__isnull=True
-            ).delete()
-            
     def move_to_recycle_bin(self, reason=""):
         if not self.is_recycled():
             with transaction.atomic():
@@ -1729,7 +1365,7 @@ class Image(models.Model):
                 if full_image:
                     im: PImage.Image | ImageFile.ImageFile = PImage.open(io.BytesIO(full_image))
                     if im.mode != "RGB":
-                        im = im.convert("RGB")
+                        im = wide_grayscale_to_l(im).convert("RGB")
                     im.thumbnail((250, 362.5), PImage.Resampling.LANCZOS)
                     img_bytes = io.BytesIO()
                     im.save(img_bytes, format="JPEG")

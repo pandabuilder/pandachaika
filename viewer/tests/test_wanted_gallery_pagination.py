@@ -55,7 +55,7 @@ class WantedGalleryPaginationTests(TestCase):
 
     def setUp(self):
         self.client = Client()
-        self.client.login(username="staff_user", password="password123")
+        self.client.force_login(self.staff_user)
 
     def test_default_pagination_first_page(self):
         url = reverse("viewer:wanted-gallery", args=[self.wanted.pk])

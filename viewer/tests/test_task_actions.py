@@ -10,11 +10,10 @@ from django.test import Client, TestCase
 from django.urls import reverse
 import django.utils.timezone as django_tz
 
-from core.base.setup import Settings
 from viewer.models import Archive, Gallery, UserLongLivedToken, WantedGallery
+from viewer.tests.support import run_task
 from workers import client
 from workers.models import TaskQueue
-from workers.runner import WorkerRunner
 
 HTMX = {"HTTP_HX_REQUEST": "true"}
 
@@ -33,7 +32,7 @@ class TaskActionViewTests(TestCase):
 
     def setUp(self):
         self.client = Client()
-        self.client.login(username="expand_user", password="password123")
+        self.client.force_login(self.expand_user)
 
     def test_htmx_action_returns_polling_fragment(self):
         resp = self.client.post(reverse("viewer:archive-extract", args=[self.archive.pk]), **HTMX)
@@ -123,6 +122,39 @@ class TaskActionViewTests(TestCase):
         self.assertContains(resp, "Corrupt zip")
         self.assertNotContains(resp, "hx-get")
 
+    def test_completed_status_shows_the_result_summary(self):
+        task = client.enqueue([self.archive.pk], task_type="extract_worker", user=self.expand_user)
+        url = reverse("viewer:task-status", args=[task.pk])
+        task.status = TaskQueue.Status.COMPLETED
+        task.result = {"extracted": 1, "skipped": 0, "failed": 0}
+        task.save()
+
+        resp = self.client.get(url, **HTMX)
+        self.assertContains(resp, 'title="Extracted: 1 extracted')
+        self.assertContains(resp, "btn-outline-success")
+        self.assertNotContains(resp, "data-task-attention")
+
+        resp = self.client.get(url, {"variant": "block"}, **HTMX)
+        self.assertContains(resp, "Extracted: 1 extracted</span>")
+
+    def test_completed_status_with_failures_stays_and_says_so(self):
+        task = client.enqueue([self.archive.pk], task_type="extract_worker", user=self.expand_user)
+        url = reverse("viewer:task-status", args=[task.pk])
+        task.status = TaskQueue.Status.COMPLETED
+        task.result = {"extracted": 0, "skipped": 0, "failed": 1}
+        task.save()
+
+        resp = self.client.get(url, **HTMX)
+        self.assertContains(resp, 'data-task-attention="true"')
+        self.assertContains(resp, "btn-outline-danger")
+        self.assertContains(resp, "Extracted: 0 extracted, 1 failed</span>")
+
+        task.result = {"extracted": 1, "skipped": 0, "failed": 1}
+        task.save()
+        resp = self.client.get(url, **HTMX)
+        self.assertContains(resp, 'data-task-attention="true"')
+        self.assertContains(resp, "btn-outline-warning")
+
     def test_status_endpoint_hides_other_users_tasks(self):
         task = client.enqueue([self.archive.pk], task_type="extract_worker", user=self.other_user)
         url = reverse("viewer:task-status", args=[task.pk])
@@ -143,7 +175,7 @@ class TaskActionViewTests(TestCase):
         task = client.enqueue([self.archive.pk], task_type="extract_worker", user=self.expand_user)
         self.client.force_login(self.staff_user)
 
-        resp = self.client.get(reverse("viewer:archive-new", args=[self.archive.pk]))
+        resp = self.client.get(reverse("viewer:archive", args=[self.archive.pk]))
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.context["active_tasks"]["extract"], task)
@@ -251,11 +283,8 @@ class GalleryTaskActionTests(TestCase):
         self.assertIn("Refetching thumbnail: queued", content)
 
         # Executing the task in WorkerRunner invokes Gallery.fetch_thumbnail.
-        runner = WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False)
-        task.status = TaskQueue.Status.PROCESSING
-        task.save()
         with patch.object(Gallery, "fetch_thumbnail", return_value=True) as mock_fetch:
-            runner.execute_job(task)
+            run_task(task)
             mock_fetch.assert_called_once_with(force_redownload=True)
 
     def test_gallery_refetch_thumbnail_without_url_redirects_with_warning(self):
@@ -272,7 +301,7 @@ class GalleryTaskActionTests(TestCase):
         thumb_task = client.enqueue([self.gallery.pk], task_type="gallery_thumbnail_worker", user=self.collab_user)
         dl_task = client.enqueue([self.gallery.get_link()], task_type="web_crawler", user=self.collab_user)
 
-        resp = self.client.get(reverse("viewer:gallery-new", args=[self.gallery.pk]))
+        resp = self.client.get(reverse("viewer:gallery", args=[self.gallery.pk]))
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.context["active_tasks"]["recall_api"], recall_task)
         self.assertEqual(resp.context["active_tasks"]["refetch_thumbnail"], thumb_task)

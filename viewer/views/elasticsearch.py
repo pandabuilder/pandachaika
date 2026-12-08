@@ -8,6 +8,7 @@ from datetime import datetime
 from django.conf import settings
 from django.contrib import messages
 from django.http import HttpResponse, QueryDict, HttpRequest, JsonResponse
+from django.shortcuts import render
 from django.urls import reverse
 from django.views.generic.base import TemplateView
 from django.views import View
@@ -16,6 +17,7 @@ from django.views import View
 from math import ceil
 
 from core.base.types import DataDict
+from viewer.services.es_availability import SEARCH_UNAVAILABLE_MESSAGE, es_unavailable_errors
 from viewer.utils.functions import galleries_update_metadata
 
 es_client = settings.ES_CLIENT
@@ -144,6 +146,31 @@ def _build_facet_data(
             )
         resp[area] = items
     return resp
+
+
+def explorer(request: HttpRequest) -> HttpResponse:
+    """The Explorer app (chaika-apps): faceted search of the archive and gallery indexes through
+    ``/api/v1/?es-search=``, with the same visibility rules as this module's pages."""
+    client = es_client if settings.ES_ENABLED else None
+    return render(
+        request,
+        "viewer/explorer.html",
+        {"es_enabled": client is not None, "es_indexes": _existing_search_indexes(client) if client else []},
+    )
+
+
+def _existing_search_indexes(client: Any) -> list[str]:
+    """The Explorer's indexes (archive, gallery) that exist, so the app only offers those: an instance may only use
+    one of them. If Elasticsearch can't tell, all of them, and the search reports the problem."""
+    import elasticsearch
+
+    from viewer.services.es_search import INDEXES
+
+    try:
+        return [kind for kind, index in INDEXES.items() if client.indices.exists(index=index.index_name)]
+    except (elasticsearch.ApiError, elasticsearch.TransportError):
+        logger.warning("explorer: could not check which search indexes exist", exc_info=True)
+        return list(INDEXES)
 
 
 class ESHomePageView(TemplateView):
@@ -302,6 +329,8 @@ class ESHomePageView(TemplateView):
             except elasticsearch.exceptions.RequestError:
                 message = ES_QUERY_PARSE_ERROR_MSG
                 search_result = None
+            except es_unavailable_errors():
+                return self._unavailable_context()
 
             if search_result is not None:
                 count_result = _extract_total_hits(search_result)
@@ -325,6 +354,8 @@ class ESHomePageView(TemplateView):
             except elasticsearch.exceptions.RequestError:
                 message = ES_QUERY_PARSE_ERROR_MSG
                 search_result = None
+            except es_unavailable_errors():
+                return self._unavailable_context()
 
             if search_result is not None:
                 count_result = _extract_total_hits(search_result)
@@ -364,7 +395,21 @@ class ESHomePageView(TemplateView):
 
         return context
 
+    def _unavailable_context(self) -> dict[str, Any]:
+        """The page with a "search unavailable" error (and a 503) instead of a server error. No database fallback:
+        this search exists to keep that load off the database."""
+        logger.warning("%s: Elasticsearch is unavailable", self.page_title, exc_info=True)
+        return {
+            "es_unavailable": SEARCH_UNAVAILABLE_MESSAGE,
+            "page_title": self.page_title,
+            "q": self.request.GET.get("q", ""),
+            "sort": self.request.GET.get("sort", ""),
+            "order": self.request.GET.get("order", "desc"),
+        }
+
     def render_to_response(self, context: dict[str, Any], **response_kwargs: Any) -> HttpResponse:
+        if context.get("es_unavailable"):
+            response_kwargs.setdefault("status", 503)
         response = super().render_to_response(context, **response_kwargs)
         pending_cookie = getattr(self, "_pending_view_cookie", None)
         if pending_cookie is not None:
@@ -569,10 +614,24 @@ class ESHomeGalleryPageView(ESHomePageView):
                     reason,
                     settings.CRAWLER_SETTINGS,
                 )
-            else:
-                context["message"] = "No galleries updated."
+            elif not context.get("es_unavailable"):
+                context["message"] = context.get("message") or "No galleries updated."
 
         return self.render_to_response(context)
+
+
+def _only_visible(request: HttpRequest, s: "Search") -> "Search":
+    """Anonymous users only see public documents (the indexes can hold non-public ones)."""
+    if not request.user.is_authenticated:
+        return s.filter("term", public=True)
+    return s
+
+
+def _unavailable_json(endpoint: str) -> HttpResponse:
+    """A "search unavailable" JSON error (503) instead of a server error. No database fallback: these searches
+    exist to keep that load off the database."""
+    logger.warning("%s: Elasticsearch is unavailable", endpoint, exc_info=True)
+    return JsonResponse({"error": "search_unavailable", "message": SEARCH_UNAVAILABLE_MESSAGE}, status=503)
 
 
 # Not being used client-side
@@ -582,7 +641,7 @@ def autocomplete_view(request: HttpRequest) -> HttpResponse:
 
     query = request.GET.get("q", "")
 
-    s = Search(using=es_client, index=es_index_name)
+    s = Search(using=es_client, index=es_index_name).source(["public"])
 
     try:
         response = s.suggest(
@@ -594,8 +653,13 @@ def autocomplete_view(request: HttpRequest) -> HttpResponse:
         ).execute()
     except elasticsearch.exceptions.NotFoundError:
         return JsonResponse({})
+    except es_unavailable_errors():
+        return _unavailable_json("autocomplete-view")
 
-    options = response["title_complete"][0]["options"]
+    options = response.suggest["title_complete"][0]["options"]
+    # A completion suggester can't filter on a field: drop the non-public documents it found.
+    if not request.user.is_authenticated:
+        options = [i for i in options if i.to_dict().get("_source", {}).get("public")]
     data = json.dumps([{"id": i["_id"], "title": i["text"]} for i in options])
     mime_type = "application/json; charset=utf-8"
     http_response = HttpResponse(data, mime_type)
@@ -622,12 +686,32 @@ def title_suggest_view(request: HttpRequest) -> HttpResponse:
                     "min_word_length": 3,
                 }
             ],
+            # Only suggest phrases that find a document the user can see.
+            **(
+                {}
+                if request.user.is_authenticated
+                else {
+                    "collate": {
+                        "query": {
+                            "source": {
+                                "bool": {
+                                    "must": {"match": {"title_suggest": "{{suggestion}}"}},
+                                    "filter": {"term": {"public": True}},
+                                }
+                            }
+                        },
+                        "prune": False,
+                    }
+                }
+            ),
         },
     )
     try:
         response = s.execute()
     except elasticsearch.exceptions.NotFoundError:
         return JsonResponse({})
+    except es_unavailable_errors():
+        return _unavailable_json("title-text-suggest")
 
     suggestion_parts = [part["text"] for part in response["suggest"]["title-suggestion"][0]["options"]]
 
@@ -642,15 +726,18 @@ def title_suggest_archive_view(request: HttpRequest) -> HttpResponse:
         return JsonResponse({})
 
     query = request.GET.get("q", "")
-    s = (
+    s = _only_visible(
+        request,
         Search(using=es_client, index=es_index_name)
         .source(["title", "thumbnail"])
-        .query("match", title_suggest={"query": query, "operator": "and", "fuzziness": "AUTO"})
+        .query("match", title_suggest={"query": query, "operator": "and", "fuzziness": "AUTO"}),
     )
     try:
         response = s.execute()
     except elasticsearch.exceptions.NotFoundError:
         return JsonResponse({})
+    except es_unavailable_errors():
+        return _unavailable_json("title-suggest")
 
     data = json.dumps([{"id": i.meta.id, "title": i.title, "thumbnail": i.thumbnail} for i in response])
     mime_type = "application/json; charset=utf-8"
@@ -663,7 +750,8 @@ def title_pk_suggest_archive_view(request: HttpRequest) -> HttpResponse:
         return JsonResponse({})
 
     query = request.GET.get("q", "")
-    s = (
+    s = _only_visible(
+        request,
         Search(using=es_client, index=es_index_name)
         .source(["title", "thumbnail"])
         .query(
@@ -672,12 +760,15 @@ def title_pk_suggest_archive_view(request: HttpRequest) -> HttpResponse:
                 Q("term", _id={"value": query, "boost": 999}),
                 Q("match", title_suggest={"query": query, "operator": "and", "fuzziness": "AUTO"}),
             ],
-        )
+            minimum_should_match=1,
+        ),
     )
     try:
         response = s.execute()
     except elasticsearch.exceptions.NotFoundError:
         return JsonResponse({})
+    except es_unavailable_errors():
+        return _unavailable_json("es-title-pk-suggest")
 
     data = json.dumps([{"id": i.meta.id, "title": i.title, "thumbnail": i.thumbnail} for i in response])
     mime_type = "application/json; charset=utf-8"
@@ -690,11 +781,15 @@ def archive_simple(request: HttpRequest) -> HttpResponse:
         return JsonResponse({})
 
     query = request.GET.get("q", "")
-    s = Search(using=es_client, index=es_index_name).source(["title", "thumbnail"]).query("term", _id=query)
+    s = _only_visible(
+        request, Search(using=es_client, index=es_index_name).source(["title", "thumbnail"]).query("term", _id=query)
+    )
     try:
         response = s.execute()
     except elasticsearch.exceptions.NotFoundError:
         return JsonResponse({})
+    except es_unavailable_errors():
+        return _unavailable_json("es-archive-simple")
 
     if len(response) > 0:
         i = response[0]
@@ -711,16 +806,24 @@ def archives_simple(request: HttpRequest) -> HttpResponse:
         return JsonResponse({})
 
     query = request.GET.getlist("q", "")
-    s = Search(using=es_client, index=es_index_name).source(["title", "thumbnail"]).query("terms", _id=query)
+    s = _only_visible(
+        request, Search(using=es_client, index=es_index_name).source(["title", "thumbnail"]).query("terms", _id=query)
+    )
     try:
         response = s.execute()
     except elasticsearch.exceptions.NotFoundError:
         return JsonResponse({})
+    except es_unavailable_errors():
+        return _unavailable_json("es-archives-simple")
 
     data = json.dumps([{"id": i.meta.id, "title": i.title, "thumbnail": i.thumbnail} for i in response])
     mime_type = "application/json; charset=utf-8"
     http_response = HttpResponse(data, mime_type)
     return http_response
+
+
+class _SearchUnavailable(Exception):
+    pass
 
 
 class ESArchiveJSONView(View):
@@ -742,7 +845,11 @@ class ESArchiveJSONView(View):
     public_sort_field = "public_date"
 
     def get(self, request, *args, **kwargs):
-        data = self.get_context_data()
+        try:
+            data = self.get_context_data()
+        except _SearchUnavailable:
+            # Instances crawling this endpoint stop on an error response and crawl again on their next run.
+            return _unavailable_json(request.path)
         return HttpResponse(json.dumps(data), content_type="application/json; charset=utf-8")
 
     def _resolve_sort(self) -> str:
@@ -807,6 +914,8 @@ class ESArchiveJSONView(View):
         except elasticsearch.exceptions.RequestError:
             message = ES_QUERY_PARSE_ERROR_MSG
             search_result = None
+        except es_unavailable_errors():
+            raise _SearchUnavailable
 
         if search_result is not None:
             count_result = _extract_total_hits(search_result)

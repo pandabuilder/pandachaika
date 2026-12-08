@@ -383,10 +383,19 @@
         </div>
       </div>
 
-      {% if user.is_superuser %}
-        <!-- Settings -->
-        <div class="dm-card" data-dm-filter-section>
-          <div class="dm-card-header"><i class="fas fa-cogs text-info me-1"></i>Settings file</div>
+      <!-- Settings & global filters -->
+      <div class="dm-card" data-dm-filter-section>
+        <div class="dm-card-header"><i class="fas fa-cogs text-info me-1"></i>Settings &amp; global filters</div>
+        <div class="dm-tool" data-dm-filter-text="ban filters banned_tags banned_uploaders banned_search_queries dry run preview">
+          <div class="dm-tool-info">
+            <div class="dm-tool-name"><i class="fas fa-shield-alt"></i>Dry-run global ban filters</div>
+            <div class="dm-tool-desc">Preview how <code>banned_tags</code>, <code>banned_uploaders</code>, and <code>banned_search_queries</code> match the existing gallery database before editing <code>settings.yaml</code>.</div>
+          </div>
+          <div class="dm-tool-controls">
+            <a class="btn btn-sm btn-outline-info" href="{% url 'viewer:ban-filters-preview' %}"><i class="fas fa-vial me-1"></i>Open</a>
+          </div>
+        </div>
+        {% if user.is_superuser %}
           <div class="dm-tool">
             <div class="dm-tool-info">
               <div class="dm-tool-name"><i class="fas fa-edit"></i>Modify settings file</div>
@@ -408,8 +417,8 @@
               </form>
             </div>
           </div>
-        </div>
-      {% endif %}
+        {% endif %}
+      </div>
 
       <!-- System -->
       <div class="dm-card" data-dm-filter-section>
@@ -430,6 +439,15 @@
           </div>
           <div class="dm-tool-controls">
             <a class="btn btn-sm btn-outline-info" href="{% url 'viewer:stats-workers' %}"><i class="fas fa-external-link-alt me-1"></i>Open</a>
+          </div>
+        </div>
+        <div class="dm-tool" data-dm-filter-text="elasticsearch search index push recreate rebuild health">
+          <div class="dm-tool-info">
+            <div class="dm-tool-name"><i class="fas fa-search"></i>Elasticsearch maintenance</div>
+            <div class="dm-tool-desc">Index and cluster health, recreate the indices and push the database to them.</div>
+          </div>
+          <div class="dm-tool-controls">
+            <a class="btn btn-sm btn-outline-info" href="{% url 'viewer:elasticsearch-maintenance' %}"><i class="fas fa-external-link-alt me-1"></i>Open</a>
           </div>
         </div>
         <div class="dm-tool dm-tool-danger">

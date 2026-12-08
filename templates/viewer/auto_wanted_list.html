@@ -57,7 +57,7 @@
             <button type="submit" name="action" value="import_legacy" class="btn btn-sm btn-warning"><i class="fas fa-file-import me-1"></i>Import as sources</button>
           {% else %}
             <button type="submit" name="action" value="delete_legacy" class="btn btn-sm btn-outline-danger"
-                    onclick="return confirm('Delete the {{ legacy.attribute_count }} old auto wanted provider attributes? The sources are kept.');"><i class="fas fa-trash-alt me-1"></i>Delete old attributes</button>
+                    data-pg-confirm="Delete the {{ legacy.attribute_count }} old auto wanted provider attributes? The sources are kept."><i class="fas fa-trash-alt me-1"></i>Delete old attributes</button>
           {% endif %}
         </form>
       </div>

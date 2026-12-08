@@ -4,7 +4,7 @@ from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth.models import AnonymousUser
-from django.db.models import F, QuerySet
+from django.db.models import F, Q, QuerySet
 from django.test import RequestFactory, SimpleTestCase
 
 from core.base.setup import Settings
@@ -66,6 +66,14 @@ class TagFilterExistsTests(SimpleTestCase):
                 base_qs, "-^language:does_not_exist", through_model=ArchiveTag, fk_field="archive_id"
             )
         self.assertNotIn("EXISTS", str(noop_qs.query))
+
+    def test_negated_exact_tag_strips_both_prefixes(self) -> None:
+        base_qs = Archive.objects.filter(public=True, binned=False)
+        with self._mock_tag_ids([[11]]) as tag_filter:
+            qs = apply_tag_filters(base_qs, "-^language:english", through_model=ArchiveTag, fk_field="archive_id")
+        lookup = tag_filter.call_args.args[0]
+        self.assertEqual(lookup, Q(name__exact="english") & Q(scope__exact="language"))
+        self.assertIn("NOT (EXISTS(", str(qs.query))
 
     def test_broad_tag_match_above_limit_falls_back_to_through_tag_subquery(self) -> None:
         base_qs = Archive.objects.filter(public=True, binned=False)
@@ -324,7 +332,11 @@ class TaskQueueDiffSerializationAndIndexTests(SimpleTestCase):
         self.assertIn("gallery_stat_pub_posted_idx", gallery_idx_names)
         self.assertIn("gallery_stat_pub_create_idx", gallery_idx_names)
 
-        self.assertEqual(ItemProperties._meta.indexes, [])
+        # The (content_type, object_id) prefix index stays dropped: the unique (content_type, object_id, name) covers it.
+        self.assertNotIn(
+            ["content_type", "object_id"], [list(idx.fields) for idx in ItemProperties._meta.indexes]
+        )
+        self.assertEqual([idx.name for idx in ItemProperties._meta.indexes], ["itemprop_hash_value_idx"])
 
 
 class MatchAgainstWantedOptimizationTests(SimpleTestCase):

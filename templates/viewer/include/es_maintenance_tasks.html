@@ -1,0 +1,108 @@
+{% comment %}
+  Recent Elasticsearch maintenance tasks. While one is queued or running, this card asks the page for a new copy of
+  itself (?fragment=tasks) every few seconds, so the progress of the running push follows along.
+  Context comes from viewer.views.elasticsearch_maintenance.tasks_context.
+{% endcomment %}
+<div class="dm-card" id="es-tasks"
+     {% if tasks_active %}hx-get="{% url 'viewer:elasticsearch-maintenance' %}?fragment=tasks" hx-trigger="load delay:3s" hx-swap="outerHTML" hx-target="this"{% endif %}>
+  <div class="dm-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span><i class="fas fa-history text-info me-1"></i>Recent maintenance tasks</span>
+    <span class="small dm-muted">
+      {% if tasks_active %}<span class="dm-live is-live"><span class="dm-live-dot"></span>Following progress</span>{% else %}Last {{ task_rows|length }} task{{ task_rows|length|pluralize }}{% endif %}
+    </span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-dm table-hover table-sm mb-0">
+      <thead>
+        <tr>
+          <th>Task</th>
+          <th>Operations</th>
+          <th>Status</th>
+          <th>Progress / result</th>
+          <th>By</th>
+          <th>Queued</th>
+          <th class="text-end">Duration</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in task_rows %}
+          {% with task=row.task %}
+          <tr>
+            <td><code>#{{ task.pk }}</code></td>
+            <td class="dm-wrap">
+              <div class="fw-semibold">{{ row.description }}</div>
+              <div class="small dm-muted">{{ row.operations|join:" → " }}{% if row.bulk_size %} · bulk {{ row.bulk_size }}{% endif %}</div>
+            </td>
+            <td>
+              {% if task.status == "completed" %}
+                <span class="badge es-badge es-badge-green">Completed</span>
+              {% elif task.status == "processing" %}
+                <span class="badge es-badge es-badge-yellow"><i class="fas fa-spinner fa-spin me-1"></i>Running</span>
+              {% elif task.status == "failed" %}
+                <span class="badge es-badge es-badge-red">Failed</span>
+              {% elif task.status == "cancelled" %}
+                <span class="badge es-badge es-badge-grey">Cancelled</span>
+              {% else %}
+                <span class="badge es-badge es-badge-blue">Queued</span>
+              {% endif %}
+            </td>
+            <td class="es-progress-cell">
+              {% if task.status == "processing" %}
+                <div class="small mb-1">
+                  Step {{ row.done_steps|add:1 }} of {{ row.total_steps }}{% if row.current %}: {{ row.current.label }}{% endif %}
+                </div>
+                {% if row.current and row.current.total %}
+                  <div class="dm-bar-wrap">
+                    <div class="dm-bar-track"><span class="dm-bar" style="width: {{ row.percent }}%;"></span></div>
+                    <span class="dm-bar-val">{{ row.percent }}%</span>
+                  </div>
+                  <div class="small dm-dim es-num">{{ row.current.done }} / {{ row.current.total }}</div>
+                {% endif %}
+                <button type="button" class="btn btn-sm btn-outline-danger mt-1 py-0" data-es-cancel
+                        hx-post="{% url 'viewer:api-workers-action' %}" hx-vals='{"action": "task_cancel", "task_id": "{{ task.pk }}"}'
+                        hx-swap="none" data-dm-confirm="Cancel task #{{ task.pk }}? The index may be left half filled.">
+                  <i class="fas fa-stop me-1"></i>Cancel
+                </button>
+              {% elif task.status == "failed" %}
+                <div class="small text-danger es-error" title="{{ task.error_message }}">{{ task.error_message|truncatechars:160|default:"Failed" }}</div>
+              {% elif task.status == "pending" %}
+                <span class="small dm-muted">Waiting for a worker</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary ms-1 py-0" data-es-cancel
+                        hx-post="{% url 'viewer:api-workers-action' %}" hx-vals='{"action": "task_cancel", "task_id": "{{ task.pk }}"}'
+                        hx-swap="none" data-dm-confirm="Cancel queued task #{{ task.pk }}?">
+                  Cancel
+                </button>
+              {% endif %}
+              {% if row.steps %}
+                <ul class="es-steps">
+                  {% for step in row.steps %}
+                    <li>
+                      <i class="fas fa-check text-success me-1"></i>{{ step.label }}
+                      {% if "indexed" in step %}
+                        <span class="es-num">· {{ step.indexed }} doc{{ step.indexed|pluralize }}</span>
+                        {% if step.errors %}<span class="text-danger es-num">· {{ step.errors }} error{{ step.errors|pluralize }}</span>{% endif %}
+                      {% endif %}
+                      <span class="dm-dim es-num">· {{ step.seconds }}s</span>
+                    </li>
+                  {% endfor %}
+                </ul>
+              {% endif %}
+            </td>
+            <td class="small">{{ task.user.username|default:"System" }}</td>
+            <td class="small"><span data-dm-reltime="{{ task.created_at|date:'c' }}">{{ task.created_at|date:"Y-m-d H:i" }}</span></td>
+            <td class="small text-end es-num">
+              {% if row.seconds is not None %}
+                {% if row.seconds < 60 %}{{ row.seconds|floatformat:1 }}s{% else %}{% widthratio row.seconds 60 1 %}m{% endif %}
+              {% else %}–{% endif %}
+            </td>
+          </tr>
+          {% endwith %}
+        {% empty %}
+          <tr>
+            <td colspan="7" class="dm-empty"><i class="fas fa-inbox"></i>No maintenance task yet. The actions above queue one in the background workers.</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>

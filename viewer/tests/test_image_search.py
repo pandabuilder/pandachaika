@@ -22,51 +22,55 @@ def _make_png_bytes(color: tuple[int, int, int] = (20, 90, 180)) -> bytes:
 
 
 class ImageSearchViewTests(TestCase):
-    def setUp(self):
-        self.client = Client()
-        self.user = User.objects.create_user(username="img_searcher", password="testpassword")
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="img_searcher", password="testpassword")
 
-        self.png_bytes = _make_png_bytes()
-        self.sha1_hex = hashlib.sha1(self.png_bytes).hexdigest()
-        self.phash_hex = str(CompareObjectsService.hash_thumbnail(io.BytesIO(self.png_bytes), "phash"))
+        cls.png_bytes = _make_png_bytes()
+        cls.sha1_hex = hashlib.sha1(cls.png_bytes).hexdigest()
+        cls.phash_hex = str(CompareObjectsService.hash_thumbnail(io.BytesIO(cls.png_bytes), "phash"))
 
-        self.pub_archive = Archive.objects.create(
-            title="Public Matched Archive", zipped="pub.zip", public=True, user=self.user
+        cls.pub_archive = Archive.objects.create(
+            title="Public Matched Archive", zipped="pub.zip", public=True, user=cls.user
         )
-        self.priv_archive = Archive.objects.create(
-            title="Private Matched Archive", zipped="priv.zip", public=False, user=self.user
+        cls.priv_archive = Archive.objects.create(
+            title="Private Matched Archive", zipped="priv.zip", public=False, user=cls.user
         )
 
-        self.pub_img = Image.objects.create(
-            archive=self.pub_archive,
+        cls.pub_img = Image.objects.create(
+            archive=cls.pub_archive,
             position=1,
             archive_position=1,
             image_name="page_001.png",
-            sha1=self.sha1_hex,
+            sha1=cls.sha1_hex,
         )
-        self.priv_img = Image.objects.create(
-            archive=self.priv_archive,
+        cls.priv_img = Image.objects.create(
+            archive=cls.priv_archive,
             position=2,
             archive_position=2,
             image_name="secret_002.png",
-            sha1=self.sha1_hex,
+            sha1=cls.sha1_hex,
         )
 
         image_ct = ContentType.objects.get_for_model(Image)
         ItemProperties.objects.create(
             content_type=image_ct,
-            object_id=self.pub_img.pk,
+            object_id=cls.pub_img.pk,
             tag="hash-compare",
             name="phash",
-            value=self.phash_hex,
+            value=cls.phash_hex,
         )
         ItemProperties.objects.create(
             content_type=image_ct,
-            object_id=self.priv_img.pk,
+            object_id=cls.priv_img.pk,
             tag="hash-compare",
             name="phash",
-            value=self.phash_hex,
+            value=cls.phash_hex,
         )
+
+    def setUp(self):
+        self.client = Client()
 
     def test_get_page_renders_chaika_deep_navy(self):
         resp = self.client.get(reverse("viewer:image-search"))

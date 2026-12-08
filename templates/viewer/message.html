@@ -1,7 +1,19 @@
 {% extends "viewer/base.html" %}
+{% load static compress %}
 {% block title %}Response | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
 
+{% block extra_head %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+{% endblock %}
+
 {% block content %}
-  <div class="title-center">{{ message }}</div>
+<div class="container-fluid py-3" style="max-width: 44rem;">
+  <div class="dm-card">
+    <div class="dm-card-header"><i class="fas fa-info-circle text-info me-1"></i>Response</div>
+    <div class="p-3">{{ message }}</div>
+  </div>
+</div>
 {% endblock %}

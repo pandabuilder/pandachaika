@@ -135,12 +135,26 @@
       sync();
     });
 
-    // Deleting removes the files too: ask first (htmx 1.6 has no dynamic hx-confirm, so cancel the request here).
+    // Deleting removes the files too: ask first (htmx 1.6 has no dynamic hx-confirm, so cancel the request here and
+    // submit again once confirmed).
+    let deleteConfirmed = false;
     form.addEventListener('htmx:beforeRequest', (evt) => {
       const deleted = form.querySelectorAll('input[name="delete"]').length;
-      if (evt.detail.elt === form && deleted && !window.confirm('Delete ' + deleted + ' image(s) and their files?')) {
-        evt.preventDefault();
+      if (evt.detail.elt !== form || !deleted) {
+        return;
       }
+      if (deleteConfirmed) {
+        deleteConfirmed = false;
+        return;
+      }
+      evt.preventDefault();
+      PG.confirm('Delete ' + deleted + ' image(s) and their files?', {confirmText: 'Delete'}).then((ok) => {
+        if (!ok || !document.contains(form)) {
+          return;
+        }
+        deleteConfirmed = true;
+        htmx.trigger(form, 'submit');
+      });
     });
 
     resetBtn.addEventListener('click', () => {

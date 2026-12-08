@@ -58,9 +58,13 @@ class GetSafeRefererTests(SimpleTestCase):
 class MissingRefererViewTests(TestCase):
     """Views that used to index request.META["HTTP_REFERER"] must not 500 without it."""
 
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="plain_user", password="testpassword")
+
     def setUp(self):
         self.client = Client()
-        self.user = User.objects.create_user(username="plain_user", password="testpassword")
         self.client.force_login(self.user)
 
     def test_archive_update_without_referer_redirects_to_fallback(self):

@@ -1,178 +1,184 @@
 {% extends "viewer/base.html" %}
+{% load static compress %}
 {% block title %}{{ title }} | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
-{% load static %}
+
+{% block extra_head %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+{% endblock %}
 
 {% block content %}
-    {% if messages %}
-        {% for message in messages %}
-        <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
-        {% endfor %}
-    {% endif %}
+<div class="container py-3" style="max-width: 56rem;">
+  {% include "viewer/include/dm_messages.html" %}
 
-    <div class="container py-3" style="max-width: 800px;">
-        <div class="card shadow-sm">
-            <div class="card-header d-flex justify-content-between align-items-center">
-                <h4 class="mb-0">{{ title }}</h4>
-                <div class="d-flex gap-2">
-                    {% if not is_create %}
-                    <a href="{% url 'viewer:col-monitored-link' link.pk %}" class="btn btn-outline-info btn-sm">
-                        <i class="fas fa-chart-bar"></i> Details and runs
-                    </a>
-                    {% endif %}
-                    <a href="{% url 'viewer:monitored-links' %}" class="btn btn-outline-light btn-sm">
-                        <i class="fas fa-arrow-left"></i> Back to Monitored Links
-                    </a>
-                </div>
-            </div>
-            <div class="card-body">
-                <form action="" method="POST">
-                    {% csrf_token %}
-                    {% if edit_form.non_field_errors %}
-                        <div class="alert alert-danger" role="alert">
-                            {{ edit_form.non_field_errors }}
-                        </div>
-                    {% endif %}
-
-                    <div class="mb-3">
-                        <label class="form-label" for="id_name"><strong>Name</strong></label>
-                        {{ edit_form.name }}
-                        {% if edit_form.name.errors %}<div class="text-danger small">{{ edit_form.name.errors }}</div>{% endif %}
-                        <div class="form-text text-muted">{{ edit_form.name.help_text }}</div>
-                    </div>
-
-                    <div class="mb-3">
-                        <label class="form-label" for="id_url"><strong>URL</strong></label>
-                        {{ edit_form.url }}
-                        {% if edit_form.url.errors %}<div class="text-danger small">{{ edit_form.url.errors }}</div>{% endif %}
-                        <div class="form-text text-muted">{{ edit_form.url.help_text }}</div>
-                    </div>
-
-                    <div class="row mb-3">
-                        <div class="col-md-4">
-                            <label class="form-label" for="id_provider"><strong>Provider</strong></label>
-                            {{ edit_form.provider }}
-                            {% if edit_form.provider.errors %}<div class="text-danger small">{{ edit_form.provider.errors }}</div>{% endif %}
-                            <div class="form-text text-muted">{{ edit_form.provider.help_text }}</div>
-                        </div>
-                        <div class="col-md-4">
-                            <label class="form-label" for="id_frequency"><strong>Frequency</strong> (Duration format)</label>
-                            {{ edit_form.frequency }}
-                            {% if edit_form.frequency.errors %}<div class="text-danger small">{{ edit_form.frequency.errors }}</div>{% endif %}
-                            <div class="form-text text-muted">{{ edit_form.frequency.help_text }}</div>
-                        </div>
-                        <div class="col-md-4">
-                            <label class="form-label" for="id_priority"><strong>Priority</strong></label>
-                            {{ edit_form.priority }}
-                            {% if edit_form.priority.errors %}<div class="text-danger small">{{ edit_form.priority.errors }}</div>{% endif %}
-                            <div class="form-text text-muted">{{ edit_form.priority.help_text }}</div>
-                        </div>
-                    </div>
-
-                    <div class="row mb-3">
-                        <div class="col-md-4">
-                            <div class="form-check">
-                                {{ edit_form.separate_frequencies }}
-                                <label class="form-check-label" for="id_separate_frequencies"><strong>Separate frequencies</strong></label>
-                            </div>
-                            {% if edit_form.separate_frequencies.errors %}<div class="text-danger small">{{ edit_form.separate_frequencies.errors }}</div>{% endif %}
-                            <div class="form-text text-muted">{{ edit_form.separate_frequencies.help_text }}</div>
-                        </div>
-                        <div class="col-md-4">
-                            <label class="form-label" for="id_capture_frequency"><strong>Capture frequency</strong> (Duration format)</label>
-                            {{ edit_form.capture_frequency }}
-                            {% if edit_form.capture_frequency.errors %}<div class="text-danger small">{{ edit_form.capture_frequency.errors }}</div>{% endif %}
-                            <div class="form-text text-muted">{{ edit_form.capture_frequency.help_text }}</div>
-                        </div>
-                    </div>
-
-                    <div class="row mb-3">
-                        <div class="col-md-4">
-                            <label class="form-label" for="id_proxy"><strong>Proxy</strong></label>
-                            {{ edit_form.proxy }}
-                            {% if edit_form.proxy.errors %}<div class="text-danger small">{{ edit_form.proxy.errors }}</div>{% endif %}
-                            <div class="form-text text-muted">{{ edit_form.proxy.help_text }}</div>
-                        </div>
-                        <div class="col-md-4">
-                            <label class="form-label" for="id_stop_page"><strong>Stop page</strong></label>
-                            {{ edit_form.stop_page }}
-                            {% if edit_form.stop_page.errors %}<div class="text-danger small">{{ edit_form.stop_page.errors }}</div>{% endif %}
-                            <div class="form-text text-muted">{{ edit_form.stop_page.help_text }}</div>
-                        </div>
-                        <div class="col-md-4">
-                            <label class="form-label" for="id_stop_on_seen_link"><strong>Stop on Seen Link</strong></label>
-                            {{ edit_form.stop_on_seen_link }}
-                            {% if edit_form.stop_on_seen_link.errors %}<div class="text-danger small">{{ edit_form.stop_on_seen_link.errors }}</div>{% endif %}
-                            <div class="form-text text-muted">{{ edit_form.stop_on_seen_link.help_text }}</div>
-                        </div>
-                    </div>
-
-                    <div class="row mb-3">
-                        <div class="col-md-6">
-                            <label class="form-label" for="id_already_seen_links_mode"><strong>Already Seen Links Mode</strong></label>
-                            {{ edit_form.already_seen_links_mode }}
-                            {% if edit_form.already_seen_links_mode.errors %}<div class="text-danger small">{{ edit_form.already_seen_links_mode.errors }}</div>{% endif %}
-                            <div class="form-text text-muted">{{ edit_form.already_seen_links_mode.help_text }}</div>
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label" for="id_how_long_after_already_seen"><strong>How Long After Already Seen</strong></label>
-                            {{ edit_form.how_long_after_already_seen }}
-                            {% if edit_form.how_long_after_already_seen.errors %}<div class="text-danger small">{{ edit_form.how_long_after_already_seen.errors }}</div>{% endif %}
-                            <div class="form-text text-muted">{{ edit_form.how_long_after_already_seen.help_text }}</div>
-                        </div>
-                    </div>
-
-                    <div class="mb-3">
-                        <label class="form-label" for="id_description"><strong>Description</strong></label>
-                        {{ edit_form.description }}
-                        {% if edit_form.description.errors %}<div class="text-danger small">{{ edit_form.description.errors }}</div>{% endif %}
-                        <div class="form-text text-muted">{{ edit_form.description.help_text }}</div>
-                    </div>
-
-                    <div class="mb-3 p-3 rounded card-subsection">
-                        <div class="form-check mb-2">
-                            {{ edit_form.enabled }}
-                            <label class="form-check-label" for="id_enabled"><strong>Enabled</strong></label>
-                            <div class="form-text text-muted">{{ edit_form.enabled.help_text }}</div>
-                        </div>
-                        <div class="form-check mb-2">
-                            {{ edit_form.auto_start }}
-                            <label class="form-check-label" for="id_auto_start"><strong>Auto-start on worker boot</strong></label>
-                            <div class="form-text text-muted">{{ edit_form.auto_start.help_text }}</div>
-                        </div>
-                        <div class="form-check">
-                            {{ edit_form.use_limited_wanted_galleries }}
-                            <label class="form-check-label" for="id_use_limited_wanted_galleries"><strong>Restrict to specific Wanted Galleries</strong></label>
-                            <div class="form-text text-muted">{{ edit_form.use_limited_wanted_galleries.help_text }}</div>
-                        </div>
-                    </div>
-
-                    <div class="mb-4">
-                        <label class="form-label" for="id_limited_wanted_galleries"><strong>Limited Wanted Galleries</strong></label>
-                        {{ edit_form.limited_wanted_galleries }}
-                        {% if edit_form.limited_wanted_galleries.errors %}<div class="text-danger small">{{ edit_form.limited_wanted_galleries.errors }}</div>{% endif %}
-                        <div class="form-text text-muted">{{ edit_form.limited_wanted_galleries.help_text }}</div>
-                    </div>
-
-                    <div class="d-flex justify-content-between">
-                        <div>
-                            <button type="submit" class="btn btn-primary px-4">
-                                <i class="fas fa-save"></i> Save Monitored Link
-                            </button>
-                            <a href="{% url 'viewer:monitored-links' %}" class="btn btn-light ms-2">Cancel</a>
-                        </div>
-                        {% if not is_create and link and perms.viewer.delete_monitoredlink %}
-                            <a href="{% url 'viewer:col-delete-monitored-link' link.pk %}" class="btn btn-outline-danger">
-                                <i class="fas fa-trash"></i> Delete
-                            </a>
-                        {% endif %}
-                    </div>
-                </form>
-            </div>
-        </div>
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h3 mb-1"><i class="fas fa-satellite-dish text-info me-2"></i>{{ title }}</h2>
+      <p class="mb-0 small">Configure periodic link capture and processing schedule.</p>
     </div>
+    <div class="d-flex flex-wrap gap-2">
+      {% if not is_create %}
+        <a href="{% url 'viewer:col-monitored-link' link.pk %}" class="btn btn-outline-info btn-sm">
+          <i class="fas fa-chart-bar me-1"></i>Details &amp; runs
+        </a>
+      {% endif %}
+      <a href="{% url 'viewer:monitored-links' %}" class="btn btn-outline-secondary btn-sm">
+        <i class="fas fa-arrow-left me-1"></i>Back to Monitored Links
+      </a>
+    </div>
+  </div>
+
+  <div class="dm-card">
+    <div class="dm-card-header"><i class="fas fa-sliders-h text-info me-1"></i>Link configuration</div>
+    <div class="p-3">
+      <form action="" method="POST">
+        {% csrf_token %}
+        {% if edit_form.non_field_errors %}
+          <div class="alert alert-danger" role="alert">
+            {{ edit_form.non_field_errors }}
+          </div>
+        {% endif %}
+
+        <div class="mb-3">
+          <label class="form-label dm-lbl" for="id_name">Name</label>
+          {{ edit_form.name }}
+          {% if edit_form.name.errors %}<div class="text-danger small">{{ edit_form.name.errors }}</div>{% endif %}
+          {% if edit_form.name.help_text %}<div class="form-text">{{ edit_form.name.help_text }}</div>{% endif %}
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label dm-lbl" for="id_url">URL</label>
+          {{ edit_form.url }}
+          {% if edit_form.url.errors %}<div class="text-danger small">{{ edit_form.url.errors }}</div>{% endif %}
+          {% if edit_form.url.help_text %}<div class="form-text">{{ edit_form.url.help_text }}</div>{% endif %}
+        </div>
+
+        <div class="row g-3 mb-3">
+          <div class="col-md-4">
+            <label class="form-label dm-lbl" for="id_provider">Provider</label>
+            {{ edit_form.provider }}
+            {% if edit_form.provider.errors %}<div class="text-danger small">{{ edit_form.provider.errors }}</div>{% endif %}
+            {% if edit_form.provider.help_text %}<div class="form-text">{{ edit_form.provider.help_text }}</div>{% endif %}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label dm-lbl" for="id_frequency">Frequency (Duration)</label>
+            {{ edit_form.frequency }}
+            {% if edit_form.frequency.errors %}<div class="text-danger small">{{ edit_form.frequency.errors }}</div>{% endif %}
+            {% if edit_form.frequency.help_text %}<div class="form-text">{{ edit_form.frequency.help_text }}</div>{% endif %}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label dm-lbl" for="id_priority">Priority</label>
+            {{ edit_form.priority }}
+            {% if edit_form.priority.errors %}<div class="text-danger small">{{ edit_form.priority.errors }}</div>{% endif %}
+            {% if edit_form.priority.help_text %}<div class="form-text">{{ edit_form.priority.help_text }}</div>{% endif %}
+          </div>
+        </div>
+
+        <div class="row g-3 mb-3">
+          <div class="col-md-4">
+            <div class="form-check mt-md-4">
+              {{ edit_form.separate_frequencies }}
+              <label class="form-check-label fw-semibold" for="id_separate_frequencies">Separate frequencies</label>
+            </div>
+            {% if edit_form.separate_frequencies.errors %}<div class="text-danger small">{{ edit_form.separate_frequencies.errors }}</div>{% endif %}
+            {% if edit_form.separate_frequencies.help_text %}<div class="form-text">{{ edit_form.separate_frequencies.help_text }}</div>{% endif %}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label dm-lbl" for="id_capture_frequency">Capture frequency (Duration)</label>
+            {{ edit_form.capture_frequency }}
+            {% if edit_form.capture_frequency.errors %}<div class="text-danger small">{{ edit_form.capture_frequency.errors }}</div>{% endif %}
+            {% if edit_form.capture_frequency.help_text %}<div class="form-text">{{ edit_form.capture_frequency.help_text }}</div>{% endif %}
+          </div>
+        </div>
+
+        <div class="row g-3 mb-3">
+          <div class="col-md-4">
+            <label class="form-label dm-lbl" for="id_proxy">Proxy</label>
+            {{ edit_form.proxy }}
+            {% if edit_form.proxy.errors %}<div class="text-danger small">{{ edit_form.proxy.errors }}</div>{% endif %}
+            {% if edit_form.proxy.help_text %}<div class="form-text">{{ edit_form.proxy.help_text }}</div>{% endif %}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label dm-lbl" for="id_stop_page">Stop page</label>
+            {{ edit_form.stop_page }}
+            {% if edit_form.stop_page.errors %}<div class="text-danger small">{{ edit_form.stop_page.errors }}</div>{% endif %}
+            {% if edit_form.stop_page.help_text %}<div class="form-text">{{ edit_form.stop_page.help_text }}</div>{% endif %}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label dm-lbl" for="id_stop_on_seen_link">Stop on seen link</label>
+            {{ edit_form.stop_on_seen_link }}
+            {% if edit_form.stop_on_seen_link.errors %}<div class="text-danger small">{{ edit_form.stop_on_seen_link.errors }}</div>{% endif %}
+            {% if edit_form.stop_on_seen_link.help_text %}<div class="form-text">{{ edit_form.stop_on_seen_link.help_text }}</div>{% endif %}
+          </div>
+        </div>
+
+        <div class="row g-3 mb-3">
+          <div class="col-md-6">
+            <label class="form-label dm-lbl" for="id_already_seen_links_mode">Already seen links mode</label>
+            {{ edit_form.already_seen_links_mode }}
+            {% if edit_form.already_seen_links_mode.errors %}<div class="text-danger small">{{ edit_form.already_seen_links_mode.errors }}</div>{% endif %}
+            {% if edit_form.already_seen_links_mode.help_text %}<div class="form-text">{{ edit_form.already_seen_links_mode.help_text }}</div>{% endif %}
+          </div>
+          <div class="col-md-6">
+            <label class="form-label dm-lbl" for="id_how_long_after_already_seen">How long after already seen</label>
+            {{ edit_form.how_long_after_already_seen }}
+            {% if edit_form.how_long_after_already_seen.errors %}<div class="text-danger small">{{ edit_form.how_long_after_already_seen.errors }}</div>{% endif %}
+            {% if edit_form.how_long_after_already_seen.help_text %}<div class="form-text">{{ edit_form.how_long_after_already_seen.help_text }}</div>{% endif %}
+          </div>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label dm-lbl" for="id_description">Description</label>
+          {{ edit_form.description }}
+          {% if edit_form.description.errors %}<div class="text-danger small">{{ edit_form.description.errors }}</div>{% endif %}
+          {% if edit_form.description.help_text %}<div class="form-text">{{ edit_form.description.help_text }}</div>{% endif %}
+        </div>
+
+        <div class="mb-3 p-3 rounded" style="background: var(--pg-bg-inset); border: 1px solid var(--pg-border-subtle);">
+          <div class="form-check mb-2">
+            {{ edit_form.enabled }}
+            <label class="form-check-label fw-semibold" for="id_enabled">Enabled</label>
+            {% if edit_form.enabled.help_text %}<div class="form-text">{{ edit_form.enabled.help_text }}</div>{% endif %}
+          </div>
+          <div class="form-check mb-2">
+            {{ edit_form.auto_start }}
+            <label class="form-check-label fw-semibold" for="id_auto_start">Auto-start on worker boot</label>
+            {% if edit_form.auto_start.help_text %}<div class="form-text">{{ edit_form.auto_start.help_text }}</div>{% endif %}
+          </div>
+          <div class="form-check">
+            {{ edit_form.use_limited_wanted_galleries }}
+            <label class="form-check-label fw-semibold" for="id_use_limited_wanted_galleries">Restrict to specific Wanted Galleries</label>
+            {% if edit_form.use_limited_wanted_galleries.help_text %}<div class="form-text">{{ edit_form.use_limited_wanted_galleries.help_text }}</div>{% endif %}
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <label class="form-label dm-lbl" for="id_limited_wanted_galleries">Limited Wanted Galleries</label>
+          {{ edit_form.limited_wanted_galleries }}
+          {% if edit_form.limited_wanted_galleries.errors %}<div class="text-danger small">{{ edit_form.limited_wanted_galleries.errors }}</div>{% endif %}
+          {% if edit_form.limited_wanted_galleries.help_text %}<div class="form-text">{{ edit_form.limited_wanted_galleries.help_text }}</div>{% endif %}
+        </div>
+
+        <div class="d-flex flex-wrap justify-content-between gap-2">
+          <div class="d-flex flex-wrap gap-2">
+            <button type="submit" class="btn btn-info btn-sm fw-semibold px-3">
+              <i class="fas fa-save me-1"></i>Save Monitored Link
+            </button>
+            <a href="{% url 'viewer:monitored-links' %}" class="btn btn-outline-secondary btn-sm">Cancel</a>
+          </div>
+          {% if not is_create and link and perms.viewer.delete_monitoredlink %}
+            <a href="{% url 'viewer:col-delete-monitored-link' link.pk %}" class="btn btn-outline-danger btn-sm">
+              <i class="fas fa-trash me-1"></i>Delete
+            </a>
+          {% endif %}
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
 {% endblock %}
 {% block afterJQ %}
   {{ edit_form.media }}
 {% endblock %}
-

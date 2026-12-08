@@ -251,6 +251,8 @@ def worker_calc_phash_for_zip_member(
         from PIL import Image as PImage
         import imagehash
 
+        from core.base.image_ops import flatten_to_rgb
+
         raw_data: bytes | None = None
         with zipfile.ZipFile(zip_path, "r") as my_zip:
             if nested_zip_name is None:
@@ -266,13 +268,7 @@ def worker_calc_phash_for_zip_member(
         if raw_data is None:
             return member_name, None
 
-        im: PImage.Image = PImage.open(io.BytesIO(raw_data))
-        if im.mode == "RGBA":
-            canvas = PImage.new("RGBA", im.size, (255, 255, 255, 255))
-            canvas.paste(im, mask=im)
-            im = canvas.convert("RGB")
-        elif im.mode != "RGB":
-            im = im.convert("RGB")
+        im: PImage.Image = flatten_to_rgb(PImage.open(io.BytesIO(raw_data)))
 
         hash_result = str(imagehash.phash(im))
         im.close()
@@ -290,6 +286,7 @@ def worker_calc_image_hash(
     try:
         from PIL import Image as PImage
         from core.base import hashing
+        from core.base.image_ops import flatten_to_rgb
 
         fp: str | io.BytesIO = (
             io.BytesIO(image_path_or_bytes) if isinstance(image_path_or_bytes, bytes) else image_path_or_bytes
@@ -297,13 +294,7 @@ def worker_calc_image_hash(
 
         if algorithm in hashing.available_image_hash_functions:
             hash_func = hashing.available_image_hash_functions[algorithm]
-            im: PImage.Image = PImage.open(fp)
-            if im.mode == "RGBA":
-                canvas = PImage.new("RGBA", im.size, (255, 255, 255, 255))
-                canvas.paste(im, mask=im)
-                im = canvas.convert("RGB")
-            elif im.mode != "RGB":
-                im = im.convert("RGB")
+            im: PImage.Image = flatten_to_rgb(PImage.open(fp))
             res = str(hash_func(im))
             im.close()
             return res

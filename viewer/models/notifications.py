@@ -96,14 +96,26 @@ class NotificationDelivery(models.Model):
     def is_open(self) -> bool:
         return self.status in self.OPEN_STATUSES
 
+    # Lists merged from many occurrences (failed tasks, errors) keep only the most recent items.
+    MAX_CONTEXT_LIST_ITEMS = 50
+
     def merge_context(self, context: dict[str, typing.Any]) -> bool:
-        """Add the values of another occurrence of the same event (e.g. more wanted galleries). True if it changed."""
+        """Add the values of another occurrence of the same event (e.g. more wanted galleries). True if it changed.
+
+        Lists are combined (without duplicates, keeping the last ``MAX_CONTEXT_LIST_ITEMS``), ``*_count`` numbers are
+        added up, and other values are only set when missing.
+        """
         changed = False
         merged = dict(self.context or {})
         for key, value in context.items():
             current = merged.get(key)
-            if isinstance(value, list) and isinstance(current, list):
+            if key.endswith("_count") and isinstance(value, int) and isinstance(current, int):
+                if value:
+                    merged[key] = current + value
+                    changed = True
+            elif isinstance(value, list) and isinstance(current, list):
                 combined = list(current) + [x for x in value if x not in current]
+                combined = combined[-self.MAX_CONTEXT_LIST_ITEMS :]
                 if combined != current:
                     merged[key] = combined
                     changed = True

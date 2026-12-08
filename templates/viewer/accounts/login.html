@@ -1,24 +1,41 @@
 {% extends "viewer/base.html" %}
+{% load static compress %}
 {% block title %}Login | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
 
+{% block extra_head %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+  <style>
+    .lg-card { max-width: 24rem; margin: 3.5rem auto 0; }
+  </style>
+{% endblock %}
+
 {% block content %}
-    {% if messages %}
-      {% for message in messages %}
-        <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
-      {% endfor %}
-    {% endif %}
-  <div class="container">
-    <form class="form-signin" action="{% url 'viewer:login' %}" method="POST">{% csrf_token %}
-      <h2 class="form-signin-heading">Panda Backup</h2>
-      <label for="inputUser" class="sr-only">Username</label>
-      <input type="text" id="inputUser" name="username" class="form-control" value="{{ username }}" placeholder="Username" required autofocus>
-      <label for="inputPassword" class="sr-only">Password</label>
-      <input type="password" id="inputPassword" name="password" class="form-control" value="{{ password }}" placeholder="Password" required>
+<div class="container-fluid py-3">
+  {% include "viewer/include/dm_messages.html" %}
+  <div class="dm-card lg-card">
+    <div class="dm-card-header">
+      <i class="fas fa-sign-in-alt text-info me-2"></i>Sign in to Panda Backup
+    </div>
+    <form class="p-3" action="{% url 'viewer:login' %}" method="POST">
+      {% csrf_token %}
+      <div class="mb-3">
+        <label for="inputUser" class="form-label dm-lbl">Username</label>
+        <input type="text" id="inputUser" name="username" class="form-control" value="{{ username }}" placeholder="Username" required autofocus autocomplete="username">
+      </div>
+      <div class="mb-3">
+        <label for="inputPassword" class="form-label dm-lbl">Password</label>
+        <input type="password" id="inputPassword" name="password" class="form-control" value="{{ password }}" placeholder="Password" required autocomplete="current-password">
+      </div>
       <div class="d-grid">
-        <button class="btn btn-lg btn-primary" name="login" type="submit">Login</button>
+        <button class="btn btn-info fw-semibold" name="login" type="submit">
+          <i class="fas fa-sign-in-alt me-1"></i>Login
+        </button>
       </div>
       <input type="hidden" name="next" value="{{ next }}" />
     </form>
   </div>
+</div>
 {% endblock %}

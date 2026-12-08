@@ -1,0 +1,563 @@
+{% extends "viewer/base.html" %}
+{% load static viewer_extras %}
+{% block title %}Global Ban Filters Dry-Run | {{ block.super }}{% endblock %}
+{% block sidebar %}{% endblock %}
+
+{% block extra_head %}
+  {% load compress %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+  <style>
+    .bf-textarea {
+      font-family: SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      font-size: 0.82rem;
+      min-height: 9rem;
+      background: var(--pg-bg-darkest);
+      color: var(--pg-text-primary);
+      border-color: var(--pg-border);
+      color-scheme: dark;
+    }
+    .bf-textarea:focus {
+      background: var(--pg-bg-darkest);
+      color: var(--pg-text-primary);
+      border-color: var(--pg-accent-blue);
+      box-shadow: 0 0 0 0.2rem rgba(54, 176, 249, 0.2);
+    }
+    .bf-badge-new {
+      background: rgba(54, 176, 249, 0.16);
+      color: #7dd3fc;
+      border: 1px solid rgba(54, 176, 249, 0.4);
+    }
+    .bf-badge-missing {
+      background: rgba(255, 193, 7, 0.14);
+      color: #ffd666;
+      border: 1px solid rgba(255, 193, 7, 0.4);
+    }
+    .bf-badge-reason {
+      background: rgba(248, 108, 125, 0.14);
+      color: #fda4af;
+      border: 1px solid rgba(248, 108, 125, 0.35);
+      font-weight: 500;
+    }
+    .bf-thumb {
+      width: 34px;
+      height: 46px;
+      object-fit: cover;
+      border-radius: 4px;
+      background: var(--pg-bg-darkest);
+      flex-shrink: 0;
+    }
+    .bf-thumb-empty {
+      width: 34px;
+      height: 46px;
+      border-radius: 4px;
+      background: var(--pg-bg-darkest);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--pg-text-dim);
+      flex-shrink: 0;
+    }
+    .bf-rule-table-wrap {
+      max-height: 18rem;
+      overflow-y: auto;
+    }
+    .bf-yaml-pre {
+      background: var(--pg-bg-darkest);
+      border: 1px solid var(--pg-border-subtle);
+      border-radius: 6px;
+      padding: 0.75rem;
+      font-size: 0.8rem;
+      color: #90caf9;
+      margin: 0;
+      max-height: 16rem;
+      overflow: auto;
+    }
+  </style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3" id="bf-root"
+     data-preview-url="{% url 'viewer:api-ban-filters-preview' %}">
+  {% include "viewer/include/dm_messages.html" %}
+
+  <!-- Page Header -->
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h3 mb-1"><i class="fas fa-shield-alt text-info me-2"></i>Global Ban Filters Dry-Run</h2>
+      <p class="mb-0 small">
+        Test candidate <code>banned_tags</code>, <code>banned_uploaders</code>, and <code>banned_search_queries</code>
+        against the existing gallery database before updating <code>settings.yaml</code>. Nothing is saved or modified.
+      </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      {% if can_edit_settings %}
+        <a href="{% url 'viewer:tools-id' 'modify_settings_editor' %}" class="btn btn-outline-info btn-sm">
+          <i class="fas fa-edit me-1"></i>Settings Editor
+        </a>
+      {% endif %}
+      <a href="{% url 'viewer:tools' %}" class="btn btn-outline-secondary btn-sm">
+        <i class="fas fa-toolbox me-1"></i>Tools
+      </a>
+      <a href="{% url 'viewer:manage-galleries' %}" class="btn btn-outline-secondary btn-sm">
+        <i class="fas fa-images me-1"></i>Manage Galleries
+      </a>
+    </div>
+  </div>
+
+  {% if ignore_global_filters %}
+    <div class="alert alert-warning py-2 px-3 small mb-3">
+      <i class="fas fa-exclamation-triangle me-1"></i>
+      <strong>Note:</strong> <code>general.ignore_global_filters</code> is currently <code>true</code> in active settings,
+      so global ban filters are bypassed during crawling.
+    </div>
+  {% endif %}
+
+  <!-- Candidate Input Form -->
+  <div class="dm-card mb-3">
+    <div class="dm-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span><i class="fas fa-sliders-h text-info me-1"></i>Candidate Global Ban Rules <span class="dm-dim fw-normal">(one entry per line)</span></span>
+      <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-info btn-sm" id="bf-run-btn">
+          <i class="fas fa-vial me-1"></i>Run dry-run preview
+        </button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="bf-reset-btn" title="Restore the currently active settings values">
+          <i class="fas fa-undo me-1"></i>Reset to active
+        </button>
+        <button type="button" class="btn btn-outline-info btn-sm" id="bf-copy-yaml-btn" title="Copy a settings.yaml snippet for the general section">
+          <i class="fas fa-copy me-1"></i><span id="bf-copy-yaml-label">Copy YAML snippet</span>
+        </button>
+      </div>
+    </div>
+    <div class="p-3">
+      <div class="row g-3">
+        <div class="col-lg-4">
+          <label class="form-label dm-lbl d-flex justify-content-between" for="bf-banned-tags">
+            <span>banned_tags</span>
+            <span class="dm-dim">{{ active_counts.tags }} active</span>
+          </label>
+          <textarea id="bf-banned-tags" class="form-control form-control-sm bf-textarea"
+                    placeholder="language:chinese&#10;female:guro"
+                    data-initial="{{ banned_tags_text }}">{{ banned_tags_text }}</textarea>
+          <div class="form-text small dm-muted">Exact tag strings (<code>scope:name</code> or unscoped <code>name</code>).</div>
+        </div>
+        <div class="col-lg-4">
+          <label class="form-label dm-lbl d-flex justify-content-between" for="bf-banned-uploaders">
+            <span>banned_uploaders</span>
+            <span class="dm-dim">{{ active_counts.uploaders }} active</span>
+          </label>
+          <textarea id="bf-banned-uploaders" class="form-control form-control-sm bf-textarea"
+                    placeholder="uploader_username"
+                    data-initial="{{ banned_uploaders_text }}">{{ banned_uploaders_text }}</textarea>
+          <div class="form-text small dm-muted">Exact gallery uploader usernames.</div>
+        </div>
+        <div class="col-lg-4">
+          <label class="form-label dm-lbl d-flex justify-content-between" for="bf-banned-queries">
+            <span>banned_search_queries</span>
+            <span>
+              {% if es_enabled %}
+                <span class="badge bg-success">ES gallery index</span>
+              {% elif es_match_enabled %}
+                <span class="badge bg-info text-dark">ES match index</span>
+              {% else %}
+                <span class="badge bg-secondary">ES disabled</span>
+              {% endif %}
+            </span>
+          </label>
+          <textarea id="bf-banned-queries" class="form-control form-control-sm bf-textarea"
+                    placeholder='provider:panda AND tags.full:"other:ai generated"'
+                    data-initial="{{ banned_search_queries_text }}">{{ banned_search_queries_text }}</textarea>
+          <div class="form-text small dm-muted">Elasticsearch <code>query_string</code> expressions (fields: <code>title</code>, <code>title_jpn</code>, <code>tags.full</code>, etc.).</div>
+        </div>
+      </div>
+
+      <div class="collapse mt-3" id="bf-yaml-collapse">
+        <label class="form-label dm-lbl">YAML snippet for <code>settings.yaml</code></label>
+        <pre class="bf-yaml-pre" id="bf-yaml-output"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Error & Warnings -->
+  <div id="bf-error" class="alert alert-danger py-2 px-3 small d-none mb-3"></div>
+  <div id="bf-warnings" class="d-none mb-3"></div>
+
+  <!-- Results Container -->
+  <div id="bf-results" class="d-none">
+    <!-- KPI Tiles -->
+    <div class="row g-2 mb-3">
+      <div class="col-6 col-md-3">
+        <div class="dm-stat">
+          <div class="dm-lbl">Matched galleries</div>
+          <div class="dm-val text-info" id="bf-kpi-count">0</div>
+          <div class="dm-stat-sub" id="bf-kpi-share">0% of 0 eligible</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="dm-stat">
+          <div class="dm-lbl">With local archives</div>
+          <div class="dm-val text-warning" id="bf-kpi-archives">0</div>
+          <div class="dm-stat-sub">matched galleries already archived</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="dm-stat">
+          <div class="dm-lbl">By rule type</div>
+          <div class="dm-val text-light" style="font-size: 1.1rem;" id="bf-kpi-types">0 / 0 / 0</div>
+          <div class="dm-stat-sub">tags / uploaders / ES queries</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="dm-stat">
+          <div class="dm-lbl">Delta vs active</div>
+          <div class="dm-val text-success" id="bf-kpi-delta">0</div>
+          <div class="dm-stat-sub" id="bf-kpi-delta-sub">no changes from active config</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Diff Banner -->
+    <div id="bf-diff-card" class="dm-card mb-3 d-none">
+      <div class="dm-card-header"><i class="fas fa-code-branch text-info me-1"></i>Diff Against Currently Active Settings</div>
+      <div class="p-3 small" id="bf-diff-body"></div>
+    </div>
+
+    <!-- Per-rule Breakdown -->
+    <div class="row g-3 mb-3">
+      <div class="col-lg-4">
+        <div class="dm-card h-100">
+          <div class="dm-card-header d-flex justify-content-between align-items-center">
+            <span><i class="fas fa-tags text-info me-1"></i>Banned tags</span>
+            <span class="badge dm-badge-outline text-info" id="bf-bd-tags-count">0</span>
+          </div>
+          <div class="bf-rule-table-wrap">
+            <table class="table table-dm table-sm mb-0">
+              <thead><tr><th>Tag</th><th class="text-end">Matches</th></tr></thead>
+              <tbody id="bf-bd-tags-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <div class="dm-card h-100">
+          <div class="dm-card-header d-flex justify-content-between align-items-center">
+            <span><i class="fas fa-user-slash text-info me-1"></i>Banned uploaders</span>
+            <span class="badge dm-badge-outline text-info" id="bf-bd-uploaders-count">0</span>
+          </div>
+          <div class="bf-rule-table-wrap">
+            <table class="table table-dm table-sm mb-0">
+              <thead><tr><th>Uploader</th><th class="text-end">Matches</th></tr></thead>
+              <tbody id="bf-bd-uploaders-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <div class="dm-card h-100">
+          <div class="dm-card-header d-flex justify-content-between align-items-center">
+            <span><i class="fas fa-search text-info me-1"></i>Banned search queries</span>
+            <span class="badge dm-badge-outline text-info" id="bf-bd-queries-count">0</span>
+          </div>
+          <div class="bf-rule-table-wrap">
+            <table class="table table-dm table-sm mb-0">
+              <thead><tr><th>Query</th><th class="text-end">Matches</th></tr></thead>
+              <tbody id="bf-bd-queries-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Sample Hits -->
+    <div class="dm-card">
+      <div class="dm-card-header d-flex justify-content-between align-items-center">
+        <span><i class="fas fa-list text-info me-1"></i>Sample Matching Galleries</span>
+        <span class="small dm-muted" id="bf-sample-sub"></span>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-dm table-hover table-sm mb-0">
+          <thead>
+            <tr>
+              <th>Gallery</th>
+              <th>Provider / Category</th>
+              <th class="text-end">Pages</th>
+              <th>Uploader</th>
+              <th class="text-center">Archives</th>
+              <th>Triggered ban reason(s)</th>
+            </tr>
+          </thead>
+          <tbody id="bf-sample-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block afterJQ %}
+  {% load compress %}
+  {% compress js %}
+    <script src="{% static 'js/dm-pages.js' %}"></script>
+  {% endcompress %}
+  <script>
+  (function() {
+    const root = document.getElementById('bf-root');
+    if (!root) return;
+
+    const tagsInput = document.getElementById('bf-banned-tags');
+    const uploadersInput = document.getElementById('bf-banned-uploaders');
+    const queriesInput = document.getElementById('bf-banned-queries');
+    const runBtn = document.getElementById('bf-run-btn');
+    const resetBtn = document.getElementById('bf-reset-btn');
+    const copyYamlBtn = document.getElementById('bf-copy-yaml-btn');
+    const copyYamlLabel = document.getElementById('bf-copy-yaml-label');
+    const yamlCollapse = document.getElementById('bf-yaml-collapse');
+    const yamlOutput = document.getElementById('bf-yaml-output');
+
+    const errorEl = document.getElementById('bf-error');
+    const warningsEl = document.getElementById('bf-warnings');
+    const resultsEl = document.getElementById('bf-results');
+
+    function getCookie(name) {
+      const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+      return m ? decodeURIComponent(m[1]) : '';
+    }
+
+    function esc(val) {
+      return window.DM && DM.escapeHtml ? DM.escapeHtml(val) : String(val || '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    }
+
+    function splitLines(text) {
+      return (text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    }
+
+    function yamlQuote(str) {
+      return JSON.stringify(str);
+    }
+
+    function buildYamlSnippet() {
+      const tags = splitLines(tagsInput.value);
+      const uploaders = splitLines(uploadersInput.value);
+      const queries = splitLines(queriesInput.value);
+      const lines = ['general:'];
+      const emitList = (key, items) => {
+        if (!items.length) {
+          lines.push('  ' + key + ': []');
+          return;
+        }
+        lines.push('  ' + key + ':');
+        items.forEach(item => {
+          const needsQuote = /[:#\[\]{},&*!|>'"%@`]|^\s|\s$/.test(item);
+          lines.push('    - ' + (needsQuote ? yamlQuote(item) : item));
+        });
+      };
+      emitList('banned_tags', tags);
+      emitList('banned_uploaders', uploaders);
+      emitList('banned_search_queries', queries);
+      return lines.join('\n');
+    }
+
+    function renderBreakdown(tbody, rows, emptyText, type) {
+      if (!rows || !rows.length) {
+        tbody.innerHTML = '<tr><td colspan="2" class="text-center dm-dim py-3">' + esc(emptyText) + '</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map(row => {
+        const flags = [];
+        if (row.is_new) flags.push('<span class="badge bf-badge-new ms-1">new</span>');
+        if (type === 'tag' && row.exists === false) {
+          flags.push('<span class="badge bf-badge-missing ms-1" title="Tag does not exist in the database">not in DB</span>');
+        }
+        if (type === 'query' && row.error) {
+          flags.push('<div class="small text-danger mt-1">' + esc(row.error) + '</div>');
+        }
+        let countCell;
+        if (type === 'query' && row.evaluated === false) {
+          countCell = row.error
+            ? '<span class="badge bg-danger">error</span>'
+            : '<span class="dm-dim">n/a</span>';
+        } else {
+          const suffix = row.capped ? '+' : '';
+          countCell = '<span class="fw-semibold" style="font-variant-numeric: tabular-nums;">' +
+            Number(row.count || 0).toLocaleString() + suffix + '</span>';
+        }
+        return '<tr><td><code>' + esc(row.value) + '</code>' + flags.join('') + '</td><td class="text-end">' + countCell + '</td></tr>';
+      }).join('');
+    }
+
+    function renderDiff(diff) {
+      const card = document.getElementById('bf-diff-card');
+      const body = document.getElementById('bf-diff-body');
+      if (!diff || !diff.has_changes) {
+        card.classList.add('d-none');
+        return;
+      }
+      const chunks = [];
+      const addSection = (label, added, removed) => {
+        if (!added.length && !removed.length) return;
+        const pills = [];
+        added.forEach(x => pills.push('<span class="badge bg-success me-1">+ ' + esc(x) + '</span>'));
+        removed.forEach(x => pills.push('<span class="badge bg-danger me-1">&minus; ' + esc(x) + '</span>'));
+        chunks.push('<div class="mb-1"><strong class="me-2">' + esc(label) + ':</strong>' + pills.join('') + '</div>');
+      };
+      addSection('banned_tags', diff.added_tags || [], diff.removed_tags || []);
+      addSection('banned_uploaders', diff.added_uploaders || [], diff.removed_uploaders || []);
+      addSection('banned_search_queries', diff.added_search_queries || [], diff.removed_search_queries || []);
+      body.innerHTML = chunks.join('');
+      card.classList.remove('d-none');
+    }
+
+    function renderSamples(sample, totalCount) {
+      const tbody = document.getElementById('bf-sample-body');
+      const sub = document.getElementById('bf-sample-sub');
+      sub.textContent = sample.length
+        ? 'Showing ' + sample.length + ' most recent of ' + Number(totalCount).toLocaleString() + ' matched galleries'
+        : '0 matched galleries';
+
+      if (!sample.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center dm-dim py-4">No eligible galleries matched the candidate ban filters.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = sample.map(item => {
+        const thumb = item.thumbnail
+          ? '<img src="' + esc(item.thumbnail) + '" alt="" class="bf-thumb">'
+          : '<span class="bf-thumb-empty"><i class="fas fa-image"></i></span>';
+        const jpn = item.title_jpn
+          ? '<div class="small text-truncate" style="color: #7dd3fc; max-width: 28rem;">' + esc(item.title_jpn) + '</div>'
+          : '';
+        const reasons = (item.reasons || []).map(r =>
+          '<span class="badge bf-badge-reason me-1 mb-1">' + esc(r) + '</span>'
+        ).join('');
+        const archBadge = item.archive_count > 0
+          ? '<span class="badge bg-warning text-dark">' + esc(item.archive_count) + '</span>'
+          : '<span class="dm-dim">0</span>';
+        return (
+          '<tr>' +
+            '<td><div class="d-flex align-items-center gap-2">' + thumb +
+              '<div style="min-width: 0;">' +
+                '<a href="' + esc(item.url) + '" target="_blank" rel="noopener" class="fw-semibold d-block text-truncate" style="max-width: 28rem;" title="' + esc(item.title) + '">' + esc(item.title) + '</a>' +
+                jpn +
+              '</div></div></td>' +
+            '<td><span class="badge bg-secondary me-1">' + esc(item.provider) + '</span>' +
+              (item.category ? '<span class="badge dm-badge-outline text-light">' + esc(item.category) + '</span>' : '') + '</td>' +
+            '<td class="text-end" style="font-variant-numeric: tabular-nums;">' + esc(item.filecount) + '</td>' +
+            '<td>' + (item.uploader ? '<code>' + esc(item.uploader) + '</code>' : '<span class="dm-dim">&mdash;</span>') + '</td>' +
+            '<td class="text-center">' + archBadge + '</td>' +
+            '<td>' + (reasons || '<span class="dm-dim">&mdash;</span>') + '</td>' +
+          '</tr>'
+        );
+      }).join('');
+    }
+
+    async function runPreview() {
+      runBtn.disabled = true;
+      runBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Evaluating...';
+      errorEl.classList.add('d-none');
+      warningsEl.classList.add('d-none');
+      warningsEl.innerHTML = '';
+
+      const payload = {
+        banned_tags: splitLines(tagsInput.value),
+        banned_uploaders: splitLines(uploadersInput.value),
+        banned_search_queries: splitLines(queriesInput.value),
+        compare_with_active: true,
+      };
+
+      try {
+        const resp = await fetch(root.dataset.previewUrl, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': getCookie('csrftoken'),
+          },
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.valid) {
+          errorEl.textContent = data.error || 'Preview failed.';
+          errorEl.classList.remove('d-none');
+          resultsEl.classList.add('d-none');
+          return;
+        }
+
+        if (data.warnings && data.warnings.length) {
+          warningsEl.innerHTML = data.warnings.map(w =>
+            '<div class="alert alert-warning py-2 px-3 small mb-2"><i class="fas fa-exclamation-triangle me-1"></i>' + esc(w) + '</div>'
+          ).join('');
+          warningsEl.classList.remove('d-none');
+        }
+
+        document.getElementById('bf-kpi-count').textContent = Number(data.count || 0).toLocaleString();
+        document.getElementById('bf-kpi-share').textContent =
+          esc(data.match_percentage) + '% of ' + Number(data.total_eligible || 0).toLocaleString() + ' eligible';
+        document.getElementById('bf-kpi-archives').textContent = Number(data.with_archives_count || 0).toLocaleString();
+        const bt = data.by_type || {};
+        document.getElementById('bf-kpi-types').textContent =
+          Number(bt.tags || 0).toLocaleString() + ' / ' +
+          Number(bt.uploaders || 0).toLocaleString() + ' / ' +
+          Number(bt.search_queries || 0).toLocaleString();
+
+        const diff = data.diff;
+        const deltaEl = document.getElementById('bf-kpi-delta');
+        const deltaSub = document.getElementById('bf-kpi-delta-sub');
+        if (diff && diff.has_changes) {
+          deltaEl.textContent = '+' + Number(diff.newly_matched_count || 0).toLocaleString();
+          deltaEl.className = 'dm-val ' + (diff.newly_matched_count > 0 ? 'text-warning' : 'text-info');
+          deltaSub.textContent = 'newly matched vs active config';
+        } else {
+          deltaEl.textContent = '0';
+          deltaEl.className = 'dm-val text-secondary';
+          deltaSub.textContent = 'matches active config';
+        }
+
+        renderDiff(diff);
+
+        const bd = data.breakdown || {};
+        document.getElementById('bf-bd-tags-count').textContent = (bd.banned_tags || []).length;
+        document.getElementById('bf-bd-uploaders-count').textContent = (bd.banned_uploaders || []).length;
+        document.getElementById('bf-bd-queries-count').textContent = (bd.banned_search_queries || []).length;
+        renderBreakdown(document.getElementById('bf-bd-tags-body'), bd.banned_tags, 'No banned tags configured.', 'tag');
+        renderBreakdown(document.getElementById('bf-bd-uploaders-body'), bd.banned_uploaders, 'No banned uploaders configured.', 'uploader');
+        renderBreakdown(document.getElementById('bf-bd-queries-body'), bd.banned_search_queries, 'No banned search queries configured.', 'query');
+
+        renderSamples(data.sample || [], data.count || 0);
+        resultsEl.classList.remove('d-none');
+      } catch (err) {
+        errorEl.textContent = String(err);
+        errorEl.classList.remove('d-none');
+      } finally {
+        runBtn.disabled = false;
+        runBtn.innerHTML = '<i class="fas fa-vial me-1"></i>Run dry-run preview';
+      }
+    }
+
+    runBtn.addEventListener('click', runPreview);
+    resetBtn.addEventListener('click', () => {
+      tagsInput.value = tagsInput.dataset.initial || '';
+      uploadersInput.value = uploadersInput.dataset.initial || '';
+      queriesInput.value = queriesInput.dataset.initial || '';
+      runPreview();
+    });
+    copyYamlBtn.addEventListener('click', () => {
+      const snippet = buildYamlSnippet();
+      yamlOutput.textContent = snippet;
+      yamlCollapse.classList.add('show');
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(snippet).then(() => {
+          copyYamlLabel.textContent = 'Copied!';
+          setTimeout(() => { copyYamlLabel.textContent = 'Copy YAML snippet'; }, 2000);
+        });
+      }
+    });
+
+    // Auto-run preview on initial load if any rules are active
+    if (splitLines(tagsInput.value).length || splitLines(uploadersInput.value).length || splitLines(queriesInput.value).length) {
+      runPreview();
+    }
+  })();
+  </script>
+{% endblock %}

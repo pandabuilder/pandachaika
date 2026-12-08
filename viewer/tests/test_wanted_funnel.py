@@ -51,18 +51,24 @@ class WantedFunnelHelpersTestCase(TestCase):
 
 
 class WantedFunnelServiceTestCase(TestCase):
-    def setUp(self):
-        self.now = datetime.datetime(2026, 6, 1, 12, 0, 0, tzinfo=datetime.UTC)
-        self.user = User.objects.create_superuser(
+    user: User
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_superuser(
             username="funnel_admin",
             email="funnel@example.com",
             password="testpassword",
         )
-        self.prov_panda = Provider.objects.create(name="Panda", slug="panda")
-        self.prov_fakku = Provider.objects.create(name="Fakku", slug="fakku")
-        self.cat_doujin = Category.objects.create(name="Doujinshi")
-        self.cat_anthology = Category.objects.create(name="Anthology")
-        self.auto_src = AutoWantedSource.objects.create(name="Wani Feed", provider="wanimagazine")
+        cls.prov_panda = Provider.objects.create(name="Panda", slug="panda")
+        cls.prov_fakku = Provider.objects.create(name="Fakku", slug="fakku")
+        cls.cat_doujin = Category.objects.create(name="Doujinshi")
+        cls.cat_anthology = Category.objects.create(name="Anthology")
+        cls.auto_src = AutoWantedSource.objects.create(name="Wani Feed", provider="wanimagazine")
+
+    def setUp(self):
+        self.now = datetime.datetime(2026, 6, 1, 12, 0, 0, tzinfo=datetime.UTC)
 
     def _make_wanted(
         self,
@@ -402,24 +408,28 @@ class WantedFunnelServiceTestCase(TestCase):
 
 
 class WantedFunnelViewTestCase(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff_user = User.objects.create_user(
+            username="staff_user", password="password123", is_staff=True
+        )
+        cls.plain_user = User.objects.create_user(
+            username="plain_user", password="password123", is_staff=False
+        )
+        cls.wanted_perm_user = User.objects.create_user(
+            username="wanted_col", password="password123", is_staff=False
+        )
+        cls.wanted_perm_user.user_permissions.add(Permission.objects.get(codename="view_wantedgallery"))
+
+        cls.stats_perm_user = User.objects.create_user(
+            username="stats_col", password="password123", is_staff=False
+        )
+        cls.stats_perm_user.user_permissions.add(Permission.objects.get(codename="read_private_stats"))
+
     def setUp(self):
         self.client = Client()
         self.url = reverse("viewer:stats-wanted")
-        self.staff_user = User.objects.create_user(
-            username="staff_user", password="password123", is_staff=True
-        )
-        self.plain_user = User.objects.create_user(
-            username="plain_user", password="password123", is_staff=False
-        )
-        self.wanted_perm_user = User.objects.create_user(
-            username="wanted_col", password="password123", is_staff=False
-        )
-        self.wanted_perm_user.user_permissions.add(Permission.objects.get(codename="view_wantedgallery"))
-
-        self.stats_perm_user = User.objects.create_user(
-            username="stats_col", password="password123", is_staff=False
-        )
-        self.stats_perm_user.user_permissions.add(Permission.objects.get(codename="read_private_stats"))
 
     def test_permissions_html_and_json(self):
         # Anonymous -> login redirect for HTML, 403 for JSON

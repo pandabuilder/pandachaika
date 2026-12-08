@@ -211,6 +211,7 @@ TASK_TYPE_ALIAS_GROUPS: list[set[str]] = [
     {"gallery_batch_worker"},
     {"reconcile_downloads_worker", "reconcile_downloads"},
     {"media_cleanup_worker", "cleanup_media_dirs"},
+    {"elasticsearch_maintenance"},
     {"update_provider_wanted_worker"},
     {"send_email_worker"},
 ]

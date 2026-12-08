@@ -1,17 +1,16 @@
 import json
 from unittest.mock import MagicMock, patch
 
-from django.contrib.auth import get_user_model
+from django.contrib.auth.models import User
 from django.test import TestCase
 
 from core.base.setup import Settings
 from core.providers.chaika.parsers import Parser as ChaikaParser
 from viewer.models import Archive, EventLog, Gallery, WantedGallery
+from viewer.tests.support import mute_db_log_handler
 from workers import client
 from workers.models import TaskQueue
 from workers.runner import WorkerRunner
-
-User = get_user_model()
 
 
 def panda_metadata(gid: int, **extra) -> dict:
@@ -39,15 +38,19 @@ def panda_metadata(gid: int, **extra) -> dict:
 class AddAsDeletedTests(TestCase):
     """The whole web_crawler -> gallery_creator flow, with only the provider requests mocked."""
 
+    user: User
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="add_deleted_user", password="password")
+
     def setUp(self):
-        emit_patcher = patch("django_db_logger.db_log_handler.DatabaseLogHandler.emit")
-        emit_patcher.start()
-        self.addCleanup(emit_patcher.stop)
+        mute_db_log_handler(self)
         # Nothing here should reach a provider.
         http_patcher = patch("requests.sessions.Session.request", side_effect=AssertionError("Real HTTP request"))
         http_patcher.start()
         self.addCleanup(http_patcher.stop)
-        self.user = User.objects.create_user(username="add_deleted_user", password="password")
         self.base_settings = Settings(load_from_disk=True)
         self.base_settings.add_as_public = True
         for option in ("auto_process_newer", "auto_process_first", "auto_process_parent"):

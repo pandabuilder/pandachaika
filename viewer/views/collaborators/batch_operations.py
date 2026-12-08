@@ -219,6 +219,23 @@ def manage_galleries(request: HttpRequest) -> HttpResponse:
                 )
             if not queued_any and not json_request:
                 messages.warning(request, "No galleries were selected.")
+        elif "refetch_thumbnail" in p and request.user.has_perm("viewer.update_metadata"):
+            gallery_pks = list(
+                results_gallery.exclude(Q(thumbnail_url__isnull=True) | Q(thumbnail_url="")).values_list("pk", flat=True)
+            )
+            if gallery_pks:
+                client.enqueue(
+                    args=gallery_pks,
+                    task_type="gallery_thumbnail_worker",
+                    user=request.user,
+                    reason=reason,
+                    event_action="REFETCH_THUMBNAIL",
+                )
+                message = "Queued refetching the thumbnail of {} gallery(ies)".format(len(gallery_pks))
+                logger.info("User %s: %s", request.user.username, message)
+                messages.success(request, message)
+            elif not json_request:
+                messages.warning(request, "No selected galleries have a thumbnail URL.")
         elif "recall_api" in p and request.user.has_perm("viewer.update_metadata"):
             gallery_links = [x.get_link() for x in results_gallery]
             if gallery_links:

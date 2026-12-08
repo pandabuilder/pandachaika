@@ -1,13 +1,14 @@
 {% load viewer_extras %}
-<div class="page-header">
-  <h5>Gallery Match Group: {{ gallery_match_group.title }}</h5>
-</div>
+<p class="small dm-muted mb-2">Gallery Match Group: <strong class="text-reset">{{ gallery_match_group.title|default:gallery_match_group.pk }}</strong></p>
+<p class="small mb-3">Before using tool <code>{{ tool }}</code>, enter a reason:</p>
 
-<h6>Before using tool: {{ tool }}, enter a reason</h6>
-
-<form action="{% url 'viewer:gallery-match-group-tool-reason' pk=gallery_match_group.pk tool=tool %}" method="POST">{% csrf_token %}
+<form action="{% url 'viewer:gallery-match-group-tool-reason' pk=gallery_match_group.pk tool=tool %}" method="POST">
+  {% csrf_token %}
   <div class="mb-3">
-    <input size="10" class="form-control" name="reason" value="" placeholder="Reason" maxlength="200"/>
+    <label class="form-label dm-lbl" for="gmg-tool-reason">Reason</label>
+    <input id="gmg-tool-reason" size="10" class="form-control form-control-sm" name="reason" value="" placeholder="Reason" maxlength="200" autofocus/>
   </div>
-  <button type="submit" name="confirm_tool" class="btn btn-light">Confirm</button>
+  <button type="submit" name="confirm_tool" class="btn btn-info btn-sm fw-semibold">
+    <i class="fas fa-check me-1"></i>Confirm
+  </button>
 </form>

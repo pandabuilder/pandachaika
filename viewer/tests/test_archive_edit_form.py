@@ -31,15 +31,19 @@ def make_gallery(gid: str, title: str) -> Gallery:
 
 @patch.object(Gallery, "schedule_thumbnail_fetch", lambda self, *a, **k: None)
 class ArchiveEditFormTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff = User.objects.create_user("staff", password="x", is_staff=True)
+        cls.collaborator = User.objects.create_user("collaborator", password="x")
+        cls.collaborator.user_permissions.add(Permission.objects.get(codename="change_archive"))
+        cls.viewer = User.objects.create_user("viewer", password="x")
+        cls.archive = Archive.objects.create(title="Original", zipped="a.zip", user=cls.staff, public=True)
+        cls.custom = Tag.objects.create(scope="custom", name="mine")
+        cls.group = ArchiveGroup.objects.create(title="Group")
+
     def setUp(self):
-        self.staff = User.objects.create_user("staff", password="x", is_staff=True)
-        self.collaborator = User.objects.create_user("collaborator", password="x")
-        self.collaborator.user_permissions.add(Permission.objects.get(codename="change_archive"))
-        self.viewer = User.objects.create_user("viewer", password="x")
-        self.archive = Archive.objects.create(title="Original", zipped="a.zip", user=self.staff, public=True)
-        self.url = reverse("viewer:archive-new", args=[self.archive.pk])
-        self.custom = Tag.objects.create(scope="custom", name="mine")
-        self.group = ArchiveGroup.objects.create(title="Group")
+        self.url = reverse("viewer:archive", args=[self.archive.pk])
 
     def post(self, **data):
         form = {
@@ -136,32 +140,38 @@ class ArchiveEditFormTests(TestCase):
 
     def test_old_edit_urls_redirect_to_the_page(self):
         self.client.force_login(self.staff)
-        for edit_name, name in (
-            ("viewer:archive-edit", "viewer:archive"),
-            ("viewer:archive-new-edit", "viewer:archive-new"),
-            ("viewer:archive-old-edit", "viewer:archive-old"),
-        ):
-            response = self.client.get(reverse(edit_name, args=[self.archive.pk, "edit"]))
-            self.assertRedirects(
-                response, reverse(name, args=[self.archive.pk]) + "#change-archive-form", fetch_redirect_response=False
-            )
+        response = self.client.get(reverse("viewer:archive-edit", args=[self.archive.pk, "edit"]))
+        self.assertRedirects(
+            response, reverse("viewer:archive", args=[self.archive.pk]) + "#change-archive-form", fetch_redirect_response=False
+        )
+        response_new = self.client.get(reverse("viewer:archive-new-edit", args=[self.archive.pk, "edit"]))
+        self.assertRedirects(
+            response_new,
+            reverse("viewer:archive-edit", args=[self.archive.pk, "edit"]),
+            status_code=301,
+            fetch_redirect_response=False,
+        )
 
-    def test_old_template_renders_the_form(self):
+    def test_archive_template_renders_the_form(self):
         self.client.force_login(self.staff)
-        response = self.client.get(reverse("viewer:archive-old", args=[self.archive.pk]))
+        response = self.client.get(reverse("viewer:archive", args=[self.archive.pk]))
         self.assertContains(response, 'id="change-archive-form"')
         self.assertContains(response, "Load image editor")
 
 
 class ArchiveImagesEditTests(TestCase):
-    def setUp(self):
-        self.staff = User.objects.create_user("staff", password="x", is_staff=True)
-        self.collaborator = User.objects.create_user("collaborator", password="x")
-        self.collaborator.user_permissions.add(Permission.objects.get(codename="change_archive"))
-        self.archive = Archive.objects.create(title="A", zipped="a.zip", user=self.staff)
-        self.images = [
-            Image.objects.create(archive=self.archive, position=i, image_name="{:03d}.jpg".format(i)) for i in (1, 2, 3)
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff = User.objects.create_user("staff", password="x", is_staff=True)
+        cls.collaborator = User.objects.create_user("collaborator", password="x")
+        cls.collaborator.user_permissions.add(Permission.objects.get(codename="change_archive"))
+        cls.archive = Archive.objects.create(title="A", zipped="a.zip", user=cls.staff)
+        cls.images = [
+            Image.objects.create(archive=cls.archive, position=i, image_name="{:03d}.jpg".format(i)) for i in (1, 2, 3)
         ]
+
+    def setUp(self):
         self.url = reverse("viewer:archive-images-edit", args=[self.archive.pk])
 
     def payload(self, order, delete=()):

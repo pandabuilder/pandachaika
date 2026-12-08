@@ -59,7 +59,7 @@
         <form method="POST" action="{% url 'viewer:archive-group-edit' archive_group.title_slug %}" class="d-inline">
           {% csrf_token %}
           <button type="submit" name="convert_to_static" value="1" class="btn dt-btn dt-warning btn-sm"
-                  onclick="return confirm('Convert this dynamic group into a static snapshot of its current matching archives?');">
+                  data-pg-confirm="Convert this dynamic group into a static snapshot of its current matching archives?">
             <i class="fas fa-snowflake"></i>Convert to Static
           </button>
         </form>

@@ -1,21 +1,15 @@
 """Permission checks on collaborator views whose decorators were misplaced when collaborators.py was split."""
 
-from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
 from django.test import Client, TestCase
 from django.urls import reverse
 
-User = get_user_model()
+from viewer.tests.support import make_user
 
 
 class CollaboratorViewPermissionTests(TestCase):
     def _client_with_perms(self, *codenames: str) -> Client:
-        username = "user_" + "_".join(codenames or ("none",))
-        user = User.objects.create_user(username=username, password="password123")
-        if codenames:
-            user.user_permissions.add(*Permission.objects.filter(codename__in=codenames))
         client = Client()
-        client.login(username=username, password="password123")
+        client.force_login(make_user("user_" + "_".join(codenames or ("none",)), *codenames))
         return client
 
     def assertRedirectsToLogin(self, response) -> None:

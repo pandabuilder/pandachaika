@@ -1,22 +1,23 @@
 import json
 import os
-import tempfile
 from unittest.mock import patch
 
 from django.conf import settings
-from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from viewer.models import (
     Archive,
+    ArchiveFileEntry,
     ArchiveGroup,
     ArchiveGroupEntry,
     ArchiveManageEntry,
     ArchiveRecycleEntry,
     ArchiveTag,
     Gallery,
+    GallerySubmitEntry,
     Tag,
     UserArchivePrefs,
 )
@@ -31,24 +32,18 @@ from viewer.services.archive_selection import (
     filter_archives,
 )
 from viewer.tests.factories import ArchiveFactory, GalleryFactory
+from viewer.tests.support import make_user, run_task, temp_dir
 from viewer.utils.dirbrowser import DirBrowser
 from workers.models import TaskQueue
 
-User = get_user_model()
-
-
-def make_user(username: str, *perms: str, staff: bool = False):
-    user = User.objects.create_user(username=username, password="password", is_staff=staff)
-    for perm in perms:
-        user.user_permissions.add(Permission.objects.get(codename=perm, content_type__app_label="viewer"))
-    return User.objects.get(pk=user.pk)  # Fresh object, so the permission cache sees the new permissions.
-
 
 class FilterPermissionTests(TestCase):
-    def setUp(self):
-        self.staff = make_user("staff", staff=True)
-        self.manager = make_user("manager", "manage_archive")
-        self.plain = make_user("plain")
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff = make_user("staff", staff=True)
+        cls.manager = make_user("manager", "manage_archive")
+        cls.plain = make_user("plain")
 
     def test_who_may_use_the_picker(self):
         self.assertTrue(can_use_archive_picker(self.staff))
@@ -112,12 +107,14 @@ class FilterPermissionTests(TestCase):
 
 
 class FilterArchivesTests(TestCase):
-    def setUp(self):
-        self.user = make_user("owner", staff=True)
-        self.normal = ArchiveFactory.create(gallery=None, title="Normal one", crc32="AAAA0000", filesize=10)
-        self.downloading = ArchiveFactory.create(gallery=None, title="Downloading one", crc32="", filesize=20)
-        self.binned = ArchiveFactory.create(gallery=None, title="Binned one", binned=True, crc32="BBBB0000")
-        self.deleted = ArchiveFactory.create(gallery=None, title="Deleted one", file_deleted=True, crc32="CCCC0000")
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = make_user("owner", staff=True)
+        cls.normal = ArchiveFactory.create(gallery=None, title="Normal one", crc32="AAAA0000", filesize=10)
+        cls.downloading = ArchiveFactory.create(gallery=None, title="Downloading one", crc32="", filesize=20)
+        cls.binned = ArchiveFactory.create(gallery=None, title="Binned one", binned=True, crc32="BBBB0000")
+        cls.deleted = ArchiveFactory.create(gallery=None, title="Deleted one", file_deleted=True, crc32="CCCC0000")
 
     def ids(self, queryset) -> set[int]:
         return set(queryset.values_list("pk", flat=True))
@@ -172,6 +169,37 @@ class FilterArchivesTests(TestCase):
         self.assertEqual(self.ids(filter_archives({"downloading": "1"})), {self.downloading.pk})
         self.assertEqual(self.ids(filter_archives({"not_downloading": "1"})), {self.normal.pk})
         self.assertEqual(self.ids(filter_archives({"filesize_from": "15"})), {self.downloading.pk})
+
+    def test_tag_and_submit_queue_checks(self):
+        user_tag = Tag.objects.create(scope="artist", name="user-added")
+        system_tag = Tag.objects.create(scope="artist", name="from-provider")
+        scopeless_tag = Tag.objects.create(scope="", name="no-scope")
+        # Several matching rows still list the archive once.
+        ArchiveTag.objects.create(archive=self.normal, tag=user_tag, origin=ArchiveTag.ORIGIN_USER)
+        ArchiveTag.objects.create(archive=self.normal, tag=scopeless_tag, origin=ArchiveTag.ORIGIN_USER)
+        ArchiveTag.objects.create(archive=self.normal, tag=system_tag, origin=ArchiveTag.ORIGIN_SYSTEM)
+        ArchiveTag.objects.create(archive=self.downloading, tag=system_tag, origin=ArchiveTag.ORIGIN_SYSTEM)
+        ArchiveTag.objects.create(archive=self.downloading, tag=scopeless_tag, origin=ArchiveTag.ORIGIN_SYSTEM)
+
+        self.assertEqual(list(filter_archives({"with-custom-tags": "1"}).values_list("pk", flat=True)), [self.normal.pk])
+        self.assertEqual(self.ids(filter_archives({"no-custom-tags": "1"})), {self.downloading.pk})
+        # Only scopeless tags that aren't user-added count.
+        self.assertEqual(self.ids(filter_archives({"with-scopeless-tags": "1"})), {self.downloading.pk})
+
+        queued = GalleryFactory.create()
+        self.downloading.gallery = queued
+        self.downloading.save()
+        self.normal.gallery = GalleryFactory.create()
+        self.normal.save()
+        self.assertEqual(self.ids(filter_archives({"gallery-in-queue": "1"})), set())
+        for status in (GallerySubmitEntry.RESOLVED_SUBMITTED, GallerySubmitEntry.RESOLVED_APPROVED):
+            # Saved first: save() sets similar_galleries, which needs the entry's id.
+            entry = GallerySubmitEntry.objects.create(submit_url=f"https://example.invalid/{status}", resolved_status=status)
+            entry.gallery = queued
+            entry.save()
+        self.assertEqual(
+            list(filter_archives({"gallery-in-queue": "1"}).values_list("pk", flat=True)), [self.downloading.pk]
+        )
 
     def test_archive_group(self):
         group = ArchiveGroup.objects.create(title="Group")
@@ -262,13 +290,17 @@ class FilterArchivesTests(TestCase):
 
 
 class ArchivePickerApiTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff = make_user("staff", staff=True)
+        cls.manager = make_user("manager", "manage_archive")
+        cls.plain = make_user("plain")
+        cls.archives = [ArchiveFactory.create(gallery=None, title=f"Picker {i}", zipped=f"a/{i}.zip") for i in range(25)]
+        cls.binned = ArchiveFactory.create(gallery=None, title="Binned picker", binned=True)
+
     def setUp(self):
         self.url = reverse("viewer:api-archive-picker")
-        self.staff = make_user("staff", staff=True)
-        self.manager = make_user("manager", "manage_archive")
-        self.plain = make_user("plain")
-        self.archives = [ArchiveFactory.create(gallery=None, title=f"Picker {i}", zipped=f"a/{i}.zip") for i in range(25)]
-        self.binned = ArchiveFactory.create(gallery=None, title="Binned picker", binned=True)
 
     def test_requires_permission(self):
         self.assertEqual(self.client.get(self.url).status_code, 403)
@@ -447,12 +479,8 @@ class ArchiveManagerListingTests(TestCase):
         task = TaskQueue.objects.get(pk=body["task_ids"][0])
         self.assertEqual(sorted(task.args), sorted([t.pk for t in twins]))
 
-        from core.base.setup import Settings
-        from workers.runner import WorkerRunner
 
-        task.status = TaskQueue.Status.PROCESSING
-        task.save(update_fields=["status"])
-        WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False).execute_job(task)
+        run_task(task)
 
         self.assertEqual({a.reason for a in Archive.objects.filter(pk__in=[t.pk for t in twins])}, {"dupe"})
         single.refresh_from_db()
@@ -590,10 +618,56 @@ class ArchiveManagerListingTests(TestCase):
         data = json.loads(self.client.get(url, {"json": "1"}).content)
         self.assertEqual([m["mark_reason"] for m in data["results"][0]["manage_entries"]], ["duplicate"])
 
+    def test_default_filter_avoids_unnecessary_distinct_and_deduplicates_extra_files(self):
+        archive = ArchiveFactory.create(title="With extra files")
+        ArchiveFileEntry.objects.create(archive=archive, file_name="notes_1.txt", file_type="txt")
+        ArchiveFileEntry.objects.create(archive=archive, file_name="notes_2.txt", file_type="txt")
+        ArchiveManageEntry.objects.create(archive=archive, mark_reason="dup", mark_check=True, mark_priority=1)
+        ArchiveManageEntry.objects.create(archive=archive, mark_reason="dup2", mark_check=True, mark_priority=2)
+
+        plain_qs = filter_archives({})
+        self.assertFalse(plain_qs.query.distinct)
+
+        extra_qs = filter_archives({"extra_files": "notes"})
+        self.assertFalse(extra_qs.query.distinct)
+        self.assertEqual(list(extra_qs.values_list("pk", flat=True)), [archive.pk])
+
+        marked_qs = filter_archives({"marked": "1"})
+        self.assertTrue(marked_qs.query.distinct)
+        self.assertEqual(list(marked_qs.values_list("pk", flat=True)), [archive.pk])
+
+        extra_name_qs = filter_archives({"extra_file_name": "notes"})
+        self.assertTrue(extra_name_qs.query.distinct)
+        self.assertEqual(list(extra_name_qs.values_list("pk", flat=True)), [archive.pk])
+
+    def test_manage_archives_count_query_skips_distinct_and_newer_version_subquery(self):
+        parent = GalleryFactory.create()
+        old_version = ArchiveFactory.create(gallery=parent, title="Old version")
+        newest = ArchiveFactory.create(gallery=GalleryFactory.create(parent_gallery=parent), title="Newest version")
+        unmatched = ArchiveFactory.create(gallery=None, title="Unmatched")
+        url = reverse("viewer:manage-archives")
+
+        self.client.force_login(make_user("manager", "manage_archive"))
+        with CaptureQueriesContext(connection) as ctx:
+            response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        page_items = {a.pk: a for a in response.context["results"]}
+        self.assertEqual(set(page_items), {old_version.pk, newest.pk, unmatched.pk})
+        self.assertTrue(page_items[old_version.pk].gallery_has_newer_version)
+        self.assertFalse(page_items[newest.pk].gallery_has_newer_version)
+        self.assertFalse(page_items[unmatched.pk].gallery_has_newer_version)
+        self.assertContains(response, "Newer version</a>", count=1)
+
+        count_queries = [q["sql"] for q in ctx if "SELECT COUNT(*)" in q["sql"]]
+        self.assertEqual(len(count_queries), 1)
+        self.assertNotIn("DISTINCT", count_queries[0])
+        self.assertNotIn("EXISTS", count_queries[0])
+
 
 class DirBrowserTests(TestCase):
     def test_stays_inside_the_root(self):
-        parent = tempfile.mkdtemp()
+        parent = temp_dir(self)
         root = os.path.join(parent, "media")
         sibling = os.path.join(parent, "media_other")
         os.makedirs(os.path.join(root, "sub"))
@@ -604,7 +678,7 @@ class DirBrowserTests(TestCase):
         self.assertEqual(browser.relativepath("../../etc"), ".")
 
     def test_dirs_only_listing(self):
-        root = tempfile.mkdtemp()
+        root = temp_dir(self)
         os.makedirs(os.path.join(root, "folder"))
         open(os.path.join(root, "file.zip"), "w").close()
         user = make_user("staff_browser", staff=True)
@@ -619,12 +693,14 @@ class DirBrowserTests(TestCase):
 class PickerAutocompleteTests(TestCase):
     """The picker's filter fields autocomplete with the native (database) endpoints."""
 
-    def setUp(self):
-        self.staff = make_user("staff_ac", staff=True)
-        self.manager = make_user("manager_ac", "manage_archive")
-        self.archive = ArchiveFactory.create(title="Auto", source_type="chaika", reason="backup")
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff = make_user("staff_ac", staff=True)
+        cls.manager = make_user("manager_ac", "manage_archive")
+        cls.archive = ArchiveFactory.create(title="Auto", source_type="chaika", reason="backup")
         ArchiveFactory.create(title="Empty source", source_type="", reason="wanted")
-        ArchiveManageEntry.objects.create(archive=self.archive, mark_reason="duplicate", mark_check=True)
+        ArchiveManageEntry.objects.create(archive=cls.archive, mark_reason="duplicate", mark_check=True)
 
     def test_picker_api_lists_autocompletes_for_allowed_filters(self):
         url = reverse("viewer:api-archive-picker")

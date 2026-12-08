@@ -1,259 +1,251 @@
 {% extends "viewer/base.html" %}
+{% load static compress viewer_extras %}
 {% block title %}Galleries | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
-{% load static %}
+
+{% block extra_head %}
+  {% compress css %}
+    <link href="{% static 'css/vendor/jal/style.css' %}" type="text/css" media="all" rel="stylesheet" />
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+{% endblock %}
 
 {% block content %}
-  {% load viewer_extras %}
-  {% if messages %}
-    {% for message in messages %}
-      <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
-    {% endfor %}
-  {% endif %}
-    <form id="filter-gallery-form" action="{% url 'viewer:gallery-list' %}" method="GET" role="form">
-    </form>
-    <!-- Main Search Form -->
-    {% include 'viewer/include/gallery_search/main_search.html' %}
+<div class="container-fluid py-3">
+  {% include "viewer/include/dm_messages.html" %}
 
-  <div class="row justify-content-center">
+  <form id="filter-gallery-form" action="{% url 'viewer:gallery-list' %}" method="GET" role="form"></form>
+
+  <!-- Main Search Form -->
+  <div class="dm-card">
+    <div class="p-3">
+      {% include 'viewer/include/gallery_search/main_search.html' %}
+    </div>
+  </div>
+
+  <div class="row g-3">
     <!-- Advanced Filters Panel -->
     {% include 'viewer/include/gallery_search/advanced_panel.html' %}
 
     <!-- Main Content Area -->
-    <div class="col-md-10">
-
-      <!-- Results Section -->
+    <div class="col-lg-10">
       {% if results %}
-        <!-- Next/Prev page links  -->
-        <div class="row">
-          <div class="col-md-4">
-            {% if results.paginator.num_pages > 1 %}
-              <nav>
-                <ul class="pagination mb-0">
-                  <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
-                    <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-                      <span aria-hidden="true">&laquo;</span>
-                    </a>
-                  </li>
-                  {% for p in display_prms.page_range %}
-                    <li class="page-item{% if p == results.number %} active{% endif %}">
-                      <a class="page-link" href="?{% url_replace 'page' p %}">{{ p }}</a>
+        <div class="dm-card">
+          <!-- Top Pagination & View Mode Bar -->
+          <div class="dm-card-header">
+            <div class="dm-pager">
+              {% if results.paginator.num_pages > 1 %}
+                <nav aria-label="Page numbers">
+                  <ul class="pagination pagination-sm">
+                    <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
+                      <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First"><span aria-hidden="true">&laquo;</span></a>
                     </li>
-                  {% empty %}
-                    <li class="page-item active"><a class="page-link" href="?{% url_replace 'page' '1' %}">1</a></li>
-                  {% endfor %}
-                  <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
-                    <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last">
-                      <span aria-hidden="true">&raquo;</span>
-                    </a>
-                  </li>
-                </ul>
-              </nav>
-            {% endif %}
-          </div>
-          <div class="col-md-4">
-            <nav aria-label="Middle navigation">
-              <ul class="pagination justify-content-center mb-0">
-                {% if results.has_previous %}
-                  <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.previous_page_number %}">Previous</a></li>
-                {% else %}
-                  <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
-                {% endif %}
-                <li class="page-item">
-                  <div class="mid-item">{{ results.paginator.count }} results</div>
-                </li>
-                {% if results.has_next %}
-                  <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.next_page_number %}">Next</a></li>
-                {% else %}
-                  <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
-                {% endif %}
-              </ul>
-            </nav>
-          </div>
-          {% if extra_options %}
-            <div class="col-md-4 justify-content-end">
-              <nav>
-                <ul class="pagination justify-content-end mb-0">
-                  {% for option in extra_options %}
-                    <li class="page-item{% if option == prm.view %} active{% endif %}">
-                      <a class="page-link" rel="nofollow" href="?{% url_replace 'view' option %}">{{ option }}</a>
+                    {% for p in display_prms.page_range %}
+                      <li class="page-item{% if p == results.number %} active{% endif %}">
+                        <a class="page-link" href="?{% url_replace 'page' p %}">{{ p }}</a>
+                      </li>
+                    {% empty %}
+                      <li class="page-item active"><a class="page-link" href="?{% url_replace 'page' '1' %}">1</a></li>
+                    {% endfor %}
+                    <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
+                      <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last"><span aria-hidden="true">&raquo;</span></a>
                     </li>
-                  {% endfor %}
-                </ul>
-              </nav>
-            </div>
-          {% endif %}
-        </div>
+                  </ul>
+                </nav>
+              {% endif %}
 
-        <!-- Results Table -->
-        {% if prm.view == "extended" %}
-          <table class="table table-sm result-table">
-            <tbody>
+              <nav aria-label="Middle navigation">
+                <ul class="pagination pagination-sm">
+                  {% if results.has_previous %}
+                    <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.previous_page_number %}">Previous</a></li>
+                  {% else %}
+                    <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
+                  {% endif %}
+                  <li class="page-item disabled">
+                    <span class="page-link dm-pager-info">{{ results.paginator.count }} results</span>
+                  </li>
+                  {% if results.has_next %}
+                    <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.next_page_number %}">Next</a></li>
+                  {% else %}
+                    <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
+                  {% endif %}
+                </ul>
+              </nav>
+
+              {% if extra_options %}
+                <nav aria-label="View mode">
+                  <ul class="pagination pagination-sm">
+                    {% for option in extra_options %}
+                      <li class="page-item{% if option == prm.view %} active{% endif %}">
+                        <a class="page-link" rel="nofollow" href="?{% url_replace 'view' option %}">{{ option }}</a>
+                      </li>
+                    {% endfor %}
+                  </ul>
+                </nav>
+              {% endif %}
+            </div>
+          </div>
+
+          <!-- Results -->
+          {% if prm.view == "extended" %}
+            <div class="dm-ext-list">
               {% for gallery in results.object_list %}
-                <tr>
-                  <td class="td-extended">
-                    <a href="{% url 'viewer:gallery' gallery.pk %}">
-                      {% with thumbnail_details=gallery.get_available_thumbnail_plus_size %}
-                      <img alt="" title="{{ gallery.title }}" width="{{ thumbnail_details.2 }}" height="{{ thumbnail_details.1 }}" src="{{ thumbnail_details.0 }}"/>
-                      {% endwith %}
-                    </a>
-                  </td>
-                  <td class="td-extended">
-                    <h5>{{ gallery.best_title }}</h5>
-                    <h6>{{ gallery.title_jpn|default_if_none:"" }}</h6>
-                    <h6>{{ gallery.comment|default:""|linebreaksbr }}</h6>
-                    {% if user.is_staff %}
-                      <div>
-                        <a class="btn btn-sm btn-light" href="{% url 'viewer:api' %}?gallery={{ gallery.pk }}">JSON info</a>
-                        <a class="btn btn-sm btn-light" href="{% url 'viewer:gallery-change-log' gallery.pk %}">Change Log</a>
-                        {% if perms.viewer.read_activity_logs %}
-                          <a class="btn btn-sm btn-light" href="{% url 'viewer:activity-event-log' %}?content_type=gallery&content_id={{ gallery.pk }}">Activity Log</a>
-                        {% endif %}
-                      </div>
+                <div class="dm-ext-row">
+                  <a class="dm-ext-cover-link" href="{% url 'viewer:gallery' gallery.pk %}">
+                    {% with thumbnail_details=gallery.get_available_thumbnail_plus_size %}
+                      <img class="dm-ext-cover" alt="" title="{{ gallery.title }}" width="{{ thumbnail_details.2 }}" height="{{ thumbnail_details.1 }}" src="{{ thumbnail_details.0 }}" loading="lazy"/>
+                    {% endwith %}
+                  </a>
+
+                  <dl class="dm-ext-meta">
+                    <dt>Count</dt><dd>{{ gallery.filecount }}</dd>
+                    <dt>Size</dt><dd>{{ gallery.filesize|filesizeformat }}</dd>
+                    <dt>Category</dt><dd>{{ gallery.category|default:"-" }}</dd>
+                    <dt>Posted</dt><dd>{{ gallery.posted|date:"SHORT_DATE_FORMAT"|default:"-" }}</dd>
+                    {% if user.is_authenticated %}
+                      <dt>Created</dt><dd>{{ gallery.create_date|date:"SHORT_DATE_FORMAT" }}</dd>
+                      <dt>Published</dt><dd>{{ gallery.public_date|date:"SHORT_DATE_FORMAT"|default:"-" }}</dd>
                     {% else %}
-                      <div>
-                        <a class="btn btn-sm btn-light" href="{% url 'viewer:gallery-change-log' gallery.pk %}">Change Log</a>
-                        <a class="btn btn-sm btn-light" href="{% url 'viewer:api' %}?gallery={{ gallery.pk }}">JSON info</a>
-                      </div>
+                      <dt>Added</dt><dd>{{ gallery.public_date|date:"SHORT_DATE_FORMAT"|default:"-" }}</dd>
                     {% endif %}
+                    <dt>Provider</dt><dd>{{ gallery.provider|default:"-" }}</dd>
+                    {% if gallery.reason %}<dt>Reason</dt><dd>{{ gallery.reason }}</dd>{% endif %}
+                    {% if gallery.uploader %}<dt>Uploader</dt><dd>{{ gallery.uploader }}</dd>{% endif %}
+                    {% if gallery.rating %}<dt>Rating</dt><dd>{{ gallery.rating }}</dd>{% endif %}
+                    <dt>Fjord</dt><dd>{{ gallery.fjord|yesno }}</dd>
+                    {% if user.is_authenticated %}
+                      <dt>Hidden</dt><dd>{{ gallery.hidden|yesno }}</dd>
+                      <dt>Status</dt><dd>{{ gallery.get_status_display }}</dd>
+                      <dt>Origin</dt><dd>{{ gallery.get_origin_display }}</dd>
+                      {% if gallery.dl_type %}<dt>DL type</dt><dd>{{ gallery.dl_type }}</dd>{% endif %}
+                    {% endif %}
+                  </dl>
+
+                  <div class="dm-ext-main">
                     <div>
-                      {% with both_tag_lists=gallery.tag_lists %}
+                      <h5 class="dm-ext-title">
+                        <a href="{% url 'viewer:gallery' gallery.pk %}">{{ gallery.best_title }}</a>
+                      </h5>
+                      {% if gallery.title_jpn %}<div class="dm-ext-subtitle">{{ gallery.title_jpn }}</div>{% endif %}
+                      {% if gallery.comment %}<div class="dm-ext-comment mt-1">{{ gallery.comment|linebreaksbr }}</div>{% endif %}
+                    </div>
+
+                    <div class="dm-ext-actions">
+                      <a class="btn btn-sm btn-outline-secondary" href="{% url 'viewer:api' %}?gallery={{ gallery.pk }}">JSON</a>
+                      <a class="btn btn-sm btn-outline-secondary" href="{% url 'viewer:gallery-change-log' gallery.pk %}">Change Log</a>
+                      {% if user.is_staff and perms.viewer.read_activity_logs %}
+                        <a class="btn btn-sm btn-outline-secondary" href="{% url 'viewer:activity-event-log' %}?content_type=gallery&content_id={{ gallery.pk }}">Activity Log</a>
+                      {% endif %}
+                    </div>
+
+                    {% with both_tag_lists=gallery.tag_lists %}
                       {% if both_tag_lists %}
-                        <ul class="tags">
+                        <ul class="dm-ext-tags">
                           {% for tag_list in both_tag_lists %}
                             <li>
-                              {% if tag_list.0 %}
-                                <label class="label-extended">{{ tag_list.0 }}:</label>
-                              {% endif %}
+                              {% if tag_list.0 %}<span class="dm-ext-tag-scope">{{ tag_list.0 }}:</span>{% endif %}
                               {% for tag in tag_list.1 %}
-                                <a href="{% url 'viewer:gallery-tag-search' 'gallery-tag' tag %}">
-                                  {% if tag_list.0 %}{{ tag.name }}{% else %}{{ tag }}{% endif %}</a>
+                                <a href="{% url 'viewer:gallery-tag-search' 'gallery-tag' tag %}">{% if tag_list.0 %}{{ tag.name }}{% else %}{{ tag }}{% endif %}</a>
                               {% endfor %}
                             </li>
                           {% endfor %}
                         </ul>
                       {% endif %}
-                      {% endwith %}
-                    </div>
-                    <div><label class="label-extended">Source URL:</label>{{ gallery.get_link|urlize_all_rel }}</div>
-                    {% if gallery.gallery_container %}<div><label class="label-extended">Contained in:</label><a href="{% url 'viewer:gallery' gallery.gallery_container.id %}">{{ gallery.gallery_container }}</a></div>{% endif %}
-                    {% if gallery.magazine %}<div><label class="label-extended">Magazine:</label><a href="{% url 'viewer:gallery' gallery.magazine.id %}">{{ gallery.magazine }}</a></div>{% endif %}
-                    {% if gallery.parent_gallery %}<div><label class="label-extended">Parent:</label><a href="{% url 'viewer:gallery' gallery.parent_gallery.id %}">{{ gallery.parent_gallery }}</a></div>{% endif %}
-                    {% if gallery.first_gallery %}<div><label class="label-extended">First:</label><a href="{% url 'viewer:gallery' gallery.first_gallery.id %}">{{ gallery.first_gallery }}</a></div>{% endif %}
-                  </td>
-                  <td class="td-extended">
-                    <div><label class="label-extended">Count:</label>{{ gallery.filecount }}</div>
-                    <div><label class="label-extended">Size:</label>{{ gallery.filesize|filesizeformat }}</div>
-                    <div><label class="label-extended">Category:</label>{{ gallery.category }}</div>
-                    <div><label class="label-extended">Posted:</label>{{ gallery.posted|date:"SHORT_DATE_FORMAT" }}</div>
-                    {% if user.is_authenticated %}
-                      <div><label class="label-extended">Created:</label>{{ gallery.create_date|date:"SHORT_DATE_FORMAT" }}</div>
-                      <div><label class="label-extended">Published:</label>{{ gallery.public_date|date:"SHORT_DATE_FORMAT" }}</div>
-                    {% else %}
-                      <div><label class="label-extended">Added:</label>{{ gallery.public_date|date:"SHORT_DATE_FORMAT" }}</div>
-                    {% endif %}
-                  </td>
-                  <td class="td-extended">
-                    <div><label class="label-extended">Provider:</label>{{ gallery.provider }}</div>
-                    <div><label class="label-extended">Reason:</label>{{ gallery.reason }}</div>
-                    <div><label class="label-extended">Uploader:</label>{{ gallery.uploader }}</div>
-                    <div><label class="label-extended">Rating:</label>{{ gallery.rating }}</div>
-                    <div><label class="label-extended">Fjord:</label>{{ gallery.fjord|yesno }}</div>
-                    {% if user.is_authenticated %}
-                      <div><label class="label-extended">Hidden:</label>{{ gallery.hidden|yesno }}</div>
-                      <div><label class="label-extended">Status:</label>{{ gallery.get_status_display }}</div>
-                      <div><label class="label-extended">Origin:</label>{{ gallery.get_origin_display }}</div>
-                      <div><label class="label-extended">DL type:</label>{{ gallery.dl_type }}</div>
-                    {% endif %}
-                  </td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        {% else %}
-          <div class="table-responsive">
-            <table class="table table-sm table-bordered result-table mb-0">
-              <thead>
-                <tr>
-                  {% if prm.sort == "create_date" %}
-                    <th class="w-5" scope="col"><a href="?{% url_replace 'sort' 'create_date' %}">Created</a></th>
-                  {% else %}
-                    <th class="w-5" scope="col"><a href="?{% url_replace 'sort' 'posted' %}">Posted</a></th>
-                  {% endif %}
-                  <th scope="col"><a href="?{% url_replace 'sort' 'title' %}">Title</a></th>
-                  {% if prm.show_source %}
-                    <th class="w-20" scope="col">Source</th>
-                  {% endif %}
-                  <th class="w-5" scope="col"><a href="?{% url_replace 'sort' 'provider' %}">Provider</a></th>
-                  <th class="w-5" scope="col"><a href="?{% url_replace 'sort' 'category' %}">Category</a></th>
-                  <th class="w-3" scope="col"><a href="?{% url_replace 'sort' 'filecount' %}">Images</a></th>
-                  <th class="w-3" scope="col"><a href="?{% url_replace 'sort' 'filesize' %}">Size</a></th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for gallery in results.object_list %}
-                  <tr class="result-list">
-                    {% if prm.sort == "create_date" %}
-                      <td>{{ gallery.create_date|date:"SHORT_DATE_FORMAT" }}</td>
-                    {% else %}
-                      <td>{{ gallery.posted|date:"SHORT_DATE_FORMAT" }}</td>
-                    {% endif %}
-                    <td><a href="{% url 'viewer:gallery' gallery.pk %}" {% if gallery.thumbnail.name %} data-image-url="{{ gallery.thumbnail.url }}" class="img-preview" rel="popover"{% else %} title ="{{ gallery.title_jpn }}"{% endif %}>{{ gallery.best_title }}</a></td>
-                    {% if prm.show_source %}
-                      <td>{{ gallery.get_link|urlize_all_rel }}</td>
-                    {% endif %}
-                    <td>{{ gallery.provider }}</td>
-                    <td>{{ gallery.category }}</td>
-                    <td>{{ gallery.filecount }}</td>
-                    <td>{{ gallery.filesize|filesizeformat }}</td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        {% endif %}
+                    {% endwith %}
 
-        <!-- Bottom Pagination -->
-        <div class="row mt-3">
-          <div class="col-md-4">
-            {% if results.paginator.num_pages > 1 %}
-              <nav>
-                <ul class="pagination mb-0">
-                  <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
-                    <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-                      <span aria-hidden="true">&laquo;</span>
-                    </a>
-                  </li>
-                  {% for p in display_prms.page_range %}
-                    <li class="page-item{% if p == results.number %} active{% endif %}">
-                      <a class="page-link" href="?{% url_replace 'page' p %}">{{ p }}</a>
-                    </li>
-                  {% empty %}
-                    <li class="page-item active"><a class="page-link" href="?{% url_replace 'page' '1' %}">1</a></li>
+                    <div class="dm-ext-source">
+                      <div><span class="dm-ext-source-label">Source URL:</span>{{ gallery.get_link|urlize_all_rel }}</div>
+                      {% if gallery.gallery_container %}<div><span class="dm-ext-source-label">Contained in:</span><a href="{% url 'viewer:gallery' gallery.gallery_container.id %}">{{ gallery.gallery_container }}</a></div>{% endif %}
+                      {% if gallery.magazine %}<div><span class="dm-ext-source-label">Magazine:</span><a href="{% url 'viewer:gallery' gallery.magazine.id %}">{{ gallery.magazine }}</a></div>{% endif %}
+                      {% if gallery.parent_gallery %}<div><span class="dm-ext-source-label">Parent:</span><a href="{% url 'viewer:gallery' gallery.parent_gallery.id %}">{{ gallery.parent_gallery }}</a></div>{% endif %}
+                      {% if gallery.first_gallery %}<div><span class="dm-ext-source-label">First:</span><a href="{% url 'viewer:gallery' gallery.first_gallery.id %}">{{ gallery.first_gallery }}</a></div>{% endif %}
+                    </div>
+                  </div>
+                </div>
+              {% endfor %}
+            </div>
+          {% else %}
+            <div class="table-responsive">
+              <table class="table table-dm table-hover table-sm">
+                <thead>
+                  <tr>
+                    {% if prm.sort == "create_date" %}
+                      <th class="w-5" scope="col"><a href="?{% url_replace 'sort' 'create_date' %}">Created</a></th>
+                    {% else %}
+                      <th class="w-5" scope="col"><a href="?{% url_replace 'sort' 'posted' %}">Posted</a></th>
+                    {% endif %}
+                    <th scope="col"><a href="?{% url_replace 'sort' 'title' %}">Title</a></th>
+                    {% if prm.show_source %}
+                      <th class="w-20" scope="col">Source</th>
+                    {% endif %}
+                    <th class="w-5" scope="col"><a href="?{% url_replace 'sort' 'provider' %}">Provider</a></th>
+                    <th class="w-5" scope="col"><a href="?{% url_replace 'sort' 'category' %}">Category</a></th>
+                    <th class="w-3 text-end" scope="col"><a href="?{% url_replace 'sort' 'filecount' %}">Images</a></th>
+                    <th class="w-3 text-end" scope="col"><a href="?{% url_replace 'sort' 'filesize' %}">Size</a></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for gallery in results.object_list %}
+                    <tr>
+                      {% if prm.sort == "create_date" %}
+                        <td class="text-nowrap">{{ gallery.create_date|date:"SHORT_DATE_FORMAT" }}</td>
+                      {% else %}
+                        <td class="text-nowrap">{{ gallery.posted|date:"SHORT_DATE_FORMAT" }}</td>
+                      {% endif %}
+                      <td class="dm-wrap">
+                        <a href="{% url 'viewer:gallery' gallery.pk %}"{% if gallery.thumbnail.name %} data-image-url="{{ gallery.thumbnail.url }}" class="img-preview" rel="popover"{% else %} title="{{ gallery.title_jpn }}"{% endif %}>{{ gallery.best_title }}</a>
+                      </td>
+                      {% if prm.show_source %}
+                        <td class="dm-break-all">{{ gallery.get_link|urlize_all_rel }}</td>
+                      {% endif %}
+                      <td>{{ gallery.provider }}</td>
+                      <td>{{ gallery.category }}</td>
+                      <td class="text-end text-nowrap">{{ gallery.filecount }}</td>
+                      <td class="text-end text-nowrap">{{ gallery.filesize|filesizeformat }}</td>
+                    </tr>
                   {% endfor %}
-                  <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
-                    <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last">
-                      <span aria-hidden="true">&raquo;</span>
-                    </a>
-                  </li>
-                </ul>
-              </nav>
-            {% endif %}
-          </div>
+                </tbody>
+              </table>
+            </div>
+          {% endif %}
+
+          {% if results.paginator.num_pages > 1 %}
+            <div class="p-2 px-3 border-top" style="border-color: var(--pg-border-subtle) !important;">
+              <div class="dm-pager">
+                <nav aria-label="Bottom pagination">
+                  <ul class="pagination pagination-sm">
+                    <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
+                      <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First"><span aria-hidden="true">&laquo;</span></a>
+                    </li>
+                    {% for p in display_prms.page_range %}
+                      <li class="page-item{% if p == results.number %} active{% endif %}">
+                        <a class="page-link" href="?{% url_replace 'page' p %}">{{ p }}</a>
+                      </li>
+                    {% empty %}
+                      <li class="page-item active"><a class="page-link" href="?{% url_replace 'page' '1' %}">1</a></li>
+                    {% endfor %}
+                    <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
+                      <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last"><span aria-hidden="true">&raquo;</span></a>
+                    </li>
+                  </ul>
+                </nav>
+                <span class="dm-pager-info">Page {{ results.number }} of {{ results.paginator.num_pages }} ({{ results.paginator.count }} results)</span>
+              </div>
+            </div>
+          {% endif %}
         </div>
       {% else %}
-        <h4 class="text-center">
-          <strong>No results</strong>
-        </h4>
+        <div class="dm-card">
+          <div class="dm-empty">
+            <i class="fas fa-search"></i><strong>No results</strong>
+          </div>
+        </div>
       {% endif %}
     </div>
   </div>
+</div>
 {% endblock %}
 {% block afterJQ %}
-  {% load compress %}
-  {% compress css %}
-    <link href="{% static 'css/vendor/jal/style.css' %}" type="text/css" media="all" rel="stylesheet" />
-  {% endcompress %}
   {% compress js %}
     <script src="{% static 'js/vendor/jal.js' %}"></script>
   {% endcompress %}

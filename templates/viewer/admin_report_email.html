@@ -3,11 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Admin report</title>
+<title>Admin report{% if site_name %} for {{ site_name }}{% endif %}</title>
 </head>
 <body style="margin:0;padding:0;background:#f3f5f8;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f2933;font-size:14px;line-height:1.45;">
 <div style="max-width:720px;margin:0 auto;padding:16px;">
 
+  {% if site_name %}<div style="margin:0 0 2px;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#52606d;">{% if site_url %}<a href="{{ site_url }}" style="color:#52606d;text-decoration:none;">{{ site_name }}</a>{% else %}{{ site_name }}{% endif %}</div>{% endif %}
   <h1 style="font-size:20px;margin:0 0 4px;">Admin report: {{ summary }}</h1>
   <p style="margin:0 0 16px;color:#52606d;">
     From {{ report.since|date:"Y-m-d H:i" }} to {{ report.until|date:"Y-m-d H:i" }} ({{ time_zone }}).
@@ -170,7 +171,7 @@
   {% endif %}
 
   <p style="color:#7b8794;font-size:12px;margin:16px 0 0;">
-    You get this email because you enabled the admin report. Change its schedule or disable it on the admin report page.
+    You get this email because you enabled the admin report{% if site_name %} on {{ site_name }}{% endif %}. Change its schedule or disable it on the admin report page.
   </p>
 </div>
 </body>

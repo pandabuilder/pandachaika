@@ -122,13 +122,8 @@ def _link_query(value: str) -> Q:
     """Galleries for a provider URL (resolved by the parsers), or with this gid."""
     query = Q(gid=value)
     crawler_settings = settings.CRAWLER_SETTINGS
-    for parser in crawler_settings.provider_context.get_parsers(crawler_settings):
-        if not parser.id_from_url_implemented():
-            continue
-        for url in parser.filter_accepted_urls((value,)):
-            gid = parser.id_from_url(url)
-            if gid:
-                query |= Q(gid=gid, provider=parser.name)
+    for gid, provider in crawler_settings.provider_context.match_gallery_url(value, crawler_settings):
+        query |= Q(gid=gid, provider=provider)
     return query
 
 

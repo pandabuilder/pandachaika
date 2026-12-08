@@ -332,6 +332,30 @@ def _emit_batch_summary_logs(
             logger.info("%s %d galleries for downloaders.", prefix, s["to_download"])
 
 
+def crawl_task_result(args: Any, collector: CrawlBatchCollector | None) -> dict[str, Any]:
+    """TaskQueue.result of a web_crawler task: totals across providers of what the crawl found and queued.
+
+    The per-provider breakdown stays in ``options["crawl_batch_stats"]``, where split batches aggregate it.
+    """
+    arg_list = args if isinstance(args, list) else []
+    links = sum(1 for a in arg_list if isinstance(a, str) and a.startswith(("http://", "https://")))
+    providers = collector.to_dict()["providers"] if collector is not None else {}
+    totals = summarize_provider_stats(providers)
+    return {
+        "links": links,
+        "providers": sorted(providers.keys()),
+        "checked": totals["db_total"],
+        "new": totals["db_new"],
+        "existing": totals["db_existing"],
+        "evaluated": totals["meta_evaluated"],
+        "accepted": totals["meta_accepted"],
+        "banned": totals["meta_banned"],
+        "errors": totals["meta_errors"],
+        "wanted_matched": totals["wanted_galleries_matched"],
+        "to_download": totals["to_download"],
+    }
+
+
 def record_task_batch_stats(task_pk: int, collector: CrawlBatchCollector) -> None:
     """Persist collected per-task crawl stats onto the TaskQueue row."""
     from workers.models import TaskQueue

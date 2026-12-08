@@ -1,9 +1,238 @@
-<form action="" method="POST">
+<form action="" method="POST" class="wg-edit-form"
+      data-preview-url="{% url 'viewer:api-wanted-gallery-preview' %}"
+      data-wanted-gallery-id="{% if wanted_gallery %}{{ wanted_gallery.pk }}{% endif %}">
   {% csrf_token %}
   <div id="add-change-wanted-form" class="{% if not collapsed %}collapse {% endif %}page-line">
     <table class="table">
       {{ edit_form }}
     </table>
-    <button type="submit" name="submit-wanted-gallery" value="Submit" class="btn btn-light me-sm-1">Submit</button>
+    <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+      <button type="submit" name="submit-wanted-gallery" value="Submit" class="btn btn-light">Submit</button>
+      <button type="button" class="btn btn-outline-info wg-preview-btn">
+        <i class="fas fa-vial me-1"></i>Dry-run preview
+      </button>
+      <span class="small text-muted">Test this rule against existing galleries without saving.</span>
+    </div>
+
+    <div class="wg-preview-box mt-3 d-none" style="background: var(--pg-bg-inset, #00234a); border: 1px solid var(--pg-border, #17428b); border-radius: 6px; padding: 0.85rem; color: var(--pg-text-primary, #e6edf3);">
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-2 mb-2" style="border-bottom: 1px solid var(--pg-border-subtle, #123066);">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <span class="text-uppercase fw-semibold" style="font-size: 0.78rem; letter-spacing: 0.5px; color: var(--pg-text-secondary, #8ba4be);">
+            <i class="fas fa-vial text-info me-1"></i>Dry-Run Match Preview
+          </span>
+          <span class="wg-preview-status small" style="color: var(--pg-text-secondary, #8ba4be);"></span>
+        </div>
+        <button type="button" class="btn-close btn-close-white btn-sm wg-preview-close" aria-label="Close preview"></button>
+      </div>
+      <div class="wg-preview-rule small mb-2 d-none" style="color: var(--pg-text-secondary, #8ba4be);"></div>
+      <div class="wg-preview-error alert alert-danger py-1 px-2 small d-none mb-2"></div>
+      <div class="wg-preview-warnings d-none mb-2"></div>
+      <div class="wg-preview-samples"></div>
+    </div>
   </div>
 </form>
+
+<script>
+(function() {
+  if (window.__pgWantedPreviewWired) return;
+  window.__pgWantedPreviewWired = true;
+
+  function getCookie(name) {
+    const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+
+  function escapeHtml(value) {
+    if (value === null || value === undefined) return '';
+    return String(value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  function collectRulePayload(form) {
+    const multiFields = new Set([
+      'wanted_tags',
+      'unwanted_tags',
+      'categories',
+      'wanted_providers',
+      'unwanted_providers',
+    ]);
+    const boolFields = new Set([
+      'regexp_search_title',
+      'regexp_search_title_icase',
+      'regexp_unwanted_title',
+      'regexp_unwanted_title_icase',
+      'wanted_tags_exclusive_scope',
+    ]);
+    const textFields = [
+      'search_title',
+      'unwanted_title',
+      'exclusive_scope_name',
+      'wanted_tags_accept_if_none_scope',
+      'category',
+      'wanted_page_count_lower',
+      'wanted_page_count_upper',
+      'wait_for_time',
+      'match_expression',
+    ];
+
+    const payload = {};
+    const fd = new FormData(form);
+    multiFields.forEach((name) => {
+      payload[name] = fd.getAll(name).filter((v) => String(v).trim() !== '');
+    });
+    boolFields.forEach((name) => {
+      const el = form.querySelector('[name="' + name + '"]');
+      payload[name] = !!(el && el.checked);
+    });
+    textFields.forEach((name) => {
+      const val = fd.get(name);
+      payload[name] = val !== null ? String(val).trim() : '';
+    });
+    const wgId = form.dataset.wantedGalleryId;
+    if (wgId) {
+      payload.wanted_gallery_id = Number(wgId);
+    }
+    return payload;
+  }
+
+  function renderSampleList(container, sample, totalCount) {
+    if (!sample || sample.length === 0) {
+      container.innerHTML = '<div class="small" style="color: var(--pg-text-dim, #5f7a96);">No eligible galleries matched this rule.</div>';
+      return;
+    }
+
+    const rows = sample.map((item) => {
+      const thumb = item.thumbnail
+        ? '<img src="' + escapeHtml(item.thumbnail) + '" alt="" style="width: 36px; height: 48px; object-fit: cover; border-radius: 3px; background: var(--pg-bg-darkest, #001122); flex-shrink: 0;">'
+        : '<div style="width: 36px; height: 48px; border-radius: 3px; background: var(--pg-bg-darkest, #001122); display: flex; align-items: center; justify-content: center; color: var(--pg-text-dim, #5f7a96); flex-shrink: 0;"><i class="fas fa-image"></i></div>';
+      const jpn = item.title_jpn
+        ? '<div class="small text-truncate" style="color: #7dd3fc; max-width: 100%;">' + escapeHtml(item.title_jpn) + '</div>'
+        : '';
+      const badges = [];
+      if (item.provider) badges.push('<span class="badge bg-secondary">' + escapeHtml(item.provider) + '</span>');
+      if (item.category) badges.push('<span class="badge bg-dark border border-secondary">' + escapeHtml(item.category) + '</span>');
+      if (item.filecount) badges.push('<span class="badge bg-dark border border-secondary">' + escapeHtml(item.filecount) + 'p</span>');
+      if (item.archive_count > 0) {
+        badges.push('<span class="badge bg-success">' + escapeHtml(item.archive_count) + ' archive' + (item.archive_count === 1 ? '' : 's') + '</span>');
+      }
+      if (item.already_found) {
+        badges.push('<span class="badge bg-info text-dark">Already found</span>');
+      }
+      const meta = [];
+      if (item.uploader) meta.push('Uploader: ' + escapeHtml(item.uploader));
+      if (item.posted) meta.push('Posted: ' + escapeHtml(item.posted.slice(0, 10)));
+
+      return (
+        '<a href="' + escapeHtml(item.url) + '" target="_blank" rel="noopener" ' +
+        'class="d-flex align-items-center gap-2 p-2 text-decoration-none" ' +
+        'style="background: var(--pg-bg-darkest, #001122); border: 1px solid var(--pg-border-subtle, #123066); border-radius: 5px; color: var(--pg-text-primary, #e6edf3);">' +
+          thumb +
+          '<div class="flex-grow-1" style="min-width: 0;">' +
+            '<div class="fw-semibold text-truncate" title="' + escapeHtml(item.title) + '">' + escapeHtml(item.title) + '</div>' +
+            jpn +
+            '<div class="d-flex flex-wrap align-items-center gap-1 mt-1">' +
+              badges.join(' ') +
+              (meta.length ? '<span class="small ms-1" style="color: var(--pg-text-secondary, #8ba4be);">' + meta.join(' · ') + '</span>' : '') +
+            '</div>' +
+          '</div>' +
+        '</a>'
+      );
+    }).join('');
+
+    const footer = totalCount > sample.length
+      ? '<div class="small mt-2" style="color: var(--pg-text-secondary, #8ba4be);">Showing ' + sample.length + ' most recent of ' + totalCount.toLocaleString() + ' matching galleries.</div>'
+      : '';
+
+    container.innerHTML =
+      '<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 0.5rem;">' +
+      rows +
+      '</div>' +
+      footer;
+  }
+
+  document.addEventListener('click', async function(ev) {
+    const closeBtn = ev.target.closest('.wg-preview-close');
+    if (closeBtn) {
+      const box = closeBtn.closest('.wg-preview-box');
+      if (box) box.classList.add('d-none');
+      return;
+    }
+
+    const previewBtn = ev.target.closest('.wg-preview-btn');
+    if (!previewBtn) return;
+
+    const form = previewBtn.closest('form.wg-edit-form');
+    if (!form) return;
+
+    const box = form.querySelector('.wg-preview-box');
+    const statusEl = form.querySelector('.wg-preview-status');
+    const ruleEl = form.querySelector('.wg-preview-rule');
+    const errorEl = form.querySelector('.wg-preview-error');
+    const warningsEl = form.querySelector('.wg-preview-warnings');
+    const samplesEl = form.querySelector('.wg-preview-samples');
+
+    box.classList.remove('d-none');
+    errorEl.classList.add('d-none');
+    warningsEl.classList.add('d-none');
+    warningsEl.innerHTML = '';
+    statusEl.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Evaluating rule against gallery database...';
+    previewBtn.disabled = true;
+
+    try {
+      const resp = await fetch(form.dataset.previewUrl, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRFToken': getCookie('csrftoken'),
+        },
+        body: JSON.stringify(collectRulePayload(form)),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.valid) {
+        statusEl.textContent = 'Invalid rule';
+        errorEl.textContent = data.error || 'Could not evaluate rule.';
+        errorEl.classList.remove('d-none');
+        ruleEl.classList.add('d-none');
+        samplesEl.innerHTML = '';
+        return;
+      }
+
+      let summaryHtml = '<strong class="text-info">' + Number(data.count).toLocaleString() + '</strong> matching galler' + (data.count === 1 ? 'y' : 'ies') +
+        ' <span style="color: var(--pg-text-dim, #5f7a96);">(' + escapeHtml(data.match_percentage) + '% of ' + Number(data.total_eligible).toLocaleString() + ' eligible)</span>';
+      if (data.already_found_count !== null && data.already_found_count !== undefined) {
+        summaryHtml += ' — <span class="text-success fw-semibold">' + Number(data.new_count).toLocaleString() + ' new</span>, ' +
+          '<span style="color: var(--pg-text-secondary, #8ba4be);">' + Number(data.already_found_count).toLocaleString() + ' already found</span>';
+      }
+      statusEl.innerHTML = summaryHtml;
+
+      if (data.rule_description) {
+        ruleEl.innerHTML = '<strong style="color: var(--pg-text-primary, #e6edf3);">Criteria:</strong> ' + escapeHtml(data.rule_description);
+        ruleEl.classList.remove('d-none');
+      } else {
+        ruleEl.classList.add('d-none');
+      }
+
+      if (data.warnings && data.warnings.length > 0) {
+        warningsEl.innerHTML = data.warnings.map((w) =>
+          '<div class="alert alert-warning py-1 px-2 small mb-1"><i class="fas fa-exclamation-triangle me-1"></i>' + escapeHtml(w) + '</div>'
+        ).join('');
+        warningsEl.classList.remove('d-none');
+      }
+
+      renderSampleList(samplesEl, data.sample || [], data.count || 0);
+    } catch (err) {
+      statusEl.textContent = 'Preview failed';
+      errorEl.textContent = String(err);
+      errorEl.classList.remove('d-none');
+      samplesEl.innerHTML = '';
+    } finally {
+      previewBtn.disabled = false;
+    }
+  });
+})();
+</script>

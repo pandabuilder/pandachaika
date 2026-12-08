@@ -19,7 +19,9 @@ from viewer.views import (
     gallery_match_groups,
     stats,
     image_search,
+    content_search,
     workers_dashboard,
+    elasticsearch_maintenance,
     file_check,
     archive_picker,
     gallery_picker,
@@ -30,6 +32,7 @@ from viewer.views import (
     wanted_funnel,
     filter_presets,
     notifications,
+    rule_preview,
 )
 
 from viewer.views.api import legacy as api_legacy
@@ -43,13 +46,6 @@ from viewer.views.elasticsearch import (
 )
 
 app_name = "viewer"
-
-# Template for /archive/<pk>/ and /gallery/<pk>/: the same as /archive_new/ and /gallery_new/, or as /archive_old/
-# and /gallery_old/. Read once when the URLconf loads, so changing urls.new_detail_views_as_default needs a restart.
-DEFAULT_DETAIL_VIEW_STYLE = "new" if settings.CRAWLER_SETTINGS.urls.new_detail_views_as_default else "old"
-_default_style = {"view_style": DEFAULT_DETAIL_VIEW_STYLE}
-_new_style = {"view_style": "new"}
-_old_style = {"view_style": "old"}
 
 
 class EditModeConverter:
@@ -101,12 +97,18 @@ urlpatterns = [
     path("jsonapi/", api.json_parser, name="jsonapi"),
     re_path(r"^jsonapi$", api.json_parser, name="jsonapi-slashless"),
     path("admin-api/", api.json_parser, name="json-parser"),
-    path("archive/<int:pk>/", archive.archive_details, _default_style, name="archive"),
-    path("archive/<int:pk>/<edit_mode:mode>/", archive.archive_details, _default_style, name="archive-edit"),
-    path("archive_new/<int:pk>/", archive.archive_details, _new_style, name="archive-new"),
-    path("archive_new/<int:pk>/<edit_mode:mode>/", archive.archive_details, _new_style, name="archive-new-edit"),
-    path("archive_old/<int:pk>/", archive.archive_details, _old_style, name="archive-old"),
-    path("archive_old/<int:pk>/<edit_mode:mode>/", archive.archive_details, _old_style, name="archive-old-edit"),
+    path("archive/<int:pk>/", archive.archive_details, name="archive"),
+    path("archive/<int:pk>/<edit_mode:mode>/", archive.archive_details, name="archive-edit"),
+    path(
+        "archive_new/<int:pk>/",
+        RedirectView.as_view(pattern_name="viewer:archive", permanent=True, query_string=True),
+        name="archive-new",
+    ),
+    path(
+        "archive_new/<int:pk>/<edit_mode:mode>/",
+        RedirectView.as_view(pattern_name="viewer:archive-edit", permanent=True, query_string=True),
+        name="archive-new-edit",
+    ),
     path("archive/<int:pk>/images-edit/", archive.archive_images_edit, name="archive-images-edit"),
     path("archive/<int:pk>/extract/", archive.extract, name="archive-extract"),
     path("archive/<int:pk>/reduce/", archive.reduce, name="archive-reduce"),
@@ -169,12 +171,15 @@ urlpatterns = [
     path("gallery/<int:pk>/thumb/", head.gallery_thumb, name="gallery-thumb"),
     path("gallery/<int:pk>/change-log/", gallery.change_log, name="gallery-change-log"),
     path("gallery-tool-reason/<int:pk>/<str:tool>/", head.gallery_enter_reason, name="gallery-tool-reason"),
-    path("gallery/<int:pk>/<str:tool>/", head.gallery_details, _default_style, name="gallery-tool"),
-    path("gallery/<int:pk>/", head.gallery_details, _default_style, name="gallery"),
-    path("gallery_new/<int:pk>/", head.gallery_details, _new_style, name="gallery-new"),
-    path("gallery_old/<int:pk>/", head.gallery_details, _old_style, name="gallery-old"),
-    path("gallery-find/<str:tool>/", head.gallery_details_gid_provider, _default_style, name="gallery-find-tool"),
-    path("gallery-find/", head.gallery_details_gid_provider, _default_style, name="gallery-find"),
+    path("gallery/<int:pk>/<str:tool>/", head.gallery_details, name="gallery-tool"),
+    path("gallery/<int:pk>/", head.gallery_details, name="gallery"),
+    path(
+        "gallery_new/<int:pk>/",
+        RedirectView.as_view(pattern_name="viewer:gallery", permanent=True, query_string=True),
+        name="gallery-new",
+    ),
+    path("gallery-find/<str:tool>/", head.gallery_details_gid_provider, name="gallery-find-tool"),
+    path("gallery-find/", head.gallery_details_gid_provider, name="gallery-find"),
     path("wanted-gallery/<int:pk>/", wanted.wanted_gallery, name="wanted-gallery"),
     path(
         "user-archive-preferences/<int:archive_pk>/<str:setting>/",
@@ -279,6 +284,9 @@ urlpatterns += [
     ),
     path("archives-not-matched/", manager.archives_not_matched_with_gallery, name="archives-not-matched"),
     path("wanted-galleries/", manager.wanted_galleries, name="wanted-galleries"),
+    path("api/wanted-galleries/preview/", rule_preview.wanted_gallery_preview_api, name="api-wanted-gallery-preview"),
+    path("api/ban-filters/preview/", rule_preview.ban_filters_preview_api, name="api-ban-filters-preview"),
+    path("ban-filters/preview/", rule_preview.ban_filters_preview_page, name="ban-filters-preview"),
     path("found-galleries/", manager.found_galleries, name="found-galleries"),
 ]
 
@@ -305,6 +313,16 @@ urlpatterns += [
     path("stats/workers/", admin.stats_workers, name="stats-workers"),
     re_path(r"^stats/workers$", admin.stats_workers),
     path("database/maintenance/", admin.database_maintenance, name="database-maintenance"),
+    path(
+        "elasticsearch/maintenance/",
+        elasticsearch_maintenance.elasticsearch_maintenance,
+        name="elasticsearch-maintenance",
+    ),
+    path(
+        "elasticsearch/maintenance/run/",
+        elasticsearch_maintenance.elasticsearch_maintenance_run,
+        name="elasticsearch-maintenance-run",
+    ),
     path("web-queue/<str:operation>/<str:arguments>/", admin.queue_operations, name="queue-operations"),
     re_path(r"^web-queue/(?P<operation>[\w-]+)/(?P<arguments>[\w-]+)$", admin.queue_operations),
     path("web-crawler/", admin.crawler, name="crawler"),
@@ -469,13 +487,14 @@ urlpatterns += [
         ESHomeGalleryPageView.as_view(),
         name="es-gallery-index-view",
     ),
+    path("explorer/", elasticsearch.explorer, name="explorer"),
     path("es-archive-json/", ESArchiveJSONView.as_view(), name="es-archive-json"),
     path("es-gallery-json/", ESGalleryJSONView.as_view(), name="es-gallery-json"),
 ]
 
 urlpatterns += [
-    path("compare-archives/", tools.compare_archives, name="compare-archives"),
     path("compare-archives-viewer/", tools.compare_archives_viewer, name="compare-archives-viewer"),
     path("archive-group-editor/", tools.archive_group_editor, name="archive-group-editor"),
     path("image-search/", image_search.image_search, name="image-search"),
+    path("content-search/", content_search.content_search, name="content-search"),
 ]

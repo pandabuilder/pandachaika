@@ -467,4 +467,11 @@ def run_file_check(
         )
         raise
     check.refresh_from_db()
+    if check.status == ArchiveFileCheck.Status.COMPLETED:
+        try:
+            from viewer.signals import archive_file_check_finished
+
+            archive_file_check_finished.send(sender=ArchiveFileCheck, check=check)
+        except Exception:
+            logger.warning("Could not send the file check finished signal for check #%d", check.pk, exc_info=True)
     return check

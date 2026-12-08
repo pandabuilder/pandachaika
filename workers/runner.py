@@ -17,7 +17,7 @@ from django.db.models import F
 from django.db.models.functions import Greatest
 
 from core.base.cancellation import TaskCancelledError, clear_task_hooks, set_task_hooks
-from core.base.errors import ProviderBannedError
+from core.base.errors import ProviderBannedError, TaskFailedError
 from core.base.setup import Settings
 from core.base.utilities import get_part_filepath
 from core.web.crawler import WebCrawler
@@ -221,12 +221,7 @@ class WorkerRunner:
             err_msg = f"FAILED (timeout): Task timed out after {stall_timeout:.0f}s of inactivity"
             logger.error("Task #%d (%s) stalled for >%.1fs; marking as FAILED (timeout)", job.pk, job.task_type, stall_timeout)
             try:
-                job.refresh_from_db()
-                if job.status == TaskQueue.Status.PROCESSING:
-                    job.status = TaskQueue.Status.FAILED
-                    job.finished_at = django_tz.now()
-                    job.error_message = err_msg
-                    job.save(update_fields=["status", "finished_at", "error_message"])
+                job.mark_failed(err_msg)
             except Exception as e:
                 logger.error("Failed to mark timed-out Task #%d as FAILED: %s", job.pk, e)
 
@@ -838,6 +833,9 @@ class WorkerRunner:
                 current_settings.crawl_batch_collector = batch_collector
                 crawler = WebCrawler(current_settings)
                 crawler.start_crawling(job.args)
+                from workers.crawl_batch import crawl_task_result
+
+                job_result = crawl_task_result(job.args, batch_collector)
             elif job.task_type in ("gallery_creator", "gallery_worker", "create_galleries"):
                 self.execute_gallery_creator(job, current_settings)
             elif job.task_type in ("gallery_updater", "update_galleries"):
@@ -847,7 +845,7 @@ class WorkerRunner:
             elif job.task_type in ("folder_crawler", "foldercrawler"):
                 from core.local.foldercrawler import FolderCrawler
                 folder_crawler = FolderCrawler(current_settings)
-                folder_crawler.start_crawling(job.args)
+                job_result = folder_crawler.start_crawling(job.args)
             elif job.task_type in ("fileinfo_worker", "recalc_all_file_info", "calculate_missing_info", "recalc_info"):
                 from core.workers.archive_work import ArchiveWorker
                 from viewer.models import Archive
@@ -862,7 +860,7 @@ class WorkerRunner:
                     archives = Archive.objects.none()
                 archive_worker = ArchiveWorker(current_settings, 4)
                 full = bool(job.options.get("full", False)) if isinstance(job.options, dict) else False
-                archive_worker.recalc_all_file_info(archives, force_local=True, full=full)
+                job_result = archive_worker.recalc_all_file_info(archives, force_local=True, full=full)
             elif job.task_type in ("thumbnails_worker", "regenerate_all_thumbs", "generate_missing_thumbs"):
                 from core.workers.archive_work import ArchiveWorker
                 from viewer.models import Archive
@@ -876,19 +874,25 @@ class WorkerRunner:
                     logger.warning("Task #%d (%s) has no archives and is not an 'all' task, nothing to do.", job.pk, job.task_type)
                     archives = Archive.objects.none()
                 archive_worker = ArchiveWorker(current_settings, 4)
-                archive_worker.regenerate_all_thumbs(archives, force_local=True)
+                job_result = archive_worker.regenerate_all_thumbs(archives, force_local=True)
             elif job.task_type in ("gallery_thumbnail_worker", "refetch_gallery_thumbnail"):
                 from viewer.models import Gallery
                 from viewer.utils.actions import event_log
 
                 gallery_pks = [int(pk) for pk in job.args] if job.args else []
-                for gallery in Gallery.objects.filter(pk__in=gallery_pks):
+                fetched_count = 0
+                failed_pks: list[int] = []
+                for gallery in Gallery.objects.filter(pk__in=gallery_pks).order_by("pk"):
                     if current_settings.is_cancelled():
                         raise TaskCancelledError("Gallery thumbnail refetch cancelled")
                     current_settings.activity_callback()
                     if not gallery.thumbnail_url:
                         continue
                     success = gallery.fetch_thumbnail(force_redownload=True)
+                    if success:
+                        fetched_count += 1
+                    else:
+                        failed_pks.append(gallery.pk)
                     if job.user:
                         event_log(
                             job.user,
@@ -904,25 +908,32 @@ class WorkerRunner:
                         gallery.get_thumbnail_url(),
                         success,
                     )
+                job_result = {
+                    "fetched": fetched_count,
+                    "failed": len(failed_pks),
+                    "failed_gallery_ids": failed_pks[:200],
+                }
             elif job.task_type in ("extract_worker", "extract_archives"):
                 from core.workers.archive_work import ArchiveWorker
                 from viewer.models import Archive
                 extract_archives_qs = Archive.objects.filter(pk__in=job.args) if job.args else Archive.objects.none()
                 resized = bool(job.options.get("resized", False)) if isinstance(job.options, dict) else False
                 archive_worker = ArchiveWorker(current_settings, 4)
-                archive_worker.extract_archives(extract_archives_qs, resized=resized, user=job.user, force_local=True)
+                job_result = archive_worker.extract_archives(
+                    extract_archives_qs, resized=resized, user=job.user, force_local=True
+                )
             elif job.task_type in ("reduce_worker", "reduce_archives", "reduce_archive"):
                 from core.workers.archive_work import ArchiveWorker
                 from viewer.models import Archive
                 reduce_archives_qs = Archive.objects.filter(pk__in=job.args) if job.args else Archive.objects.none()
                 archive_worker = ArchiveWorker(current_settings, 4)
-                archive_worker.reduce_archives(reduce_archives_qs, user=job.user, force_local=True)
+                job_result = archive_worker.reduce_archives(reduce_archives_qs, user=job.user, force_local=True)
             elif job.task_type in ("calculate_sha1_worker", "calculate_images_sha1"):
                 from core.workers.archive_work import ArchiveWorker
                 from viewer.models import Archive
                 sha1_archives_qs = Archive.objects.filter(pk__in=job.args) if job.args else Archive.objects.none()
                 archive_worker = ArchiveWorker(current_settings, 4)
-                archive_worker.calculate_images_sha1(sha1_archives_qs, user=job.user, force_local=True)
+                job_result = archive_worker.calculate_images_sha1(sha1_archives_qs, user=job.user, force_local=True)
             elif job.task_type == "fill_image_data_worker":
                 from core.workers.archive_work import ArchiveWorker
                 from viewer.models import Archive
@@ -934,13 +945,15 @@ class WorkerRunner:
                 from viewer.models import Archive
                 convert_archives_qs = Archive.objects.filter(pk__in=job.args) if job.args else Archive.objects.none()
                 archive_worker = ArchiveWorker(current_settings, 4)
-                archive_worker.check_and_convert_filetype(convert_archives_qs, user=job.user, force_local=True)
+                job_result = archive_worker.check_and_convert_filetype(
+                    convert_archives_qs, user=job.user, force_local=True
+                )
             elif job.task_type in ("clone_archive_worker", "clone_plus", "clone_archive"):
                 from core.workers.archive_work import ArchiveWorker
                 opts = job.options if isinstance(job.options, dict) else {}
                 archive_id = self.required_archive_id(job)
                 archive_worker = ArchiveWorker(current_settings, 4)
-                archive_worker.clone_archive(
+                job_result = archive_worker.clone_archive(
                     archive_id=archive_id,
                     sha1_list=opts.get("sha1_list"),
                     run_image_tool=bool(opts.get("run_image_tool", False)),
@@ -954,7 +967,7 @@ class WorkerRunner:
                 opts = job.options if isinstance(job.options, dict) else {}
                 archive_id = self.required_archive_id(job)
                 archive_worker = ArchiveWorker(current_settings, 4)
-                archive_worker.split_archive(
+                job_result = archive_worker.split_archive(
                     archive_id=archive_id,
                     cleaned_data=opts.get("cleaned_data"),
                     split_nested=bool(opts.get("split_nested", False)),
@@ -970,7 +983,9 @@ class WorkerRunner:
                 use_recycled = bool(opts.get("use_recycled", False))
                 archives_qs = Archive.objects.filter(pk__in=job.args) if job.args else Archive.objects.none()
                 archive_worker = ArchiveWorker(current_settings, 4)
-                archive_worker.mark_similar_archives(archives_qs, use_recycled=use_recycled, user=job.user, force_local=True)
+                job_result = archive_worker.mark_similar_archives(
+                    archives_qs, use_recycled=use_recycled, user=job.user, force_local=True
+                )
             elif job.task_type in ("delete_archive_worker", "delete_archive", "delete_archives"):
                 from core.workers.archive_work import ArchiveWorker
                 opts = job.options if isinstance(job.options, dict) else {}
@@ -995,15 +1010,17 @@ class WorkerRunner:
                     )
                 job_result = {"deleted": len(archive_ids)}
             elif job.task_type in ("cold_storage_offload_worker", "cold_storage_restore_worker"):
-                from viewer.services.cold_storage import RESTORE_TASK, run_transfer_task
+                from viewer.services.cold_storage import RESTORE_TASK, run_transfer_task, transfer_task_result
 
-                run_transfer_task(
-                    self.required_archive_id(job),
+                transfer_archive_id = self.required_archive_id(job)
+                transfer = run_transfer_task(
+                    transfer_archive_id,
                     restore=job.task_type == RESTORE_TASK,
                     user=job.user,
                     reason=job.reason or "",
                     activity_cb=current_settings.activity_callback,
                 )
+                job_result = transfer_task_result(transfer_archive_id, transfer)
             elif job.task_type in ("publish_worker", "publish_archives", "set_all_hidden_as_public"):
                 from core.workers.archive_work import ArchiveWorker
                 from viewer.models import Archive
@@ -1014,7 +1031,7 @@ class WorkerRunner:
                 else:
                     publish_archives_qs = Archive.objects.none()
                 archive_worker = ArchiveWorker(current_settings, 4)
-                archive_worker.publish_archives(
+                job_result = archive_worker.publish_archives(
                     publish_archives_qs,
                     reason=job.reason or "",
                     user=job.user,
@@ -1025,7 +1042,7 @@ class WorkerRunner:
                 from viewer.models import Archive
                 ctx_archives_qs = Archive.objects.filter(pk__in=job.args) if job.args else Archive.objects.none()
                 archive_worker = ArchiveWorker(current_settings, 4)
-                archive_worker.extract_contextual_info(
+                job_result = archive_worker.extract_contextual_info(
                     ctx_archives_qs,
                     reason=job.reason or "",
                     user=job.user,
@@ -1187,6 +1204,11 @@ class WorkerRunner:
                     activity_cb=current_settings.activity_callback,
                     is_cancelled=current_settings.is_cancelled,
                 )
+            elif job.task_type in ("elasticsearch_maintenance",):
+                from viewer.services.elasticsearch_maintenance import run_task as run_elasticsearch_maintenance
+
+                options = job.options if isinstance(job.options, dict) else {}
+                job_result = run_elasticsearch_maintenance(job.pk, options, current_settings)
             elif job.task_type in ("update_provider_wanted_worker",):
                 from workers.batch_tasks import run_update_provider_wanted_task
 
@@ -1208,7 +1230,8 @@ class WorkerRunner:
             if job.status == TaskQueue.Status.PROCESSING:
                 job.status = TaskQueue.Status.COMPLETED
                 job.finished_at = django_tz.now()
-                job.result = job_result
+                # Handlers return plain dicts. Anything else (a mocked handler, a model instance...) isn't a summary.
+                job.result = job_result if isinstance(job_result, dict) else None
                 job.save(update_fields=["status", "finished_at", "result"])
                 duration = time.time() - start_time
                 logger.info("Finished Task #%d successfully in %.2fs", job.pk, duration)
@@ -1219,17 +1242,18 @@ class WorkerRunner:
         except ProviderBannedError as e:
             delayed_for_ban = True
             self.delay_banned_job(job, e)
+        except TaskFailedError as e:
+            duration = time.time() - start_time
+            logger.warning("Task #%d failed after %.2fs: %s", job.pk, duration, e)
+            try:
+                job.mark_failed(str(e))
+            except Exception:
+                logger.critical("Failed to save error state for Task #%d", job.pk)
         except Exception as e:
             duration = time.time() - start_time
             logger.critical("Error executing Task #%d:\n%s", job.pk, traceback.format_exc())
             try:
-                job.refresh_from_db()
-                if job.status == TaskQueue.Status.PROCESSING:
-                    job.status = TaskQueue.Status.FAILED
-                    job.finished_at = django_tz.now()
-                    job.error_message = str(e)
-                    job.traceback = traceback.format_exc()
-                    job.save(update_fields=["status", "finished_at", "error_message", "traceback"])
+                job.mark_failed(str(e), traceback.format_exc())
             except Exception:
                 logger.critical("Failed to save error state for Task #%d", job.pk)
         finally:

@@ -527,15 +527,15 @@
         });
       }
       panelBody.querySelectorAll('[data-cw-action]').forEach(function (btn) {
-        btn.addEventListener('click', function () {
+        btn.addEventListener('click', async function () {
           const action = btn.getAttribute('data-cw-action');
           const id = btn.getAttribute('data-cw-id');
           const body = { action: action };
           if (action === 'cancel_task') {
-            if (!window.confirm('Cancel task #' + id + '?')) return;
+            if (!(await PG.confirm('Cancel task #' + id + '?'))) return;
             body.task_id = Number(id);
           } else if (action === 'cancel_batch') {
-            if (!window.confirm('Cancel all remaining blocks in batch ' + id + '?')) return;
+            if (!(await PG.confirm('Cancel all remaining blocks in batch ' + id + '?'))) return;
             body.batch_id = id;
           } else if (action === 'reprioritize_task') {
             const select = panelBody.querySelector('[data-cw-priority-select]');

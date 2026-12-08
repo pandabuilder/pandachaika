@@ -1,22 +1,16 @@
 # -*- coding: utf-8 -*-
 import logging
 import re
-import typing
-from collections import defaultdict
 from datetime import datetime
 
 import bs4
 from bs4 import BeautifulSoup
-from django.db.models import QuerySet
 
 from core.base.parsers import BaseParser
 from core.base.utilities import construct_request_dict
 from core.base.types import GalleryData
 from core.base.utilities import translate_tag
 from . import constants
-
-if typing.TYPE_CHECKING:
-    from viewer.models import WantedGallery
 
 logger = logging.getLogger(__name__)
 
@@ -106,26 +100,8 @@ class Parser(BaseParser):
             return None
         return gallery
 
-    # Even if we just call the single method, it allows to upgrade this easily in case group calls are supported
-    # afterwards. Requests are paced by the provider's rate limit.
-    def get_values_from_gallery_link_list(self, links: list[str]) -> list[GalleryData]:
-        response = []
-        for i, element in enumerate(links):
-            logger.info("Calling API ({}). " "Gallery: {}, total galleries: {}".format(self.name, i + 1, len(links)))
-
-            values = self.fetch_gallery_data(element)
-            if values:
-                response.append(values)
-            else:
-                logger.error("Failed fetching: {}, gallery might not exist".format(element))
-                continue
-        return response
-
-    def fetch_gallery_data(self, url) -> GalleryData | None:
+    def fetch_gallery_data(self, url: str) -> GalleryData | None:
         return self.get_values_from_gallery_link(url)
-
-    def fetch_multiple_gallery_data(self, url_list: list[str]) -> list[GalleryData] | None:
-        return self.get_values_from_gallery_link_list(url_list)
 
     @staticmethod
     def id_from_url(url: str) -> str | None:
@@ -134,85 +110,6 @@ class Parser(BaseParser):
             return m.group(1)
         else:
             return None
-
-    def crawl_urls(
-        self,
-        urls: list[str],
-        wanted_filters: QuerySet | None = None,
-        wanted_only: bool = False,
-        preselected_wanted_matches: dict[str, list["WantedGallery"]] | None = None,
-    ) -> None:
-
-        unique_urls = set()
-        gallery_data_list = []
-        fetch_format_galleries = []
-        gallery_wanted_lists: dict[str, list["WantedGallery"]] = preselected_wanted_matches or defaultdict(list)
-
-        if not self.downloaders:
-            logger.warning("No downloaders enabled, returning.")
-            return
-
-        for url in urls:
-
-            if constants.no_scheme_url not in url:
-                logger.warning("Invalid URL, skipping: {}".format(url))
-                continue
-            unique_urls.add(url)
-
-        for gallery in unique_urls:
-            gid = self.id_from_url(gallery)
-            if not gid:
-                continue
-
-            discard_approved, discard_message = self.discard_gallery_by_internal_checks(gallery_id=gid, link=gallery)
-
-            if discard_approved:
-                if not self.settings.silent_processing:
-                    logger.info(discard_message)
-                continue
-
-            fetch_format_galleries.append(gallery)
-
-        if len(fetch_format_galleries) == 0:
-            logger.info("No galleries need downloading, returning.")
-            return
-
-        galleries_data = self.fetch_multiple_gallery_data(fetch_format_galleries)
-
-        if not galleries_data:
-            return
-
-        for internal_gallery_data in galleries_data:
-
-            if not internal_gallery_data.link:
-                continue
-
-            banned_result, banned_reasons = self.general_utils.discard_by_gallery_data(
-                internal_gallery_data.tags, internal_gallery_data.uploader, gallery_data=internal_gallery_data
-            )
-
-            if banned_result:
-                if self.gallery_callback:
-                    self.gallery_callback(None, internal_gallery_data.link, "banned_data")
-
-                if not self.settings.silent_processing:
-                    logger.info(
-                        "Skipping gallery link {}, discarded reasons: {}".format(
-                            internal_gallery_data.link, banned_reasons
-                        )
-                    )
-                continue
-
-            if wanted_filters:
-                self.compare_gallery_with_wanted_filters(
-                    internal_gallery_data, internal_gallery_data.link, wanted_filters, gallery_wanted_lists
-                )
-                if wanted_only and not gallery_wanted_lists[internal_gallery_data.gid]:
-                    continue
-
-            gallery_data_list.append(internal_gallery_data)
-
-        self.pass_gallery_data_to_downloaders(gallery_data_list, gallery_wanted_lists)
 
 
 API = (Parser,)

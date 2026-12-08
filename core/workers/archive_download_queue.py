@@ -905,6 +905,7 @@ class ArchiveDownloadQueue(BaseScheduler):
                 did_work = bool(self.process_queue())
             except Exception as e:
                 logger.error("Error processing archive download queue: %s", e, exc_info=True)
+                self.report_error(e)
 
             if did_work:
                 self._idle_cycles = 0

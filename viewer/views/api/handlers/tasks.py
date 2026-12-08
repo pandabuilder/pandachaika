@@ -17,6 +17,7 @@ from viewer.views.api.auth import require_user
 from viewer.views.api.errors import ApiError, ApiSurface, json_response
 from workers import client
 from workers.models import TaskQueue
+from workers.result_summary import summarize_task
 
 # Same limit as /api/tasks/status/ (Archive Manager bulk actions can queue one task per archive).
 MAX_TASKS_PER_REQUEST = 500
@@ -80,6 +81,9 @@ def _result_summary(task: TaskQueue) -> dict[str, Any] | None:
         summary["crawl_stats"] = crawl_stats
     if task.result is not None:
         summary["details"] = task.result
+    result_summary = summarize_task(task)
+    if result_summary is not None:
+        summary["summary"] = result_summary.as_dict()
     return summary
 
 

@@ -2,7 +2,6 @@
 
 import json
 
-from django.contrib.auth.models import Permission, User
 from django.test import Client, TestCase
 from django.urls import reverse
 
@@ -20,20 +19,14 @@ from viewer.services import release_series_group as rsg
 from viewer.services.archive_selection import filter_archives as selection_filter_archives
 from viewer.services.release_series import ConfigError
 from viewer.signals import wanted_gallery_found
-
-
-def _make_user(username: str, *perms: str, staff: bool = False) -> User:
-    user = User.objects.create_user(username=username, password="password123", is_staff=staff)
-    if perms:
-        user.user_permissions.add(*Permission.objects.filter(codename__in=perms))
-    return user
+from viewer.tests.support import make_user
 
 
 class ArchiveGroupDynamicAndUiTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.staff = _make_user("ag_staff", staff=True)
-        cls.editor = _make_user(
+        cls.staff = make_user("ag_staff", staff=True)
+        cls.editor = make_user(
             "ag_editor",
             "add_archivegroup",
             "change_archivegroup",
@@ -43,7 +36,7 @@ class ArchiveGroupDynamicAndUiTests(TestCase):
             "expand_archive",
             "manage_archive",
         )
-        cls.basic_user = _make_user("ag_viewer")
+        cls.basic_user = make_user("ag_viewer")
 
         cls.tag_en = Tag.objects.create(scope="language", name="english")
         cls.tag_jp = Tag.objects.create(scope="language", name="japanese")

@@ -60,12 +60,16 @@ class GalleryIngestionService:
                 file_name = basename(disassembled.path)
                 if not file_name:
                     file_name = "g_thumbnail"
+                if response.status_code != requests.codes.ok:
+                    logger.warning(
+                        "Thumbnail URL: %s returned status code %s", thumbnail_url, response.status_code
+                    )
+                    return False
                 lf = NamedTemporaryFile()
-                if response.status_code == requests.codes.ok:
-                    for chunk in response.iter_content(chunk_size=1024):
-                        if chunk:  # filter out keep-alive new chunks
-                            lf.write(chunk)
-                    gallery.thumbnail.save(file_name, File(lf), save=False)
+                for chunk in response.iter_content(chunk_size=1024):
+                    if chunk:  # filter out keep-alive new chunks
+                        lf.write(chunk)
+                gallery.thumbnail.save(file_name, File(lf), save=False)
                 lf.close()
 
                 super(Gallery, gallery).save(force_update=True)

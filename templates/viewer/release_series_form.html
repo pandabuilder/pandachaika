@@ -81,7 +81,7 @@
       <button type="submit" class="btn btn-sm btn-info"><i class="fas fa-save me-1"></i>{% if series %}Save{% else %}Create{% endif %}</button>
       {% if series %}
         <button type="submit" name="action" value="delete" class="btn btn-sm btn-outline-danger ms-auto" formnovalidate
-                onclick="return confirm('Delete the series {{ series.name|escapejs }} and its dismissed issues?');"><i class="fas fa-trash-alt me-1"></i>Delete</button>
+                data-pg-confirm="Delete the series {{ series.name }} and its dismissed issues?"><i class="fas fa-trash-alt me-1"></i>Delete</button>
       {% endif %}
     </div>
   </form>

@@ -1,41 +1,55 @@
 {% extends "viewer/base.html" %}
+{% load static compress %}
 {% block title %}{{ title }} | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
 
+{% block extra_head %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+{% endblock %}
+
 {% block content %}
-    <div class="container py-4" style="max-width: 600px;">
-        <div class="card border-danger shadow-sm">
-            <div class="card-header bg-danger text-white">
-                <h4 class="mb-0"><i class="fas fa-exclamation-triangle"></i> Confirm Delete Monitored Link</h4>
-            </div>
-            <div class="card-body">
-                <p class="lead">Are you sure you want to delete the following monitored link?</p>
-                <div class="alert alert-secondary">
-                    <p class="mb-1"><strong>Name:</strong> {{ link.name }}</p>
-                    <p class="mb-1"><strong>URL:</strong> {{ link.url }}</p>
-                    {% if link.uses_separate_frequencies %}
-                    <p class="mb-1"><strong>Capture frequency:</strong> {{ link.capture_frequency }}</p>
-                    <p class="mb-1"><strong>Process frequency:</strong> {{ link.frequency }}</p>
-                    {% else %}
-                    <p class="mb-1"><strong>Frequency:</strong> {{ link.frequency }}</p>
-                    {% endif %}
-                    <p class="mb-0"><strong>Enabled:</strong> {{ link.enabled|yesno }}</p>
-                </div>
-                <p class="text-muted small">
-                    This will permanently remove the link and instruct the background worker to terminate and clean up its scheduled monitoring task.
-                </p>
-                <form action="" method="POST">
-                    {% csrf_token %}
-                    <div class="d-flex justify-content-between">
-                        <a href="{% url 'viewer:monitored-links' %}" class="btn btn-secondary">
-                            Cancel
-                        </a>
-                        <button type="submit" class="btn btn-danger">
-                            <i class="fas fa-trash"></i> Yes, Delete Monitored Link
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
+<div class="container py-4" style="max-width: 40rem;">
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h4 mb-1"><i class="fas fa-trash-alt text-danger me-2"></i>Delete Monitored Link</h2>
+      <p class="mb-0 small">Confirm permanent removal of this monitored link and its scheduled task.</p>
     </div>
+    <a href="{% url 'viewer:monitored-links' %}" class="btn btn-outline-secondary btn-sm">
+      <i class="fas fa-arrow-left me-1"></i>Back
+    </a>
+  </div>
+
+  <div class="dm-card" style="border-color: var(--pg-border-danger);">
+    <div class="dm-card-header bg-danger text-white">
+      <i class="fas fa-exclamation-triangle me-2"></i>Confirm Delete Monitored Link
+    </div>
+    <ul class="dm-kv">
+      <li><span class="dm-kv-key">Name</span><span class="dm-kv-val">{{ link.name }}</span></li>
+      <li><span class="dm-kv-key">URL</span><span class="dm-kv-val dm-break-all">{{ link.url }}</span></li>
+      {% if link.uses_separate_frequencies %}
+        <li><span class="dm-kv-key">Capture frequency</span><span class="dm-kv-val">{{ link.capture_frequency }}</span></li>
+        <li><span class="dm-kv-key">Process frequency</span><span class="dm-kv-val">{{ link.frequency }}</span></li>
+      {% else %}
+        <li><span class="dm-kv-key">Frequency</span><span class="dm-kv-val">{{ link.frequency }}</span></li>
+      {% endif %}
+      <li><span class="dm-kv-key">Enabled</span><span class="dm-kv-val">{{ link.enabled|yesno }}</span></li>
+    </ul>
+    <div class="p-3 border-top" style="border-color: var(--pg-border-subtle) !important;">
+      <p class="dm-muted small mb-3">
+        This will permanently remove the link and instruct the background worker to terminate and clean up its scheduled monitoring task.
+      </p>
+      <form action="" method="POST">
+        {% csrf_token %}
+        <div class="d-flex justify-content-between gap-2">
+          <a href="{% url 'viewer:monitored-links' %}" class="btn btn-outline-secondary btn-sm">Cancel</a>
+          <button type="submit" class="btn btn-danger btn-sm">
+            <i class="fas fa-trash me-1"></i>Yes, Delete Monitored Link
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
 {% endblock %}

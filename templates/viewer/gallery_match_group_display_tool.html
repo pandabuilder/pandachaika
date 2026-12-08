@@ -1,13 +1,30 @@
 {% extends "viewer/base.html" %}
+{% load static compress viewer_extras %}
 {% block title %}{{ gallery_match_group.title|default:gallery_match_group.pk }} | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
+{% block extra_head %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+{% endblock %}
 
 {% block content %}
-{% load viewer_extras %}
-  {% if messages %}
-    {% for message in messages %}
-      <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
-    {% endfor %}
-  {% endif %}
-    {% include 'viewer/include/modals/gallery_match_group_tool_reason.html' %}
+<div class="container py-4" style="max-width: 44rem;">
+  {% include "viewer/include/dm_messages.html" %}
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h4 mb-1"><i class="fas fa-wrench text-info me-2"></i>Gallery Match Group Tool: {{ tool }}</h2>
+      <p class="mb-0 small">Group #{{ gallery_match_group.pk }} &mdash; {{ gallery_match_group.title|default:gallery_match_group.pk }}</p>
+    </div>
+    <a href="{% url 'viewer:gallery-match-group' gallery_match_group.pk %}" class="btn btn-outline-secondary btn-sm">
+      <i class="fas fa-arrow-left me-1"></i>Back to group
+    </a>
+  </div>
+  <div class="dm-card">
+    <div class="dm-card-header"><i class="fas fa-comment-alt text-info me-1"></i>Confirm action</div>
+    <div class="p-3">
+      {% include 'viewer/include/modals/gallery_match_group_tool_reason.html' %}
+    </div>
+  </div>
+</div>
 {% endblock %}

@@ -4,12 +4,15 @@ import statistics
 from dataclasses import dataclass, field
 from datetime import datetime
 import typing
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Generic, TypeVar, overload
+
+from core.base.config_models import BaseProviderConfig, parse_ssl_verify
 
 if typing.TYPE_CHECKING:
     from core.base.setup import Settings
 
 logger = logging.getLogger(__name__)
+_T = TypeVar("_T")
 
 
 # gid and provider are mandatory, since they are a unique constraint on the database.
@@ -168,98 +171,181 @@ type DataDict = dict[str, Any]
 type MatchesValues = tuple[str, GalleryData, float]
 
 
-def parse_ssl_verify(value: Any) -> bool | str:
-    """A ssl_verify setting as requests' verify: a boolean, or the path of a CA bundle (empty or null: True)."""
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return True
-    text = str(value).strip()
-    if text.lower() in ("", "true", "yes", "on", "1"):
-        return True
-    if text.lower() in ("false", "no", "off", "0"):
-        return False
-    return text
+# Re-exported from core.base.config_models for backwards compatibility.
+__all_ssl_verify = parse_ssl_verify
+
+_PROVIDER_INTERNAL_ATTRS = frozenset({"config_model", "_prev_values"})
+
+
+class _ProviderField(Generic[_T]):
+    """A ``ProviderSettings`` attribute stored on its Pydantic ``config_model``.
+
+    Reads and writes go directly through the underlying Pydantic model (with assignment
+    validation), and ``__delete__`` restores the prior value so ``unittest.mock.patch.object``
+    (both with and without ``create=True``) cleans up cleanly.
+    """
+
+    def __init__(self, section: str | None = None, field: str | None = None) -> None:
+        self.section = section
+        self.field = field or ""
+        self.name = ""
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self.name = name
+        if not self.field:
+            self.field = name
+
+    @overload
+    def __get__(self, obj: None, objtype: type | None = None) -> "_ProviderField[_T]": ...
+    @overload
+    def __get__(self, obj: object, objtype: type | None = None) -> _T: ...
+    def __get__(self, obj: object | None, objtype: type | None = None) -> "_T | _ProviderField[_T]":
+        if obj is None:
+            return self
+        target = getattr(obj, "config_model")
+        if self.section:
+            target = getattr(target, self.section)
+        return getattr(target, self.field)
+
+    def __set__(self, obj: object, value: _T) -> None:
+        target = getattr(obj, "config_model")
+        if self.section:
+            target = getattr(target, self.section)
+        prev_map: dict[str, list[Any]] | None = getattr(obj, "_prev_values", None)
+        if prev_map is not None:
+            stack = prev_map.setdefault(self.name, [])
+            stack.append(getattr(target, self.field))
+            if len(stack) > 16:
+                del stack[:-16]
+        setattr(target, self.field, value)
+
+    def __delete__(self, obj: object) -> None:
+        prev_map: dict[str, list[Any]] | None = getattr(obj, "_prev_values", None)
+        if prev_map and prev_map.get(self.name):
+            prev_val = prev_map[self.name].pop()
+            target = getattr(obj, "config_model")
+            if self.section:
+                target = getattr(target, self.section)
+            setattr(target, self.field, prev_val)
 
 
 class ProviderSettings:
+    """Runtime settings wrapper backed directly by a Pydantic ``BaseProviderConfig`` model."""
+
+    config_model_class: ClassVar[type[BaseProviderConfig]] = BaseProviderConfig
+    use_model_default_wait_timer: ClassVar[bool] = False
+
+    cookies = _ProviderField[DataDict](field="cookies")
+    headers = _ProviderField[DataDict](field="headers")
+    proxies = _ProviderField[DataDict](field="proxies")
+
+    timeout_timer = _ProviderField[int]("general")
+    ssl_verify = _ProviderField[bool | str]("general")
+    wait_timer = _ProviderField[float]("general")
+    stop_page_number = _ProviderField[int | None]("general")
+    stop_on_seen_links = _ProviderField[bool]("general")
+    autoupdater_enable = _ProviderField[bool]("general")
+    autoupdater_timer = _ProviderField[float]("general")
+    autoupdater_buffer_back = _ProviderField[int]("general")
+    autoupdater_buffer_after = _ProviderField[int]("general")
+    queue_archive_downloads = _ProviderField[bool | None]("general")
+    max_parallel_archive_downloads = _ProviderField[int]("general")
+
     def __init__(self, global_settings: "Settings", config: dict[str, Any]) -> None:
-        self.cookies: DataDict = {}
-        self._proxy: str = ""
-        self.proxies: DataDict = {}
-        self.headers: DataDict = {}
-        self.timeout_timer: int = global_settings.timeout_timer
-        # requests' verify: True (certifi's CAs), False (no verification) or a CA bundle path.
-        self.ssl_verify: bool | str = True
-        self.wait_timer: float = float(global_settings.wait_timer)
-        self.stop_page_number: int | None = None
-        self.stop_on_seen_links: bool = getattr(global_settings, "stop_on_seen_links", False)
+        self._prev_values: dict[str, list[Any]] = {}
+        self.config_model: BaseProviderConfig = self.config_model_class()
+        self._apply_global_defaults(global_settings)
+
+        if isinstance(config, dict) and config:
+            # Top-level queue overrides (general section wins if both are set).
+            if config.get("queue_archive_downloads") is not None:
+                self.config_model.general.queue_archive_downloads = bool(config["queue_archive_downloads"])
+            if config.get("max_parallel_archive_downloads") is not None:
+                self.config_model.general.max_parallel_archive_downloads = int(config["max_parallel_archive_downloads"])
+
+            # Apply sections through the Pydantic model.
+            section_payload = {
+                k: v for k, v in config.items() if k not in ("queue_archive_downloads", "max_parallel_archive_downloads")
+            }
+            self.config_model.update_from_dict(section_payload)
+
+            # Copy dict sections so mutations never alias caller config dicts.
+            self.config_model.cookies = dict(self.config_model.cookies)
+            self.config_model.headers = dict(self.config_model.headers)
+            explicit_proxies = dict(config.get("proxies") or {})
+            if self.config_model.general.proxy:
+                self.config_model.proxies = {
+                    "http": self.config_model.general.proxy,
+                    "https": self.config_model.general.proxy,
+                    **explicit_proxies,
+                }
+            else:
+                self.config_model.proxies = explicit_proxies
+
+        # Runtime-only fields (not part of YAML config schema).
         self.monitored_link: Any | None = None
         self.already_seen_links_mode: str = getattr(global_settings, "already_seen_links_mode", "dont_use")
         self.how_long_after_already_seen: Any | None = getattr(global_settings, "how_long_after_already_seen", None)
 
-        # Auto updater
-        self.autoupdater_enable: bool = global_settings.autoupdater.enable
-        self.autoupdater_timer: float = global_settings.autoupdater.cycle_timer
-        self.autoupdater_buffer_back: int = global_settings.autoupdater.buffer_back
-        self.autoupdater_buffer_after: int = global_settings.autoupdater.buffer_after
+    def _apply_global_defaults(self, global_settings: "Settings") -> None:
+        general = self.config_model.general
+        general.timeout_timer = global_settings.timeout_timer
+        if not self.use_model_default_wait_timer:
+            general.wait_timer = float(global_settings.wait_timer)
+        general.stop_on_seen_links = bool(getattr(global_settings, "stop_on_seen_links", False))
+        general.autoupdater_enable = global_settings.autoupdater.enable
+        general.autoupdater_timer = global_settings.autoupdater.cycle_timer
+        general.autoupdater_buffer_back = global_settings.autoupdater.buffer_back
+        general.autoupdater_buffer_after = global_settings.autoupdater.buffer_after
 
-        # Archive download queue settings (per-provider override)
-        self.queue_archive_downloads: bool | None = None
-        self.max_parallel_archive_downloads: int = 1
+    @classmethod
+    def model_field_names(cls) -> list[str]:
+        """Names of all attributes delegated to ``config_model`` across the class hierarchy."""
+        seen: set[str] = set()
+        names: list[str] = []
+        for klass in reversed(cls.__mro__):
+            for name, value in vars(klass).items():
+                if isinstance(value, _ProviderField) and name not in seen:
+                    seen.add(name)
+                    names.append(name)
+        return names
 
-        if "cookies" in config:
-            self.cookies.update(config["cookies"])
-        if "headers" in config:
-            self.headers.update(config["headers"])
-        if "queue_archive_downloads" in config and config["queue_archive_downloads"] is not None:
-            self.queue_archive_downloads = bool(config["queue_archive_downloads"])
-        if "max_parallel_archive_downloads" in config and config["max_parallel_archive_downloads"] is not None:
-            self.max_parallel_archive_downloads = int(config["max_parallel_archive_downloads"])
-        if "general" in config:
-            if "proxy" in config["general"]:
-                self.proxy = config["general"]["proxy"]
-            if "timeout_timer" in config["general"]:
-                self.timeout_timer = int(config["general"]["timeout_timer"])
-            if "ssl_verify" in config["general"]:
-                self.ssl_verify = parse_ssl_verify(config["general"]["ssl_verify"])
-            if "wait_timer" in config["general"]:
-                self.wait_timer = float(config["general"]["wait_timer"])
-            if "autoupdater_timer" in config["general"]:
-                self.autoupdater_timer = float(config["general"]["autoupdater_timer"])
-            if "autoupdater_enable" in config["general"]:
-                self.autoupdater_enable = config["general"]["autoupdater_enable"]
-            if "autoupdater_buffer_back" in config["general"]:
-                self.autoupdater_buffer_back = int(config["general"]["autoupdater_buffer_back"])
-            if "autoupdater_buffer_after" in config["general"]:
-                self.autoupdater_buffer_after = int(config["general"]["autoupdater_buffer_after"])
-            if "stop_page_number" in config["general"]:
-                self.stop_page_number = int(config["general"]["stop_page_number"])
-            if "stop_on_seen_links" in config["general"]:
-                self.stop_on_seen_links = bool(config["general"]["stop_on_seen_links"])
-            elif "stop_on_seen_link" in config["general"]:
-                self.stop_on_seen_links = bool(config["general"]["stop_on_seen_link"])
-            if "queue_archive_downloads" in config and config["general"]["queue_archive_downloads"] is not None:
-                self.queue_archive_downloads = bool(config["general"]["queue_archive_downloads"])
-            if (
-                "max_parallel_archive_downloads" in config["general"]
-                and config["general"]["max_parallel_archive_downloads"] is not None
-            ):
-                self.max_parallel_archive_downloads = int(config["general"]["max_parallel_archive_downloads"])
-        if "proxies" in config:
-            self.proxies.update(config["proxies"])
+    def attribute_items(self) -> list[tuple[str, Any]]:
+        """Runtime attributes plus model-backed attributes, excluding internal storage."""
+        items: list[tuple[str, Any]] = [
+            (k, v) for k, v in vars(self).items() if k not in _PROVIDER_INTERNAL_ATTRS
+        ]
+        items.extend((name, getattr(self, name)) for name in self.model_field_names())
+        items.append(("proxy", self.proxy))
+        return items
+
+    def to_pydantic(self) -> BaseProviderConfig:
+        """Return the backing Pydantic provider config model."""
+        return self.config_model
 
     @property
     def proxy(self) -> str:
-        return self._proxy
+        return self.config_model.general.proxy
 
     @proxy.setter
     def proxy(self, value: str | None) -> None:
-        self._proxy = str(value) if value else ""
-        if self._proxy:
-            self.proxies = {"http": self._proxy, "https": self._proxy}
+        stack = self._prev_values.setdefault("proxy", [])
+        stack.append((self.config_model.general.proxy, dict(self.config_model.proxies)))
+        if len(stack) > 16:
+            del stack[:-16]
+        proxy_str = str(value) if value else ""
+        self.config_model.general.proxy = proxy_str
+        if proxy_str:
+            self.config_model.proxies = {"http": proxy_str, "https": proxy_str}
         else:
-            self.proxies = {}
+            self.config_model.proxies = {}
+
+    @proxy.deleter
+    def proxy(self) -> None:
+        if self._prev_values.get("proxy"):
+            prev_proxy, prev_proxies = self._prev_values["proxy"].pop()
+            self.config_model.general.proxy = prev_proxy
+            self.config_model.proxies = prev_proxies
 
     @property
     def stop_on_seen_link(self) -> bool:
@@ -268,6 +354,36 @@ class ProviderSettings:
     @stop_on_seen_link.setter
     def stop_on_seen_link(self, value: bool) -> None:
         self.stop_on_seen_links = value
+
+
+class ArchiveProviderSettings(ProviderSettings):
+    """Provider settings with an overridable ``locations.archive_dl_folder``."""
+
+    archive_dl_folder = _ProviderField[str]("locations")
+
+    def _apply_global_defaults(self, global_settings: "Settings") -> None:
+        super()._apply_global_defaults(global_settings)
+        self.config_model.locations.archive_dl_folder = global_settings.archive_dl_folder
+
+
+class TorrentProviderSettings(ProviderSettings):
+    """Provider settings with an overridable ``locations.torrent_dl_folder``."""
+
+    torrent_dl_folder = _ProviderField[str]("locations")
+
+    def _apply_global_defaults(self, global_settings: "Settings") -> None:
+        super()._apply_global_defaults(global_settings)
+        self.config_model.locations.torrent_dl_folder = global_settings.torrent_dl_folder
+
+
+class DownloadProviderSettings(ArchiveProviderSettings):
+    """Provider settings with overridable ``archive_dl_folder`` and ``torrent_dl_folder``."""
+
+    torrent_dl_folder = _ProviderField[str]("locations")
+
+    def _apply_global_defaults(self, global_settings: "Settings") -> None:
+        super()._apply_global_defaults(global_settings)
+        self.config_model.locations.torrent_dl_folder = global_settings.torrent_dl_folder
 
 
 class TorrentClient:

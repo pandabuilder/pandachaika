@@ -4,6 +4,7 @@ from django import forms
 
 from viewer.models import NotificationChannel
 from viewer.notifications.events import subscribable_event_types
+from viewer.notifications.webhook_guard import BlockedAddressError, WebhookGuard
 
 if typing.TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -127,7 +128,7 @@ class NotificationChannelForm(forms.ModelForm):
         if self.instance.pk:
             self.initial["event_types"] = list(self.instance.event_types or [])
         else:
-            self.initial["event_types"] = [event.key for event in events]
+            self.initial["event_types"] = [event.key for event in events if event.default]
             self.initial["name"] = NotificationChannel.Kind(kind).label
         for field_name, config_key in KIND_FIELDS.get(kind, {}).items():
             if field_name not in SECRET_FIELDS and config_key in config:
@@ -142,6 +143,8 @@ class NotificationChannelForm(forms.ModelForm):
                 self.fields["pushover_token"].help_text = "Create an application on the Pushover site to get one."
         if kind == NotificationChannel.Kind.WEBHOOK and config.get("secret"):
             self.fields["webhook_secret"].help_text = "Saved. Leave blank to keep it."
+        if kind == NotificationChannel.Kind.WEBHOOK and crawler_settings.notifications.webhook_block_private_addresses:
+            self.fields["webhook_url"].help_text += " This server doesn't send webhooks to private or local addresses."
         if kind == NotificationChannel.Kind.EMAIL:
             self.fields["email_address"].widget.attrs["placeholder"] = getattr(user, "email", "") or "you@example.com"
 
@@ -175,6 +178,14 @@ class NotificationChannelForm(forms.ModelForm):
         elif self.kind == NotificationChannel.Kind.WEBHOOK:
             if not cleaned.get("webhook_url"):
                 self.add_error("webhook_url", "The URL is required.")
+            else:
+                try:
+                    WebhookGuard.from_settings(self.crawler_settings.notifications).check_url(cleaned["webhook_url"])
+                except BlockedAddressError as e:
+                    self.add_error("webhook_url", str(e))
+                except OSError:
+                    # Can't resolve it now: it's checked again on each send.
+                    pass
         return cleaned
 
     def build_config(self) -> dict[str, typing.Any]:

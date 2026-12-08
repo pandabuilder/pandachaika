@@ -1,4 +1,4 @@
-"""Archive and gallery detail pages (archive_new.html, gallery_new.html)."""
+"""Archive and gallery detail pages (archive.html, gallery.html)."""
 
 from typing import Any
 from unittest.mock import patch
@@ -159,7 +159,7 @@ class ArchiveDetailPageTests(DetailPagesTestCase):
 
     def test_tools_do_not_depend_on_the_archive(self):
         pks = [a.pk for a in (self.plain, self.expanded, self.recycled, self.downloading, self.busy)]
-        admin_tools = self.assert_same_tools("viewer:archive-new", pks, self.admin)
+        admin_tools = self.assert_same_tools("viewer:archive", pks, self.admin)
         self.assertEqual(admin_tools["download"], ["Download", ""])
         self.assertIn((2, ["Expand", "Expand resized"]), admin_tools["Archive"][0])
         self.assertIn((2, ["Extract context", ""]), admin_tools["Tools"][0])
@@ -168,10 +168,10 @@ class ArchiveDetailPageTests(DetailPagesTestCase):
             admin_tools["Show"],
             ["Inline cover", "File path", "Regular viewer", "Cover", "Thumbnails", "Full", "Single"],
         )
-        self.assert_same_tools("viewer:archive-new", pks, self.collaborator)
-        self.assert_same_tools("viewer:archive-new", pks, self.user)
+        self.assert_same_tools("viewer:archive", pks, self.collaborator)
+        self.assert_same_tools("viewer:archive", pks, self.user)
 
-        anonymous_tools = self.assert_same_tools("viewer:archive-new", [self.plain.pk, self.expanded.pk], None)
+        anonymous_tools = self.assert_same_tools("viewer:archive", [self.plain.pk, self.expanded.pk], None)
         self.assertEqual(
             anonymous_tools,
             {
@@ -182,7 +182,7 @@ class ArchiveDetailPageTests(DetailPagesTestCase):
 
     def test_tools_that_do_not_apply_are_disabled(self):
         def disabled(archive: Archive) -> set[str]:
-            soup = parse(self.get("viewer:archive-new", archive.pk, self.admin))
+            soup = parse(self.get("viewer:archive", archive.pk, self.admin))
             buttons = soup.select(".dt-download button[disabled][title], .dt-tools button[disabled][title]")
             return {b.get_text(" ", strip=True) for b in buttons if not b.find_parent(class_="task-status")}
 
@@ -200,7 +200,7 @@ class ArchiveDetailPageTests(DetailPagesTestCase):
         )
 
     def test_active_tasks_replace_their_buttons_and_the_tray_is_last(self):
-        card = select(parse(self.get("viewer:archive-new", self.busy.pk, self.admin)), ".dt-tools")
+        card = select(parse(self.get("viewer:archive", self.busy.pk, self.admin)), ".dt-tools")
         self.assertEqual(len(card.select(".dt-cell > .task-status")), 6)
         self.assertIsNone(card.select_one("#btn-extract-archive"))
         tray = card.find_all(recursive=False)[-1]
@@ -208,12 +208,12 @@ class ArchiveDetailPageTests(DetailPagesTestCase):
         self.assertEqual(len(tray.select(".task-status")), 1)
 
         # Hidden with :empty
-        soup = parse(self.get("viewer:archive-new", self.plain.pk, self.admin))
+        soup = parse(self.get("viewer:archive", self.plain.pk, self.admin))
         self.assertEqual(select(soup, "#tools-task-tray").decode_contents(), "")
 
     def test_view_options(self):
         for archive, has_cover, has_viewer in ((self.expanded, True, True), (self.plain, False, False)):
-            soup = parse(self.get("viewer:archive-new", archive.pk, self.admin))
+            soup = parse(self.get("viewer:archive", archive.pk, self.admin))
             for toggle in ("inline-cover", "filepath", "regular-viewer"):
                 self.assertIsNotNone(soup.select_one(f"#btn-toggle-{toggle}"))
             self.assertIsNotNone(soup.select_one("#archive-filepath-row"))
@@ -222,11 +222,11 @@ class ArchiveDetailPageTests(DetailPagesTestCase):
             self.assertEqual(soup.select_one("#regular-viewer-container") is not None, has_viewer)
 
         # The path is only for staff, the viewer only for logged in users.
-        response = self.get("viewer:archive-new", self.expanded.pk, self.user)
+        response = self.get("viewer:archive", self.expanded.pk, self.user)
         self.assertNotContains(response, "archive-filepath-row")
         self.assertNotContains(response, "some/file.zip")
         self.assertContains(response, "btn-toggle-regular-viewer")
-        response = self.get("viewer:archive-new", self.expanded.pk, None)
+        response = self.get("viewer:archive", self.expanded.pk, None)
         self.assertContains(response, "btn-toggle-inline-cover")
         self.assertNotContains(response, "btn-toggle-regular-viewer")
         self.assertNotContains(response, 'id="regular-viewer-container"')
@@ -234,7 +234,7 @@ class ArchiveDetailPageTests(DetailPagesTestCase):
     def test_messages_are_in_the_content(self):
         self.client.force_login(self.admin)
         response = self.client.post(
-            reverse("viewer:archive-new", args=[self.plain.pk]),
+            reverse("viewer:archive", args=[self.plain.pk]),
             {"change-archive": "Submit", "title": "Changed", "zipped": "some/file.zip"},
             follow=True,
         )
@@ -245,7 +245,7 @@ class ArchiveDetailPageTests(DetailPagesTestCase):
 
     def test_information(self):
         for user in (self.user, None):
-            response = self.get("viewer:archive-new", self.expanded.pk, user)
+            response = self.get("viewer:archive", self.expanded.pk, user)
             soup = parse(response)
             # The information goes before the tools, and without stat tiles.
             page = select(soup, ".dt-page")
@@ -261,7 +261,7 @@ class ArchiveDetailPageTests(DetailPagesTestCase):
             self.assertEqual(
                 [diff.get_text(" ", strip=True) for diff in soup.select(".dt-kv-diff")], ["gallery: 12"]
             )
-        self.assertNotContains(self.get("viewer:archive-new", self.plain.pk, None), "dt-kv-diff")
+        self.assertNotContains(self.get("viewer:archive", self.plain.pk, None), "dt-kv-diff")
 
     def test_delete_archive_modal_chaika_style(self):
         self.client.force_login(self.admin)
@@ -307,7 +307,7 @@ class ArchiveDetailPageTests(DetailPagesTestCase):
         self.assertIsNotNone(standalone_soup.select_one("#da-delete-form"))
 
         # Detail page popup modal has dm-modal class
-        detail_soup = parse(self.get("viewer:archive-new", self.expanded.pk, self.admin))
+        detail_soup = parse(self.get("viewer:archive", self.expanded.pk, self.admin))
         self.assertIsNotNone(detail_soup.select_one("#popup.dm-modal"))
 
 
@@ -329,18 +329,18 @@ class GalleryDetailPageTests(DetailPagesTestCase):
 
         pks = [plain.pk, deleted.pk, private.pk, busy.pk]
         for user in (self.admin, self.collaborator, self.user):
-            self.assert_same_tools("viewer:gallery-new", pks, user)
-        self.assert_same_tools("viewer:gallery-new", pks[:2], None)
+            self.assert_same_tools("viewer:gallery", pks, user)
+        self.assert_same_tools("viewer:gallery", pks[:2], None)
 
         for pk, status in ((plain.pk, "Normal"), (deleted.pk, "Deleted"), (private.pk, "Denied")):
-            card = select(parse(self.get("viewer:gallery-new", pk, self.admin)), ".dt-tools")
+            card = select(parse(self.get("viewer:gallery", pk, self.admin)), ".dt-tools")
             self.assertEqual([b.get_text(strip=True) for b in card.select(".dt-current")], [status])
 
     def test_only_staff_can_force_a_downloader(self):
         gallery = Gallery.objects.create(gid="1", provider="panda", title="Plain", public=True)
         with patch("viewer.views.head.gallery.crawler_settings.downloaders", {"panda_archive": 1}):
-            response = self.get("viewer:gallery-new", gallery.pk, self.admin)
+            response = self.get("viewer:gallery", gallery.pk, self.admin)
             self.assertContains(response, 'name="downloader" value="panda_archive"')
-            response = self.get("viewer:gallery-new", gallery.pk, self.collaborator)
+            response = self.get("viewer:gallery", gallery.pk, self.collaborator)
             self.assertContains(response, reverse("viewer:gallery-tool", args=[gallery.pk, "download"]))
             self.assertNotContains(response, 'name="downloader"')

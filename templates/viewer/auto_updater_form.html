@@ -163,10 +163,10 @@
         {% if schedule %}
           <button type="submit" name="action" value="run" class="btn btn-sm btn-outline-info" formnovalidate title="Queue the galleries that reached an update age since the last run (saved rules)"><i class="fas fa-play me-1"></i>Run now</button>
           <button type="submit" name="action" value="run_range" class="btn btn-sm btn-outline-light" formnovalidate
-                  onclick="return confirm('Queue every gallery between the first and last update age (saved rules) for update now?');"
+                  data-pg-confirm="Queue every gallery between the first and last update age (saved rules) for update now?"
                   title="Queue every gallery between the first and last update age once, without moving the schedule"><i class="fas fa-layer-group me-1"></i>Update whole range now</button>
           <button type="submit" name="action" value="delete" class="btn btn-sm btn-outline-danger ms-auto" formnovalidate
-                  onclick="return confirm('Delete the {{ provider|escapejs }} auto updater schedule? Its galleries stop being updated automatically.');"><i class="fas fa-trash-alt me-1"></i>Delete</button>
+                  data-pg-confirm="Delete the {{ provider }} auto updater schedule? Its galleries stop being updated automatically."><i class="fas fa-trash-alt me-1"></i>Delete</button>
         {% endif %}
       </div>
     </div>

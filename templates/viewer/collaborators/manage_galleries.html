@@ -151,6 +151,8 @@
           <label class="btn btn-outline-secondary" for="f-not-in-groups">Not in match groups</label>
           <input id="f-single-group" class="btn-check" type="checkbox" name="is-in-single-group" value="1" autocomplete="off"{% if "is-in-single-group" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-single-group">Single match group</label>
+          <input id="f-missing-thumbnail" class="btn-check" type="checkbox" name="missing_thumbnail" value="1" autocomplete="off"{% if fg.missing_thumbnail == '1' %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="f-missing-thumbnail" title="Galleries with a thumbnail URL whose thumbnail was never downloaded">No local thumbnail</label>
         </div>
       </div>
 
@@ -355,6 +357,9 @@
           {% if perms.viewer.update_metadata %}
             <button type="submit" name="recall_api" class="btn btn-sm btn-outline-info" data-dm-needs-selection disabled title="Refresh metadata from provider API">
               <i class="fas fa-sync-alt me-1"></i>Recall API
+            </button>
+            <button type="submit" name="refetch_thumbnail" class="btn btn-sm btn-outline-info" data-dm-needs-selection disabled title="Download the thumbnail again from the gallery's thumbnail URL">
+              <i class="fas fa-image me-1"></i>Refetch Thumbnail
             </button>
           {% endif %}
           {% if perms.viewer.publish_gallery %}

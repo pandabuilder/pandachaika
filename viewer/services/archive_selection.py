@@ -14,8 +14,17 @@ from django.db.models import CharField, Count, Exists, F, OuterRef, Q, QuerySet
 from django.db.models.functions import Coalesce, Length
 import django.utils.timezone as django_tz
 
-from viewer.models import Archive, ArchiveGroupEntry, ArchiveManageEntry, ArchiveTag, Gallery, UserArchivePrefs
+from viewer.models import (
+    Archive,
+    ArchiveGroupEntry,
+    ArchiveManageEntry,
+    ArchiveTag,
+    Gallery,
+    GallerySubmitEntry,
+    UserArchivePrefs,
+)
 from viewer.services import cold_storage
+from viewer.services.content_index import has_contextual_info
 from viewer.views.head import (
     archive_filter_keys,
     archive_order_fields,
@@ -82,6 +91,8 @@ FLAG_FILTERS = [
     "no-custom-tags",
     "with-custom-tags",
     "with-scopeless-tags",
+    "with-context-info",
+    "no-context-info",
     "gallery-in-queue",
     "marked",
     "and-mark-conditions",
@@ -373,7 +384,8 @@ def filter_by_marks(archives: QuerySet[Archive], params: Mapping[str, typing.Any
                 num_manage_below_1=Count("manage_entries", filter=Q(manage_entries__mark_priority__lt=1, manage_entries__status=ArchiveManageEntry.StatusChoices.NORMAL)),
             ).exclude(num_manage_below_1=F("num_manage_total"))
 
-    archives = archives.distinct()
+    if mark_filters:
+        archives = archives.distinct()
 
     return archives, mark_filters
 
@@ -396,7 +408,8 @@ def filter_by_extra_files(archives: QuerySet[Archive], params: Mapping[str, typi
         archives = archives.filter(archivefileentry__file_size__gte=float(extra_file_size_from))
         extra_file_filters = True
 
-    archives = archives.distinct()
+    if extra_file_filters:
+        archives = archives.distinct()
 
     return archives, extra_file_filters
 
@@ -517,6 +530,8 @@ def filter_archives(
     version (``gallery_has_newer_version``). "gallery_deleted" and "gallery_denied" keep the archives
     whose gallery has that status; with both, the archives whose gallery has either one. "storage" keeps the "local"
     or the "cold" (offloaded) archives; it doesn't check who asks, callers drop it for users who can't use the cold storage.
+    "with-context-info" and "no-context-info" keep the archives with or without stored contextual info
+    (manga-extractor data, ``has_contextual_info``).
     """
     query: dict[str, typing.Any] = {"sort": "create_date", "asc_desc": "desc"}
     for key, value in params.items():
@@ -575,27 +590,28 @@ def filter_archives(
     if "not_downloading" in params:
         results = results.exclude(crc32="")
 
+    # Exists instead of annotating a Count: a Count joins and groups every related row of every archive.
+    custom_tags = ArchiveTag.objects.filter(archive=OuterRef("pk"), origin=ArchiveTag.ORIGIN_USER)
     if "no-custom-tags" in params:
-        results = results.annotate(
-            num_custom_tags=Count("tags", filter=Q(archivetag__origin=ArchiveTag.ORIGIN_USER))
-        ).filter(num_custom_tags=0)
+        results = results.exclude(Exists(custom_tags))
 
     if "with-custom-tags" in params:
-        results = results.annotate(
-            num_custom_tags=Count("tags", filter=Q(archivetag__origin=ArchiveTag.ORIGIN_USER))
-        ).filter(num_custom_tags__gt=0)
+        results = results.filter(Exists(custom_tags))
 
     if "with-scopeless-tags" in params:
-        results = results.annotate(
-            num_scopeless_tags=Count(
-                "tags", filter=Q(~Q(archivetag__origin=ArchiveTag.ORIGIN_USER) & Q(archivetag__tag__scope=""))
-            )
-        ).filter(num_scopeless_tags__gt=0)
+        scopeless_tags = ArchiveTag.objects.filter(archive=OuterRef("pk"), tag__scope="").exclude(
+            origin=ArchiveTag.ORIGIN_USER
+        )
+        results = results.filter(Exists(scopeless_tags))
+
+    if "with-context-info" in params:
+        results = results.filter(has_contextual_info())
+
+    if "no-context-info" in params:
+        results = results.exclude(has_contextual_info())
 
     if "gallery-in-queue" in params:
-        results = results.annotate(num_galleries_in_submit=Count("gallery__gallerysubmitentry")).filter(
-            num_galleries_in_submit__gt=0
-        )
+        results = results.filter(Exists(GallerySubmitEntry.objects.filter(gallery=OuterRef("gallery"))))
 
     return results
 

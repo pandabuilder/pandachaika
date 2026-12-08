@@ -1,13 +1,14 @@
 {% load viewer_extras %}
-<div class="page-header">
-  <h5>Gallery: {{ gallery.title }}</h5>
-</div>
+<p class="small dm-muted mb-2">Gallery: <strong class="text-reset">{{ gallery.title }}</strong></p>
+<p class="small mb-3">Before using tool <code>{{ tool }}</code>, enter a reason:</p>
 
-<h6>Before using tool: {{ tool }}, enter a reason</h6>
-
-<form action="{% url 'viewer:gallery-tool-reason' gallery.pk tool %}" method="POST">{% csrf_token %}
+<form action="{% url 'viewer:gallery-tool-reason' gallery.pk tool %}" method="POST">
+  {% csrf_token %}
   <div class="mb-3">
-    <input size="10" class="form-control" name="reason" value="" placeholder="Reason" maxlength="200"/>
+    <label class="form-label dm-lbl" for="gallery-tool-reason">Reason</label>
+    <input id="gallery-tool-reason" size="10" class="form-control form-control-sm" name="reason" value="" placeholder="Reason" maxlength="200" autofocus/>
   </div>
-  <button type="submit" name="confirm_tool" class="btn btn-light">Confirm</button>
+  <button type="submit" name="confirm_tool" class="btn btn-info btn-sm fw-semibold">
+    <i class="fas fa-check me-1"></i>Confirm
+  </button>
 </form>

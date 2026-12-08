@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 import importlib
 import importlib.util
 import inspect
@@ -6,6 +7,7 @@ from collections.abc import Callable
 from operator import itemgetter
 from types import ModuleType
 import typing
+from typing import Any, Literal
 
 from core.base.types import ProviderSettings
 from core.base.setup_utilities import GeneralUtils
@@ -20,7 +22,68 @@ if typing.TYPE_CHECKING:
     type AcceptableModules = type[BaseParser] | type[Matcher] | type[BaseDownloader]
 else:
     type AcceptableModules = typing.Any
+
 logger = logging.getLogger(__name__)
+
+type StandardDownloaderKind = Literal["info", "fake"]
+
+
+def make_standard_downloader(provider_slug: str, kind: StandardDownloaderKind) -> type["BaseDownloader"]:
+    """Create a standard provider-bound InfoDownloader or FakeDownloader subclass."""
+    from core.downloaders.handlers import BaseFakeDownloader, BaseInfoDownloader
+
+    if kind == "info":
+        base: type[BaseDownloader] = BaseInfoDownloader
+        cls_name = "InfoDownloader"
+    elif kind == "fake":
+        base = BaseFakeDownloader
+        cls_name = "FakeDownloader"
+    else:
+        raise ValueError(f"Unknown standard downloader kind: {kind!r}")
+
+    return typing.cast(
+        type["BaseDownloader"],
+        type(
+            cls_name,
+            (base,),
+            {
+                "provider": provider_slug,
+                "__module__": f"core.providers.{provider_slug}",
+            },
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class ProviderSpec:
+    """Explicit descriptor exported as ``PROVIDER`` by each provider package.
+
+    Replaces implicit reflection across magic submodule names while preserving full
+    interoperability with ``ProviderContext``, ``Settings``, and the ``viewer.Provider`` table.
+    """
+
+    slug: str
+    name: str = ""
+    home_page: str = ""
+    description: str = ""
+    information: str = ""
+    parsers: tuple[type["BaseParser"], ...] = ()
+    matchers: tuple[type["Matcher"], ...] = ()
+    downloaders: tuple[type["BaseDownloader"], ...] = ()
+    standard_downloaders: tuple[StandardDownloaderKind, ...] = ()
+    settings_class: type[ProviderSettings] | None = None
+    settings_parser: Callable[["setup.Settings", dict[str, Any]], ProviderSettings] | None = None
+    resolve_url: Callable[["models.Gallery"], str] | None = None
+    resolve_thumbnail_url: Callable[["models.Gallery"], str] | None = None
+    wanted_generator: Callable[..., Any] | None = None
+    wanted_params: tuple[Any, ...] = ()
+    constants: ModuleType | None = None
+    # Capability flags (replace hardcoded provider slug checks in core/viewer).
+    reliable_filesize: bool = True
+
+    @property
+    def display_name(self) -> str:
+        return self.name or self.slug
 
 
 def _get_provider_submodule_api(module_name: str, submodule_name: str) -> list[AcceptableModules]:
@@ -68,67 +131,173 @@ def _get_provider_submodule(module_name: str, submodule_name: str) -> ModuleType
 # to avoid having to search the file system every time it's created.
 # This is why this should be outside Settings
 class ProviderContext:
-
-    parsers: list[type["BaseParser"]] = []
-    matchers: list[type["Matcher"]] = []
-    downloaders: list[type["BaseDownloader"]] = []
-    resolvers: list[tuple[str, Callable[["setup.Settings"], ProviderSettings]]] = []
-    # Optional utilities.resolve_thumbnail_url of each provider: the URL to fetch a gallery's stored thumbnail_url from,
-    # for providers that store a URL independent of a configurable server address.
-    thumbnail_resolvers: dict[str, Callable[["models.Gallery"], str]] = {}
-    settings_parsers: list[tuple[str, Callable]] = []
-    wanted_generators: list[tuple[str, Callable]] = []
-    # Query parameters of each provider's auto wanted sources (WANTED_PARAMS of its wanted submodule).
-    wanted_params: dict[str, list] = {}
-    constants: list[tuple[str, ModuleType]] = []
-    names: list[str] = []
+    def __init__(self) -> None:
+        self.specs: dict[str, ProviderSpec] = {}
+        self.parsers: list[type["BaseParser"]] = []
+        self.matchers: list[type["Matcher"]] = []
+        self.downloaders: list[type["BaseDownloader"]] = []
+        self.resolvers: list[tuple[str, Callable[["models.Gallery"], str]]] = []
+        self._resolvers_by_provider: dict[str, Callable[["models.Gallery"], str]] = {}
+        # Optional resolve_thumbnail_url of each provider: the URL to fetch a gallery's stored thumbnail_url from,
+        # for providers that store a URL independent of a configurable server address.
+        self.thumbnail_resolvers: dict[str, Callable[["models.Gallery"], str]] = {}
+        self.settings_parsers: list[tuple[str, Callable[..., ProviderSettings]]] = []
+        self._settings_parsers_by_provider: dict[str, Callable[..., ProviderSettings]] = {}
+        self.wanted_generators: list[tuple[str, Callable[..., Any]]] = []
+        self._wanted_generators_by_provider: dict[str, Callable[..., Any]] = {}
+        # Query parameters of each provider's auto wanted sources (WANTED_PARAMS).
+        self.wanted_params: dict[str, list[Any]] = {}
+        self.constants: list[tuple[str, ModuleType]] = []
+        self.names: list[str] = []
 
     def register_providers(self, module_name_list: list[str]) -> None:
         for module_name in module_name_list:
             self.register_provider(module_name)
 
-    def register_provider(self, module_name: str) -> None:
+    def register_spec(self, spec: ProviderSpec) -> None:
         from core.base.matchers import Matcher
         from core.base.parsers import BaseParser
         from core.downloaders.handlers import BaseDownloader
 
-        # We just split the module and get their last part
-        # Only used by resolver since the others define their provider internally
+        provider_name = spec.slug
+        self.specs[provider_name] = spec
+        if provider_name not in self.names:
+            self.names.append(provider_name)
+
+        for parser_cls in spec.parsers:
+            if parser_cls not in self.parsers and issubclass(parser_cls, BaseParser):
+                self.register_parser(parser_cls)
+
+        for matcher_cls in spec.matchers:
+            if matcher_cls not in self.matchers and issubclass(matcher_cls, Matcher):
+                self.register_matcher(matcher_cls)
+
+        downloader_classes: list[type[BaseDownloader]] = list(spec.downloaders)
+        existing_types = {(d.provider, d.type) for d in downloader_classes}
+        for kind in spec.standard_downloaders:
+            if (provider_name, kind) not in existing_types:
+                downloader_classes.append(make_standard_downloader(provider_name, kind))
+                existing_types.add((provider_name, kind))
+
+        existing_registered_dls = {(d.provider, d.type) for d in self.downloaders}
+        for downloader_cls in downloader_classes:
+            if (
+                downloader_cls not in self.downloaders
+                and (downloader_cls.provider, downloader_cls.type) not in existing_registered_dls
+                and issubclass(downloader_cls, BaseDownloader)
+            ):
+                self.register_downloader(downloader_cls)
+                existing_registered_dls.add((downloader_cls.provider, downloader_cls.type))
+
+        if spec.resolve_url and provider_name not in self._resolvers_by_provider:
+            self.register_resolver(provider_name, spec.resolve_url)
+
+        if spec.resolve_thumbnail_url:
+            self.thumbnail_resolvers[provider_name] = spec.resolve_thumbnail_url
+
+        settings_parser = spec.settings_parser or spec.settings_class
+        if settings_parser and provider_name not in self._settings_parsers_by_provider:
+            self.register_settings_parser(provider_name, settings_parser)
+
+        if spec.wanted_generator and provider_name not in self._wanted_generators_by_provider:
+            self.register_wanted_generator(provider_name, spec.wanted_generator)
+            self.wanted_params[provider_name] = list(spec.wanted_params)
+
+        if spec.constants and (provider_name, spec.constants) not in self.constants:
+            self.register_constants(provider_name, spec.constants)
+
+    def register_provider(self, module_name: str) -> None:
+        try:
+            module = importlib.import_module(module_name)
+        except ImportError:
+            logger.warning("Could not import provider module: %s", module_name)
+            return
+
+        spec = getattr(module, "PROVIDER", None)
+        if spec is None:
+            factory = getattr(module, "get_provider", None)
+            if callable(factory):
+                spec = factory()
+        if isinstance(spec, ProviderSpec):
+            self.register_spec(spec)
+            return
+
+        # Legacy convention-based fallback for providers that do not export PROVIDER.
+        from core.base.matchers import Matcher
+        from core.base.parsers import BaseParser
+        from core.downloaders.handlers import BaseDownloader
+
         provider_name = module_name.split(".")[-1]
-        self.names.append(provider_name)
+        if provider_name not in self.names:
+            self.names.append(provider_name)
+
+        parsers: list[type[BaseParser]] = []
         for member in _get_provider_submodule_api(module_name, "parsers"):
             if member not in self.parsers and issubclass(member, BaseParser):
-                # logger.debug("For provider: {}, registering parser: {}".format(provider_name, member))
                 self.register_parser(member)
+                parsers.append(member)
+
+        matchers: list[type[Matcher]] = []
         for member in _get_provider_submodule_api(module_name, "matchers"):
             if member not in self.matchers and issubclass(member, Matcher):
-                # logger.debug("For provider: {}, registering matcher: {}".format(provider_name, member))
                 self.register_matcher(member)
+                matchers.append(member)
+
+        downloaders: list[type[BaseDownloader]] = []
         for member in _get_provider_submodule_api(module_name, "downloaders"):
             if member not in self.downloaders and issubclass(member, BaseDownloader):
-                # logger.debug("For provider: {}, registering downloader: {}".format(provider_name, member))
                 self.register_downloader(member)
+                downloaders.append(member)
+
         resolver = _get_provider_submodule_method(module_name, "utilities", "resolve_url")
-        if resolver and (provider_name, resolver) not in self.resolvers:
-            # logger.debug("For provider: {}, registering resolver".format(provider_name))
+        if resolver and provider_name not in self._resolvers_by_provider:
             self.register_resolver(provider_name, resolver)
+
         thumbnail_resolver = _get_provider_submodule_method(module_name, "utilities", "resolve_thumbnail_url")
         if thumbnail_resolver:
             self.thumbnail_resolvers[provider_name] = thumbnail_resolver
+
         settings_parser = _get_provider_submodule_method(module_name, "settings", "parse_config")
-        if settings_parser and (provider_name, settings_parser) not in self.settings_parsers:
-            # logger.debug("For provider: {}, registering settings parser".format(provider_name))
+        if settings_parser and provider_name not in self._settings_parsers_by_provider:
             self.register_settings_parser(provider_name, settings_parser)
+
         wanted_generator = _get_provider_submodule_method(module_name, "wanted", "wanted_generator")
-        if wanted_generator and (provider_name, wanted_generator) not in self.wanted_generators:
-            # logger.debug("For provider: {}, registering wanted generator".format(provider_name))
+        wanted_params: list[Any] = []
+        if wanted_generator and provider_name not in self._wanted_generators_by_provider:
             self.register_wanted_generator(provider_name, wanted_generator)
             wanted_module = _get_provider_submodule(module_name, "wanted")
-            self.wanted_params[provider_name] = list(getattr(wanted_module, "WANTED_PARAMS", []) or [])
+            wanted_params = list(getattr(wanted_module, "WANTED_PARAMS", []) or [])
+            self.wanted_params[provider_name] = wanted_params
+
         constants_module = _get_provider_submodule(module_name, "constants")
         if constants_module and (provider_name, constants_module) not in self.constants:
-            # logger.debug("For provider: {}, registering constants".format(provider_name))
             self.register_constants(provider_name, constants_module)
+
+        self.specs[provider_name] = ProviderSpec(
+            slug=provider_name,
+            name=getattr(constants_module, "friendly_name", "") if constants_module else "",
+            home_page=getattr(constants_module, "home_page", "") if constants_module else "",
+            description=getattr(constants_module, "description", "") if constants_module else "",
+            information=getattr(constants_module, "information", "") if constants_module else "",
+            parsers=tuple(parsers),
+            matchers=tuple(matchers),
+            downloaders=tuple(downloaders),
+            settings_parser=settings_parser,
+            resolve_url=resolver,
+            resolve_thumbnail_url=thumbnail_resolver,
+            wanted_generator=wanted_generator,
+            wanted_params=tuple(wanted_params),
+            constants=constants_module,
+        )
+
+    def get_spec(self, slug: str) -> ProviderSpec | None:
+        return self.specs.get(slug)
+
+    def get_specs(self) -> list[ProviderSpec]:
+        return list(self.specs.values())
+
+    def unreliable_filesize_providers(self) -> list[str]:
+        return [spec.slug for spec in self.specs.values() if not spec.reliable_filesize]
 
     def register_parser(self, obj: type["BaseParser"]) -> None:
         if inspect.isclass(obj):
@@ -145,65 +314,87 @@ class ProviderContext:
             if obj.provider and obj.type:
                 self.downloaders.append(obj)
 
-    def register_resolver(self, provider_name: str, obj: Callable) -> None:
+    def register_resolver(self, provider_name: str, obj: Callable[["models.Gallery"], str]) -> None:
         self.resolvers.append((provider_name, obj))
+        self._resolvers_by_provider[provider_name] = obj
 
-    def register_settings_parser(self, provider_name: str, obj: Callable) -> None:
+    def register_settings_parser(self, provider_name: str, obj: Callable[..., ProviderSettings]) -> None:
         self.settings_parsers.append((provider_name, obj))
+        self._settings_parsers_by_provider[provider_name] = obj
 
-    def register_wanted_generator(self, provider_name: str, obj: Callable) -> None:
+    def register_wanted_generator(self, provider_name: str, obj: Callable[..., Any]) -> None:
         self.wanted_generators.append((provider_name, obj))
+        self._wanted_generators_by_provider[provider_name] = obj
 
     def register_constants(self, provider_name: str, obj: ModuleType) -> None:
         self.constants.append((provider_name, obj))
 
+    def _ordered_parser_classes(self, parser_classes: list[type["BaseParser"]]) -> list[type["BaseParser"]]:
+        ordered: list[type["BaseParser"]] = []
+        for parser in parser_classes:
+            if getattr(parser, "name") == "generic":
+                ordered.append(parser)
+            else:
+                ordered.insert(0, parser)
+        return ordered
+
+    def _filter_parser_classes(
+        self, filter_name: str | None = None, filter_names: list[str] | None = None
+    ) -> list[type["BaseParser"]]:
+        if filter_name:
+            exact = [p for p in self.parsers if getattr(p, "name") == filter_name]
+            matched = exact if exact else [p for p in self.parsers if filter_name in getattr(p, "name")]
+            return self._ordered_parser_classes(matched)
+        if filter_names:
+            matched = []
+            for current_filter_name in filter_names:
+                exact = [p for p in self.parsers if getattr(p, "name") == current_filter_name]
+                candidates = exact if exact else [p for p in self.parsers if current_filter_name in getattr(p, "name")]
+                for candidate in candidates:
+                    if candidate not in matched:
+                        matched.append(candidate)
+            return self._ordered_parser_classes(matched)
+        return self._ordered_parser_classes(self.parsers)
+
     def get_parsers(
         self, settings: "setup.Settings", filter_name: str | None = None, filter_names: list[str] | None = None
     ) -> list["BaseParser"]:
-        parsers_list = list()
-        for parser in self.parsers:
-            parser_name = getattr(parser, "name")
-            if filter_name:
-                if filter_name in parser_name:
-                    parser_instance = parser(settings)
-                    if parser_name == "generic":
-                        parsers_list.append(parser_instance)
-                    else:
-                        parsers_list.insert(0, parser_instance)
-            elif filter_names:
-                for current_filter_name in filter_names:
-                    if current_filter_name in parser_name:
-                        parser_instance = parser(settings)
-                        if parser_name == "generic":
-                            parsers_list.append(parser_instance)
-                        else:
-                            parsers_list.insert(0, parser_instance)
-            else:
-                parser_instance = parser(settings)
-                if parser_name == "generic":
-                    parsers_list.append(parser_instance)
-                else:
-                    parsers_list.insert(0, parser_instance)
-
-        return parsers_list
+        return [parser(settings) for parser in self._filter_parser_classes(filter_name, filter_names)]
 
     def get_parsers_classes(self, filter_name: str | None = None) -> list[type["BaseParser"]]:
-        parsers_list = list()
-        for parser in self.parsers:
-            parser_name = getattr(parser, "name")
-            if filter_name:
-                if filter_name in parser_name:
-                    if parser_name == "generic":
-                        parsers_list.append(parser)
-                    else:
-                        parsers_list.insert(0, parser)
-            else:
-                if parser_name == "generic":
-                    parsers_list.append(parser)
-                else:
-                    parsers_list.insert(0, parser)
+        return self._filter_parser_classes(filter_name=filter_name)
 
-        return parsers_list
+    def match_gallery_url(self, url: str, settings: "setup.Settings | None" = None) -> list[tuple[str, str]]:
+        """Statelessly match ``url`` against registered parsers, returning ``(gid, provider)`` pairs.
+
+        Avoids instantiating ``BaseParser`` and its ``BaseDownloader`` instances on hot web/API paths.
+        """
+        if not url:
+            return []
+        matches: list[tuple[str, str]] = []
+        for parser_cls in self.get_parsers_classes():
+            if not parser_cls.id_from_url_implemented():
+                continue
+            if not parser_cls.accepts_url(url, settings):
+                continue
+            gid = parser_cls.id_from_url(url)
+            if gid:
+                matches.append((gid, parser_cls.name))
+        return matches
+
+    def match_first_gallery_url(self, url: str, settings: "setup.Settings | None" = None) -> tuple[str, str] | None:
+        """Return the first ``(gid, provider)`` pair matching ``url``, or ``None``."""
+        if not url:
+            return None
+        for parser_cls in self.get_parsers_classes():
+            if not parser_cls.id_from_url_implemented():
+                continue
+            if not parser_cls.accepts_url(url, settings):
+                continue
+            gid = parser_cls.id_from_url(url)
+            if gid:
+                return gid, parser_cls.name
+        return None
 
     def get_downloaders(
         self,
@@ -259,9 +450,10 @@ class ProviderContext:
         return sorted(result_downloaders, key=itemgetter(1))
 
     def get_downloaders_name_priority(
-        self, settings: "setup.Settings",
-            filter_provider: str | None = None,
-            filter_type: str | None = None
+        self,
+        settings: "setup.Settings",
+        filter_provider: str | None = None,
+        filter_type: str | None = None,
     ) -> list[tuple[str, int]]:
         downloaders = list()
         for downloader_class in self.downloaders:
@@ -362,37 +554,22 @@ class ProviderContext:
         return resolver(gallery) or thumbnail_url
 
     def get_resolve_methods(self, filter_name: str | None = None) -> list[Callable]:
-        method_list = list()
-        for method_tuple in self.resolvers:
-            method_name = method_tuple[0]
-            if filter_name:
-                if filter_name in method_name:
-                    method_list.append(method_tuple[1])
-            else:
-                method_list.append(method_tuple[1])
-
-        return method_list
+        if filter_name:
+            exact = self._resolvers_by_provider.get(filter_name)
+            return [exact] if exact is not None else []
+        return [method for _, method in self.resolvers]
 
     def get_wanted_generators(self, filter_name: str | None = None) -> list[Callable]:
-        method_list = list()
-        for method_tuple in self.wanted_generators:
-            method_name = method_tuple[0]
-            if filter_name:
-                if method_name in filter_name:
-                    method_list.append(method_tuple[1])
-            else:
-                method_list.append(method_tuple[1])
-
-        return method_list
+        if filter_name:
+            exact = self._wanted_generators_by_provider.get(filter_name)
+            return [exact] if exact is not None else []
+        return [method for _, method in self.wanted_generators]
 
     def get_wanted_generator(self, provider_name: str) -> Callable | None:
         """The wanted generator of a provider (exact name), if it has one."""
-        for name, method in self.wanted_generators:
-            if name == provider_name:
-                return method
-        return None
+        return self._wanted_generators_by_provider.get(provider_name)
 
-    def get_wanted_params(self, provider_name: str) -> list:
+    def get_wanted_params(self, provider_name: str) -> list[Any]:
         """The query parameters (WantedParam) of a provider's auto wanted sources."""
         return self.wanted_params.get(provider_name, [])
 

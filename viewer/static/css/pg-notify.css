@@ -1,0 +1,149 @@
+/*
+ * In-page confirm/alert dialogs and toasts (js/pg-notify.js). Loaded by base.html for logged-in users only.
+ * Colors come from the theme tokens (css/theme-tokens.css), so every theme applies.
+ */
+
+/* --- Dialogs (native <dialog>, shown in the top layer above any Bootstrap modal) --- */
+.pg-dialog {
+  width: min(30rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 0;
+  border: 1px solid var(--pg-border);
+  border-radius: var(--pg-radius-card);
+  background: var(--pg-bg-card);
+  color: var(--pg-text-primary);
+  box-shadow: var(--pg-shadow-fab);
+  overflow: auto;
+}
+
+.pg-dialog::backdrop {
+  background: var(--pg-bg-backdrop);
+}
+
+.pg-dialog[open] {
+  animation: pg-dialog-in 0.12s ease-out;
+}
+
+@keyframes pg-dialog-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+.pg-dialog-header {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--pg-border);
+  background: var(--pg-bg-card-header);
+}
+
+.pg-dialog-icon {
+  font-size: 1.1rem;
+  color: var(--pg-accent-blue);
+}
+
+.pg-dialog-warning .pg-dialog-icon { color: var(--pg-semantic-warning); }
+.pg-dialog-danger .pg-dialog-icon { color: var(--pg-semantic-danger); }
+.pg-dialog-danger { border-color: var(--pg-border-danger); }
+
+.pg-dialog-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.pg-dialog-body {
+  padding: 1rem;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.pg-dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding: 0.6rem 1rem;
+  border-top: 1px solid var(--pg-border);
+}
+
+/* --- Toasts --- */
+.pg-toasts {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 1090;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+  width: min(24rem, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+.pg-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.6rem 0.5rem 0.6rem 0.75rem;
+  border: 1px solid var(--pg-border);
+  border-left-width: 4px;
+  border-radius: var(--pg-radius-panel);
+  background: var(--pg-bg-card);
+  color: var(--pg-text-primary);
+  box-shadow: var(--pg-shadow-fab);
+  font-size: 0.875rem;
+  pointer-events: auto;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.pg-toast-show {
+  opacity: 1;
+  transform: none;
+}
+
+.pg-toast-icon {
+  margin-top: 0.15rem;
+}
+
+.pg-toast-info { border-left-color: var(--pg-accent-blue); }
+.pg-toast-info .pg-toast-icon { color: var(--pg-accent-blue); }
+.pg-toast-success { border-left-color: var(--pg-semantic-success); }
+.pg-toast-success .pg-toast-icon { color: var(--pg-semantic-success); }
+.pg-toast-warning { border-left-color: var(--pg-semantic-warning); }
+.pg-toast-warning .pg-toast-icon { color: var(--pg-semantic-warning); }
+.pg-toast-error { border-left-color: var(--pg-semantic-danger); }
+.pg-toast-error .pg-toast-icon { color: var(--pg-semantic-danger); }
+
+.pg-toast-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.pg-toast-title {
+  font-weight: 600;
+}
+
+.pg-toast-close {
+  flex: 0 0 auto;
+  padding: 0 0.35rem;
+  border: 0;
+  background: none;
+  color: var(--pg-text-secondary);
+  line-height: 1.4;
+}
+
+.pg-toast-close:hover,
+.pg-toast-close:focus-visible {
+  color: var(--pg-text-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pg-dialog[open] { animation: none; }
+  .pg-toast { transition: none; }
+}

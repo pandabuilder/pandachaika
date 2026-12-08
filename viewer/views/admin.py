@@ -844,13 +844,16 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
 
             return safe_redirect_back(request, reverse("viewer:logs"))
 
-    status_logs = StatusLog.objects.all()
+    status_logs = StatusLog.objects.order_by("-create_datetime", "-id")
 
     json_request = request.GET.get("json", "")
 
     log_filter_text = request.GET.get("filter", "")
     log_filter_level = request.GET.get("log-level", "")
     log_filter_logger = request.GET.get("logger-name", "")
+    log_filter_time_range = request.GET.get("time-range", "").strip()
+    log_filter_date_from = request.GET.get("date-from", "").strip()
+    log_filter_date_to = request.GET.get("date-to", "").strip()
 
     if log_filter_text:
         status_logs = status_logs.filter(msg__icontains=log_filter_text)
@@ -863,24 +866,91 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
         if int_level is not None:
             status_logs = status_logs.filter(level__gte=int_level)
 
+    time_filter_errors: list[str] = []
+    has_time_filter = False
+    has_upper_time_bound = False
+
+    if log_filter_date_from:
+        from_dt, _ = _parse_log_datetime(log_filter_date_from, end_of_unit=False)
+        if from_dt is not None:
+            status_logs = status_logs.filter(create_datetime__gte=from_dt)
+            has_time_filter = True
+        else:
+            time_filter_errors.append(f"Invalid 'From' date/time: {log_filter_date_from}")
+    elif log_filter_time_range:
+        delta = _LOG_TIME_RANGE_MAP.get(log_filter_time_range)
+        if delta is not None:
+            status_logs = status_logs.filter(create_datetime__gte=timezone.now() - delta)
+            has_time_filter = True
+        else:
+            time_filter_errors.append(f"Unknown time range: {log_filter_time_range}")
+
+    if log_filter_date_to:
+        to_dt, is_exclusive = _parse_log_datetime(log_filter_date_to, end_of_unit=True)
+        if to_dt is not None:
+            if is_exclusive:
+                status_logs = status_logs.filter(create_datetime__lt=to_dt)
+            else:
+                status_logs = status_logs.filter(create_datetime__lte=to_dt)
+            has_time_filter = True
+            has_upper_time_bound = True
+        else:
+            time_filter_errors.append(f"Invalid 'To' date/time: {log_filter_date_to}")
+
     log_filter_context_str = request.GET.get("context", "0")
     try:
         log_filter_context = max(0, min(100, int(log_filter_context_str)))
     except ValueError:
         log_filter_context = 0
 
-    has_filters = bool(log_filter_text or log_filter_logger or log_filter_level)
+    focus_id_str = request.GET.get("focus", "").strip()
+    focus_id: int | None = None
+    if focus_id_str:
+        try:
+            parsed_focus_id = int(focus_id_str)
+            if parsed_focus_id > 0:
+                focus_id = parsed_focus_id
+        except ValueError:
+            focus_id = None
+
+    has_filters = bool(log_filter_text or log_filter_logger or log_filter_level or has_time_filter)
 
     matched_ids: set[int] = set()
     is_context_view = has_filters and log_filter_context > 0
+    page_size = 25 if is_context_view else 100
+
+    focused_log: StatusLog | None = None
+    focus_status = ""
+    focused_page: int | None = None
+
+    if focus_id is not None:
+        focused_log = StatusLog.objects.filter(id=focus_id).first()
+        if focused_log is None:
+            focus_status = "not_found"
+        elif has_filters and not status_logs.filter(id=focused_log.id).exists():
+            focus_status = "filtered_out"
+        else:
+            focus_status = "found"
+            entries_ahead = status_logs.filter(
+                Q(create_datetime__gt=focused_log.create_datetime)
+                | Q(create_datetime=focused_log.create_datetime, id__gt=focused_log.id)
+            ).count()
+            focused_page = (entries_ahead // page_size) + 1
+
+    page_str = request.GET.get("page", "").strip()
+    if page_str:
+        try:
+            page = int(page_str)
+        except ValueError:
+            page = focused_page or 1
+    elif focused_page is not None:
+        page = focused_page
+    else:
+        page = 1
 
     if is_context_view:
         # Paginate the matching entries (fewer per page because each match expands by up to 2*context)
-        paginator = Paginator(status_logs, 25)
-        try:
-            page = int(request.GET.get("page", "1"))
-        except ValueError:
-            page = 1
+        paginator = Paginator(status_logs, page_size)
 
         try:
             matching_page = paginator.page(page)
@@ -912,11 +982,7 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
 
         log_lines_paginated = matching_page
     else:
-        paginator = Paginator(status_logs, 100)
-        try:
-            page = int(request.GET.get("page", "1"))
-        except ValueError:
-            page = 1
+        paginator = Paginator(status_logs, page_size)
 
         try:
             log_lines_paginated = paginator.page(page)
@@ -925,9 +991,14 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
 
         display_logs = list(log_lines_paginated)
 
-    # Attach is_match flag to each log item
+    # Attach is_match and is_focus flags to each log item
+    focused_on_page = False
     for log_item in display_logs:
+        is_focus = focused_log is not None and log_item.id == focused_log.id
+        if is_focus:
+            focused_on_page = True
         setattr(log_item, "is_match", (not is_context_view) or (log_item.id in matched_ids))
+        setattr(log_item, "is_focus", is_focus)
 
     if json_request:
         response = json.dumps(
@@ -942,6 +1013,7 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
                         "create_datetime_timestamp": int(timestamp_or_zero(x.create_datetime)),
                         "create_datetime": x.create_datetime.strftime("%Y-%m-%d %H:%M:%S.%f"),
                         "is_match": getattr(x, "is_match", True),
+                        "is_focus": getattr(x, "is_focus", False),
                     }
                     for x in display_logs
                 ],
@@ -950,6 +1022,9 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
                 "num_pages": paginator.num_pages,
                 "count": paginator.count,
                 "number": log_lines_paginated.number,
+                "focus_id": focus_id,
+                "focus_page": focused_page,
+                "focus_status": focus_status,
             },
             # indent=2,
             sort_keys=True,
@@ -965,8 +1040,72 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
         "level_counts": _recent_log_level_counts(),
         "log_level_filter": log_filter_level,
         "has_filters": has_filters,
+        "has_upper_time_bound": has_upper_time_bound,
+        "time_range_choices": [(key, label) for key, label, _ in LOG_TIME_RANGES],
+        "log_time_range": log_filter_time_range if not log_filter_date_from else "",
+        "log_date_from": log_filter_date_from,
+        "log_date_to": log_filter_date_to,
+        "time_filter_errors": time_filter_errors,
+        "focus_id": focus_id,
+        "focused_log": focused_log,
+        "focus_status": focus_status,
+        "focused_page": focused_page,
+        "focused_on_page": focused_on_page,
     }
     return render(request, "viewer/logs.html", d)
+
+
+LOG_TIME_RANGES: tuple[tuple[str, str, datetime.timedelta], ...] = (
+    ("15m", "Last 15 minutes", datetime.timedelta(minutes=15)),
+    ("1h", "Last 1 hour", datetime.timedelta(hours=1)),
+    ("6h", "Last 6 hours", datetime.timedelta(hours=6)),
+    ("24h", "Last 24 hours", datetime.timedelta(hours=24)),
+    ("7d", "Last 7 days", datetime.timedelta(days=7)),
+    ("30d", "Last 30 days", datetime.timedelta(days=30)),
+)
+_LOG_TIME_RANGE_MAP: dict[str, datetime.timedelta] = {key: delta for key, _label, delta in LOG_TIME_RANGES}
+
+
+def _parse_log_datetime(value: str, *, end_of_unit: bool = False) -> tuple[datetime.datetime | None, bool]:
+    """Parse a date or datetime string for log filtering.
+
+    Returns ``(dt, is_exclusive)``. When ``end_of_unit`` is True, coarser inputs (date only,
+    ``HH:MM``, or ``HH:MM:SS`` without fractional seconds) expand to an exclusive upper bound
+    covering the full day/minute/second so logs within that unit are included.
+    """
+    raw = value.strip()
+    if not raw:
+        return None, False
+
+    parsed_date = parse_date(raw)
+    if parsed_date is not None:
+        day_dt = datetime.datetime.combine(parsed_date, datetime.time.min)
+        if timezone.is_naive(day_dt):
+            day_dt = timezone.make_aware(day_dt, timezone.get_current_timezone())
+        if end_of_unit:
+            return day_dt + datetime.timedelta(days=1), True
+        return day_dt, False
+
+    dt = parse_datetime(raw)
+    if dt is not None:
+        if timezone.is_naive(dt):
+            dt = timezone.make_aware(dt, timezone.get_current_timezone())
+        if not end_of_unit:
+            return dt, False
+        sep = "T" if "T" in raw else ("t" if "t" in raw else " ")
+        time_part = raw.split(sep, 1)[1] if sep in raw else ""
+        time_core = time_part.rstrip("Zz")
+        for sign in ("+", "-"):
+            if sign in time_core:
+                time_core = time_core.split(sign, 1)[0]
+        if "." in time_core:
+            return dt, False
+        colon_count = time_core.count(":")
+        if colon_count >= 2:
+            return dt + datetime.timedelta(seconds=1), True
+        return dt + datetime.timedelta(minutes=1), True
+
+    return None, False
 
 
 def _recent_log_level_counts(hours: int = 24) -> dict[str, int]:

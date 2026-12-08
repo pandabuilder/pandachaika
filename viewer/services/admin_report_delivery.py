@@ -115,6 +115,14 @@ def report_page_url(report: dict[str, Any], crawler_settings: Any) -> str:
     return urljoin(base_url, reverse("viewer:admin-report")) + "?" + query
 
 
+def site_identity(crawler_settings: Any) -> tuple[str, str]:
+    """Name and base URL of this site, to tell the reports of several instances apart (empty when not configured)."""
+    urls = getattr(crawler_settings, "urls", None)
+    if urls is None:
+        return "", ""
+    return urls.site_label(), urls.main_webserver_url or ""
+
+
 def render_report_email(
     report: dict[str, Any], subscription: AdminReportSubscription, crawler_settings: Any
 ) -> tuple[str, str, str]:
@@ -130,10 +138,15 @@ def render_report_email(
     else:
         summary = "nothing needs attention"
 
+    site_name, site_url = site_identity(crawler_settings)
     with timezone.override(subscription.zone):
         until_local = timezone.localtime(report["until"])
         subject = f"Admin report {until_local:%Y-%m-%d %H:%M}: {summary}"
+        if site_name:
+            subject = f"[{site_name}] {subject}"
         context = {
+            "site_name": site_name,
+            "site_url": site_url,
             "report": report,
             "s": report["sections"],
             "summary": summary,

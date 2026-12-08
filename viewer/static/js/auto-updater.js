@@ -153,10 +153,10 @@
 
   Editor.prototype.bind = function () {
     const self = this;
-    this.root.querySelectorAll('[data-au-preset]').forEach(btn => btn.addEventListener('click', () => {
+    this.root.querySelectorAll('[data-au-preset]').forEach(btn => btn.addEventListener('click', async () => {
       const preset = self.data.presets.find(p => p.key === btn.dataset.auPreset);
       if (!preset) return;
-      if (self.rules.length && !confirm(`Replace the rules with "${preset.name}"?`)) return;
+      if (self.rules.length && !(await PG.confirm(`Replace the rules with "${preset.name}"?`, { confirmText: 'Replace', variant: 'warning' }))) return;
       self.rules = preset.rules.map(r => ({ from: r.from, to: r.to !== undefined ? r.to : r.from, every: r.every || '' }));
       self.domain = null;
       self.render();

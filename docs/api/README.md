@@ -82,7 +82,7 @@ Every API error has the same envelope and a matching HTTP status:
 | :--- | :--- | :--- |
 | `400` | `bad_request`, `unknown_command`, `invalid_json`, `missing_field`, `empty_body` | Malformed request, unknown command, invalid parameter or body. |
 | `401` | `not_authenticated`, `invalid_token` | The command needs authentication, or (on `/api/v1/`) the bearer token is unknown, expired or revoked. Has a `WWW-Authenticate: Bearer` header. |
-| `403` | `forbidden`, `insufficient_scope` | The user lacks the Django permission, or (on `/api/v1/`) the token lacks the scope. |
+| `403` | `forbidden`, `insufficient_scope`, `csrf_failed` | The user lacks the Django permission, (on `/api/v1/`) the token lacks the scope, or a session-authenticated write request failed CSRF validation. |
 | `404` | `not_found` | The object does not exist or isn't visible to the caller. |
 | `405` | `method_not_allowed` | Unsupported HTTP method. Has an `Allow` header. |
 | `415` | `unsupported_media_type` | Form-encoded body instead of JSON. |
@@ -143,7 +143,10 @@ other tasks return `404`.
   as the archive ID or the links), the deletion options for delete tasks and `crawl_stats` for crawler tasks.
   `details` holds what the worker recorded when the task completed, for the task types that record something:
   the `requested`/`fetched`/`updated`/`failed`/`unsupported` counts for `gallery_updater` (`?update-metadata=`), the
-  pruned row counts for `database_prune`, the counters of the check for `archive_file_check`.
+  pruned row counts for `database_prune`, the counters of the check for `archive_file_check`, the deleted count for
+  delete tasks. `summary` (when `details` has something to summarize) is the same in one line, as shown in the web
+  UI: `{"text": "3 updated, 1 failed", "level": "partial"}`. `level` is `ok`, `partial` (some items failed or need a
+  look) or `failed` (the task completed, but nothing worked, e.g. every link failed).
 - `error_message` is set for failed tasks.
 
 ### Batch Task Status (`GET ?tasks=<id1>,<id2>`)
@@ -208,7 +211,7 @@ Authentication is accepted via:
   | Last used | Updated when the token authenticates, at most once a minute. |
 
   Scopes only restrict a token; they never give it more than its user is allowed to do. Session logins are not limited by scopes.
-- **Session Cookie**: Standard Django session authentication (e.g. active web session or via API login).
+- **Session Cookie**: Standard Django session authentication (e.g. active web session or via API login). Unsafe HTTP methods (`POST`, `PUT`, `DELETE`) authenticated by session cookie require a valid Django CSRF token (`X-CSRFToken` header matching the `csrftoken` cookie); bearer token requests skip CSRF verification.
 
 ### 3. Login, Logout, and State-Changing Web Action Endpoints
 For session-based integration, helper endpoints are available in [`viewer/views/api/routes.py`](../../viewer/views/api/routes.py):
@@ -224,7 +227,7 @@ For session-based integration, helper endpoints are available in [`viewer/views/
   {"success": false, "message": "Invalid login credentials."}
   ```
 - **Logout**: `POST /api-logout/`  
-  Clears the session. Response:
+  Clears the session (requires a valid CSRF token when authenticated by session cookie). Response:
   ```json
   {"success": true, "message": "Logged out."}
   ```

@@ -144,14 +144,48 @@ class TaskQueue(models.Model):
         :return: (re-queued count, failed count)
         """
         processing = queryset.filter(status=cls.Status.PROCESSING)
-        failed = processing.filter(attempts__gte=F("max_attempts")).update(
-            status=cls.Status.FAILED,
-            finished_at=django_tz.now(),
-            worker_pid=None,
-            error_message=reason,
-        )
+        failed_pks = list(processing.filter(attempts__gte=F("max_attempts")).values_list("pk", flat=True))
+        failed = 0
+        if failed_pks:
+            failed = cls.objects.filter(pk__in=failed_pks, status=cls.Status.PROCESSING).update(
+                status=cls.Status.FAILED,
+                finished_at=django_tz.now(),
+                worker_pid=None,
+                error_message=reason,
+            )
+
+            def send_failed_signals() -> None:
+                for task in cls.objects.filter(pk__in=failed_pks, status=cls.Status.FAILED):
+                    task.send_failed_signal()
+
+            transaction.on_commit(send_failed_signals)
         requeued = queryset.filter(status=cls.Status.PROCESSING).update(status=cls.Status.PENDING, worker_pid=None)
         return requeued, failed
+
+    def send_failed_signal(self) -> None:
+        """Tell the rest of the app (notifications) that this task failed. Never raises."""
+        try:
+            from viewer.signals import task_failed
+
+            task_failed.send(sender=TaskQueue, task=self)
+        except Exception:
+            logger.warning("Could not send the task failed signal for Task #%s", self.pk, exc_info=True)
+
+    def mark_failed(self, error_message: str, traceback_text: str = "") -> bool:
+        """Mark this running task failed, unless it already finished or was cancelled. True when it was marked."""
+        self.refresh_from_db()
+        if self.status != self.Status.PROCESSING:
+            return False
+        self.status = self.Status.FAILED
+        self.finished_at = django_tz.now()
+        self.error_message = error_message
+        update_fields = ["status", "finished_at", "error_message"]
+        if traceback_text:
+            self.traceback = traceback_text
+            update_fields.append("traceback")
+        self.save(update_fields=update_fields)
+        self.send_failed_signal()
+        return True
 
     @property
     def wanted(self) -> list[str]:

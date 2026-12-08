@@ -24,7 +24,7 @@ class MyEventLogViewTests(TestCase):
 
     def setUp(self):
         self.client = Client()
-        self.client.login(username=self.user.username, password="password123")
+        self.client.force_login(self.user)
         self.url = reverse("viewer:my-event-log")
 
     def test_requires_login(self):
@@ -81,7 +81,7 @@ class ActivityEventLogViewTests(TestCase):
 
     def test_filters_still_work(self):
         client = Client()
-        client.login(username=self.user.username, password="password123")
+        client.force_login(self.user)
         url = reverse("viewer:activity-event-log")
         self.assertEqual(client.get(url).context["results"].paginator.count, 2)
         self.assertEqual(client.get(url, {"data_field": "second"}).context["results"].paginator.count, 1)

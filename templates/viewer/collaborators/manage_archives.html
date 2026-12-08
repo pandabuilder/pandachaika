@@ -173,6 +173,10 @@
           <label class="btn btn-outline-secondary" for="f-no-custom-tags">No custom tags</label>
           <input id="f-with-custom-tags" class="btn-check" type="checkbox" name="with-custom-tags" value="1" autocomplete="off"{% if "with-custom-tags" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-with-custom-tags">Has custom tags</label>
+          <input id="f-with-context-info" class="btn-check" type="checkbox" name="with-context-info" value="1" autocomplete="off"{% if "with-context-info" in fg %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="f-with-context-info" title="Contextual info (manga-extractor data) was extracted for the archive or its pages">Has context info</label>
+          <input id="f-no-context-info" class="btn-check" type="checkbox" name="no-context-info" value="1" autocomplete="off"{% if "no-context-info" in fg %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="f-no-context-info" title="No contextual info extracted yet: select them to queue the extraction">No context info</label>
           <input id="f-scopeless" class="btn-check" type="checkbox" name="with-scopeless-tags" value="1" autocomplete="off"{% if "with-scopeless-tags" in fg %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-scopeless">Has scopeless tags</label>
           <input id="f-diff-filesize" class="btn-check" type="checkbox" name="diff-filesize" value="1" autocomplete="off"{% if "diff-filesize" in fg %} checked{% endif %}>

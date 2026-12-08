@@ -3,7 +3,7 @@
   "info": {
     "title": "Panda Backup API",
     "version": "1",
-    "description": "JSON API of Panda Backup.\n\n**Commands.** Requests are routed by a command key in the query string: `GET /api/v1/?archive=5`,\n`DELETE /api/v1/?wanted-gallery=3`. If a request has several command keys, the first one in this document's order\nwins. `GET /api/v1/` without parameters returns links to this document.\n\n**Authentication.** Anonymous requests can read public data. Send `Authorization: Bearer <token>` (create tokens\non your profile page) or use a session login. Tokens have scopes: `read` for GET, `write` for POST/PUT/DELETE,\n`remote` for `/api/v1/remote/`. On `/api/v1/`, a bad or expired token is an error (401) rather than an anonymous\nrequest. Write commands also need the Django permission listed on each operation.\n\n**Errors.** Errors use one envelope, `{\"error\": {\"code\": \"...\", \"message\": \"...\"}}`, with a matching HTTP status.\n\n**Background tasks.** Commands that queue worker tasks return `task_id` (or `task_ids`) and a `status_url`;\npoll it (`GET ?task=<id>` or `GET ?tasks=<id1>,<id2>`) until `active` is false.\n\n**Legacy routes.** `/api/`, `/api` and `/jsearch/` accept the same commands; their errors also carry the\nmessage in `result`. `/r-api/...` and `/admin-api/` (or `/jsonapi/`) are deprecated: their responses have\n`Deprecation` and `Link: rel=\"successor-version\"` headers naming the `/api/v1/` replacement.\n"
+    "description": "JSON API of Panda Backup.\n\n**Commands.** Requests are routed by a command key in the query string: `GET /api/v1/?archive=5`,\n`DELETE /api/v1/?wanted-gallery=3`. If a request has several command keys, the first one in this document's order\nwins. `GET /api/v1/` without parameters returns links to this document.\n\n**Authentication.** Anonymous requests can read public data. Send `Authorization: Bearer <token>` (create tokens\non your profile page) or use a session login. Tokens have scopes: `read` for GET, `write` for POST/PUT/DELETE,\n`remote` for `/api/v1/remote/`. On `/api/v1/`, a bad or expired token is an error (401) rather than an anonymous\nrequest. Session-authenticated unsafe requests (`POST`, `PUT`, `DELETE`) require a valid Django CSRF token\n(`X-CSRFToken` header); bearer token requests are exempt from CSRF. Write commands also need the Django permission\nlisted on each operation.\n\n**Errors.** Errors use one envelope, `{\"error\": {\"code\": \"...\", \"message\": \"...\"}}`, with a matching HTTP status.\n\n**Background tasks.** Commands that queue worker tasks return `task_id` (or `task_ids`) and a `status_url`;\npoll it (`GET ?task=<id>` or `GET ?tasks=<id1>,<id2>`) until `active` is false.\n\n**Legacy routes.** `/api/`, `/api` and `/jsearch/` accept the same commands; their errors also carry the\nmessage in `result`. `/r-api/...` and `/admin-api/` (or `/jsonapi/`) are deprecated: their responses have\n`Deprecation` and `Link: rel=\"successor-version\"` headers naming the `/api/v1/` replacement.\n"
   },
   "servers": [
     {
@@ -12,6 +12,9 @@
     }
   ],
   "tags": [
+    {
+      "name": "Search"
+    },
     {
       "name": "Tasks"
     },
@@ -38,6 +41,705 @@
     }
   ],
   "paths": {
+    "/api/v1/?es-histogram": {
+      "get": {
+        "operationId": "get_es_histogram",
+        "tags": [
+          "Search"
+        ],
+        "summary": "Histogram of the archive or gallery Elasticsearch index over a date field",
+        "description": "Counts the items matching the same filters as es-search (all selections applied) per period. With stack, each bar is split by the most frequent values over the whole result, the same values in every bar; other is the rest (not given for tags, where an item counts once per tag). Answers 400 when the histogram would have more than 3000 bars.\n\nAnonymous callers only see public data.",
+        "parameters": [
+          {
+            "name": "es-histogram",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Index: archive or gallery."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Text searched in titles and tags (simple query syntax: \"phrase\", -exclude, a | b, prefix*)."
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Full tag (scope:name) the results must have; prefix with - to exclude. Comma-separated or repeated.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Facet value; repeat for several (OR-ed), prefix with - to exclude.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Facet value; repeat for several (OR-ed), prefix with - to exclude.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "source_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Archives only. Facet value; repeat for several, prefix with - to exclude.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Galleries only. Facet value; repeat for several, prefix with - to exclude.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "uploader",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Galleries only. Facet value; repeat for several, prefix with - to exclude.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "expunged",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Galleries only. true or false.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "disowned",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Galleries only. true or false.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "public",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Authenticated callers only. true or false.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "size_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "File size in bytes, inclusive."
+          },
+          {
+            "name": "size_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "File size in bytes, inclusive."
+          },
+          {
+            "name": "image_count_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "image_count_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "rating_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "description": "Galleries only."
+          },
+          {
+            "name": "rating_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "description": "Galleries only."
+          },
+          {
+            "name": "posted_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Date (YYYY-MM-DD) the gallery was posted."
+          },
+          {
+            "name": "posted_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Date (YYYY-MM-DD), inclusive."
+          },
+          {
+            "name": "published_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Archives only. Date (YYYY-MM-DD) the archive was made public."
+          },
+          {
+            "name": "published_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Archives only. Date (YYYY-MM-DD), inclusive."
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Authenticated callers only. Date (YYYY-MM-DD) the item was added."
+          },
+          {
+            "name": "created_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Authenticated callers only. Date (YYYY-MM-DD), inclusive."
+          },
+          {
+            "name": "field",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Date to count by: posted (default), published (archives), created (authenticated)."
+          },
+          {
+            "name": "interval",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "year (default), quarter, month, week or day."
+          },
+          {
+            "name": "stack",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Split each bar by tags or by a facet (category, reason, source_type, provider, ...)."
+          },
+          {
+            "name": "stack_filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only stack by values containing this text."
+          },
+          {
+            "name": "stack_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Number of values to stack by, 1-8 (default 8), the most frequent ones."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": [
+                    "object",
+                    "array"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "read"
+      }
+    },
+    "/api/v1/?es-search": {
+      "get": {
+        "operationId": "get_es_search",
+        "tags": [
+          "Search"
+        ],
+        "summary": "Faceted search of the archive or gallery Elasticsearch index",
+        "description": "Search with facets (counts per value, ignoring the facet's own selection), range bounds and totals. The query is built by the server from these parameters only. Anonymous callers only match public items; authenticated callers match every indexed item and can filter and sort by public and create date. The schema key lists the facets, ranges and sorts available to the caller. Pages stop at the index's max_result_window. Answers 404 index_not_found when the index doesn't exist on this instance, and 503 search_unavailable when Elasticsearch is disabled or unreachable.\n\nAnonymous callers only see public data.",
+        "parameters": [
+          {
+            "name": "es-search",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Index to search: archive or gallery."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Text searched in titles and tags (simple query syntax: \"phrase\", -exclude, a | b, prefix*)."
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Full tag (scope:name) the results must have; prefix with - to exclude. Comma-separated or repeated.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Facet value; repeat for several (OR-ed), prefix with - to exclude.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Facet value; repeat for several (OR-ed), prefix with - to exclude.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "source_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Archives only. Facet value; repeat for several, prefix with - to exclude.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Galleries only. Facet value; repeat for several, prefix with - to exclude.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "uploader",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Galleries only. Facet value; repeat for several, prefix with - to exclude.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "expunged",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Galleries only. true or false.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "disowned",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Galleries only. true or false.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "public",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Authenticated callers only. true or false.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "size_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "File size in bytes, inclusive."
+          },
+          {
+            "name": "size_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "File size in bytes, inclusive."
+          },
+          {
+            "name": "image_count_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "image_count_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "rating_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "description": "Galleries only."
+          },
+          {
+            "name": "rating_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "description": "Galleries only."
+          },
+          {
+            "name": "posted_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Date (YYYY-MM-DD) the gallery was posted."
+          },
+          {
+            "name": "posted_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Date (YYYY-MM-DD), inclusive."
+          },
+          {
+            "name": "published_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Archives only. Date (YYYY-MM-DD) the archive was made public."
+          },
+          {
+            "name": "published_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Archives only. Date (YYYY-MM-DD), inclusive."
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Authenticated callers only. Date (YYYY-MM-DD) the item was added."
+          },
+          {
+            "name": "created_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Authenticated callers only. Date (YYYY-MM-DD), inclusive."
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "relevance, size, image_count, and per index public_date, original_date (archives), posted_date, rating (galleries), create_date (authenticated callers)."
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "asc or desc (default)."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "1-100, default 24."
+          },
+          {
+            "name": "aggs",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "0 to skip the facets, range bounds and totals (faster paging)."
+          },
+          {
+            "name": "tag_facet_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Number of tags in the tag facet, 0-200, default 60."
+          },
+          {
+            "name": "tag_filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only list tags containing this text in the tag facet."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": [
+                    "object",
+                    "array"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "read"
+      }
+    },
     "/api/v1/?task": {
       "get": {
         "operationId": "get_task",
@@ -865,6 +1567,113 @@
                     "object",
                     "array"
                   ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "read"
+      }
+    },
+    "/api/v1/?compare-archives": {
+      "get": {
+        "operationId": "get_compare_archives",
+        "tags": [
+          "Archives"
+        ],
+        "summary": "Archives, their images and image hashes, to compare them",
+        "description": "Images and hashes are keyed by image position. Hashes come from the stored ones; users with viewer.download_gallery can use every algorithm, and archives without stored hashes are hashed from their file (slow). Others only get sha1 and phash, and nothing for archives without stored hashes. Anonymous callers only see public archives, and only get image URLs for extracted images.\n\nAnonymous callers only see public data.",
+        "parameters": [
+          {
+            "name": "compare-archives",
+            "in": "query",
+            "required": true,
+            "allowEmptyValue": true,
+            "description": "Command flag; its value is ignored.",
+            "schema": {
+              "type": "string",
+              "default": ""
+            }
+          },
+          {
+            "name": "pk",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "description": "Archive ID (repeat the parameter), at most 20.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "algos",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Hash algorithm (repeat the parameter): sha1, phash, ahash, dhash, whash-haar, whash-db4 or colorhash.",
+            "style": "form",
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "archives": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "algorithms": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Algorithms used."
+                    },
+                    "hashes": {
+                      "type": "object",
+                      "description": "Algorithm -> archive ID -> image position -> hash.",
+                      "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -7336,6 +8145,7 @@
                   "not_authenticated",
                   "invalid_token",
                   "insufficient_scope",
+                  "csrf_failed",
                   "forbidden",
                   "not_found",
                   "method_not_allowed",
@@ -7446,7 +8256,7 @@
               "object",
               "null"
             ],
-            "description": "Null while the task is active. outcome, targets (the task's arguments), the deletion options for delete tasks, crawl_stats for crawler tasks and details (what the worker recorded on completion, for the task types that record something)."
+            "description": "Null while the task is active. outcome, targets (the task's arguments), the deletion options for delete tasks, crawl_stats for crawler tasks, details (what the worker recorded on completion, for the task types that record something) and summary ({text, level}: details in one line, level ok, partial or failed; failed flags a task that completed without doing its job, e.g. every link failed)."
           },
           "poll_delay_ms": {
             "type": "integer",
@@ -7560,7 +8370,7 @@
         }
       },
       "Forbidden": {
-        "description": "The user lacks the permission, or the token lacks the scope, this command needs.",
+        "description": "The user lacks the permission, the token lacks the scope, or CSRF validation failed.",
         "content": {
           "application/json": {
             "schema": {

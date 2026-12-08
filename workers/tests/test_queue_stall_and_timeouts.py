@@ -17,8 +17,12 @@ User = get_user_model()
 
 class QueueStallAndTimeoutFixesTests(TestCase):
 
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="stalltestuser", password="password123")
+
     def setUp(self):
-        self.user = User.objects.create_user(username="stalltestuser", password="password123")
         self.settings = Settings(load_from_disk=False)
 
     def test_claim_next_events_ignores_non_queued_in_progress_and_avoids_head_of_line_blocking(self):

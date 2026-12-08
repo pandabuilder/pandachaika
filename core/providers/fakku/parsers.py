@@ -2,14 +2,11 @@
 import json
 import logging
 import re
-import typing
-from collections import defaultdict
 from datetime import datetime
 
 import bs4
 import feedparser
 from bs4 import BeautifulSoup
-from django.db.models import QuerySet
 from dateutil import parser as date_parser
 
 from core.base.parsers import BaseParser
@@ -17,9 +14,6 @@ from core.base.utilities import construct_request_dict, get_oldest_entry_from_wa
 from core.base.types import GalleryData
 from core.base.utilities import translate_tag
 from . import constants, utilities
-
-if typing.TYPE_CHECKING:
-    from viewer.models import WantedGallery
 
 logger = logging.getLogger(__name__)
 
@@ -287,30 +281,9 @@ class Parser(BaseParser):
         else:
             return None
 
-    # Even if we just call the single method, it allows to upgrade this easily in case group calls are supported
-    # afterward. Requests are paced by the provider's rate limit.
-    def get_values_from_gallery_link_list(self, links: list[str]) -> list[GalleryData]:
-        response = []
-        for i, element in enumerate(links):
-            logger.info(
-                "Calling API ({}). "
-                "Gallery URL: {}, count: {}, total galleries: {}".format(self.name, element, i + 1, len(links))
-            )
-
-            values = self.fetch_gallery_data(element)
-            if values:
-                response.append(values)
-            else:
-                logger.error("Failed fetching: {}, gallery might not exist".format(element))
-                continue
-        return response
-
     # We disable FAKKU json here (single point) until it's enabled again.
-    def fetch_gallery_data(self, url) -> GalleryData | None:
+    def fetch_gallery_data(self, url: str) -> GalleryData | None:
         return self.get_values_from_gallery_link(url)
-
-    def fetch_multiple_gallery_data(self, url_list: list[str]) -> list[GalleryData] | None:
-        return self.get_values_from_gallery_link_list(url_list)
 
     @staticmethod
     def id_from_url(url: str) -> str | None:
@@ -320,25 +293,9 @@ class Parser(BaseParser):
         else:
             return None
 
-    def crawl_urls(
-        self,
-        urls: list[str],
-        wanted_filters: QuerySet | None = None,
-        wanted_only: bool = False,
-        preselected_wanted_matches: dict[str, list["WantedGallery"]] | None = None,
-    ) -> None:
-
-        unique_urls = set()
-        gallery_data_list = []
-        fetch_format_galleries = []
-        gallery_wanted_lists: dict[str, list["WantedGallery"]] = preselected_wanted_matches or defaultdict(list)
-
-        if not self.downloaders:
-            logger.warning("No downloaders enabled, returning.")
-            return
-
+    def extract_gallery_urls(self, urls: list[str]) -> set[str]:
+        unique_urls: set[str] = set()
         for url in urls:
-
             if constants.no_scheme_url not in url:
                 logger.warning("Invalid URL, skipping: {}".format(url))
                 continue
@@ -354,101 +311,7 @@ class Parser(BaseParser):
                 if found_urls is not None:
                     logger.warning("Found {} gallery pages".format(len(found_urls)))
                     unique_urls.update(found_urls)
-
-        discarded_count = 0
-        for gallery in unique_urls:
-            gid = self.id_from_url(gallery)
-            if not gid:
-                continue
-
-            discard_approved, discard_message = self.discard_gallery_by_internal_checks(gallery_id=gid, link=gallery)
-
-            if discard_approved:
-                discarded_count += 1
-                if not self.settings.silent_processing:
-                    logger.info(discard_message)
-                continue
-
-            fetch_format_galleries.append(gallery)
-
-        self.log_database_check_summary(
-            total=len(unique_urls),
-            existing=discarded_count,
-            discarded=discarded_count,
-            to_update=0,
-        )
-
-        collector = getattr(self.settings, "crawl_batch_collector", None)
-        summary_log = (
-            logger.debug if (collector is not None and getattr(collector, "suppress_summary_logs", True)) else logger.info
-        )
-
-        if len(fetch_format_galleries) == 0:
-            summary_log("No galleries need downloading, returning.")
-            return
-
-        summary_log(
-            "Queued %d galleries to fetch metadata (out of %d total).",
-            len(fetch_format_galleries),
-            len(unique_urls),
-        )
-
-        galleries_data = self.fetch_multiple_gallery_data(fetch_format_galleries)
-
-        if not galleries_data:
-            return
-
-        banned_count = 0
-        unmatched_wanted_count = 0
-        matched_wanted_count = 0
-
-        for internal_gallery_data in galleries_data:
-
-            if not internal_gallery_data.link:
-                continue
-
-            banned_result, banned_reasons = self.general_utils.discard_by_gallery_data(
-                internal_gallery_data.tags, internal_gallery_data.uploader, gallery_data=internal_gallery_data
-            )
-
-            if banned_result:
-                banned_count += 1
-                if self.gallery_callback:
-                    self.gallery_callback(None, internal_gallery_data.link, "banned_data")
-
-                if not self.settings.silent_processing:
-                    logger.info(
-                        "Skipping gallery link {}, discarded reasons: {}".format(
-                            internal_gallery_data.link, banned_reasons
-                        )
-                    )
-                continue
-
-            if wanted_filters:
-                self.compare_gallery_with_wanted_filters(
-                    internal_gallery_data, internal_gallery_data.link, wanted_filters, gallery_wanted_lists
-                )
-                if wanted_only and not gallery_wanted_lists[internal_gallery_data.gid]:
-                    unmatched_wanted_count += 1
-                    continue
-
-            if len(gallery_wanted_lists.get(internal_gallery_data.gid, [])) > 0:
-                matched_wanted_count += 1
-
-            gallery_data_list.append(internal_gallery_data)
-
-        self.log_metadata_evaluation_summary(
-            total_evaluated=len(fetch_format_galleries),
-            accepted=len(gallery_data_list),
-            matched_wanted=matched_wanted_count,
-            unmatched_wanted=unmatched_wanted_count,
-            banned=banned_count,
-            errors=0,
-            wanted_filters=bool(wanted_filters),
-            wanted_only=wanted_only,
-        )
-
-        self.pass_gallery_data_to_downloaders(gallery_data_list, gallery_wanted_lists)
+        return unique_urls
 
     def get_galleries_from_general_page_link(self, url: str) -> set[str] | None:
         request_dict = construct_request_dict(self.settings, self.own_settings)

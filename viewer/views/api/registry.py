@@ -11,6 +11,7 @@ from typing import Any
 
 from django.http import HttpResponse
 
+from viewer.views.api.handlers.compare import MAX_COMPARED_ARCHIVES, handle_get_compare_archives
 from viewer.views.api.handlers.delete import (
     handle_delete_archive,
     handle_delete_archive_group,
@@ -71,6 +72,8 @@ from viewer.views.api.handlers.reader import (
     handle_post_extract_archive,
     handle_post_reduce_archive,
 )
+from viewer.views.api.handlers.search import handle_get_es_histogram, handle_get_es_search
+from viewer.services.es_search import MAX_HISTOGRAM_BUCKETS
 from viewer.views.api.handlers.tasks import handle_get_task, handle_get_tasks
 from viewer.views.head import archive_filter_keys, gallery_filter_keys, wanted_gallery_filter_keys
 
@@ -271,10 +274,80 @@ TAG_WANTED = "Wanted galleries"
 TAG_READER = "Reader"
 TAG_TASKS = "Tasks"
 TAG_USER = "User"
+TAG_SEARCH = "Search"
+
+ES_SEARCH_PARAMS = (
+    Param("q", "Text searched in titles and tags (simple query syntax: \"phrase\", -exclude, a | b, prefix*)."),
+    Param("tag", "Full tag (scope:name) the results must have; prefix with - to exclude. Comma-separated or repeated.", multi=True),
+    Param("category", "Facet value; repeat for several (OR-ed), prefix with - to exclude.", multi=True),
+    Param("reason", "Facet value; repeat for several (OR-ed), prefix with - to exclude.", multi=True),
+    Param("source_type", "Archives only. Facet value; repeat for several, prefix with - to exclude.", multi=True),
+    Param("provider", "Galleries only. Facet value; repeat for several, prefix with - to exclude.", multi=True),
+    Param("uploader", "Galleries only. Facet value; repeat for several, prefix with - to exclude.", multi=True),
+    Param("expunged", "Galleries only. true or false.", multi=True),
+    Param("disowned", "Galleries only. true or false.", multi=True),
+    Param("public", "Authenticated callers only. true or false.", multi=True),
+    Param("size_from", "File size in bytes, inclusive.", "integer"),
+    Param("size_to", "File size in bytes, inclusive.", "integer"),
+    Param("image_count_from", type="integer"),
+    Param("image_count_to", type="integer"),
+    Param("rating_from", "Galleries only.", "number"),
+    Param("rating_to", "Galleries only.", "number"),
+    Param("posted_from", "Date (YYYY-MM-DD) the gallery was posted."),
+    Param("posted_to", "Date (YYYY-MM-DD), inclusive."),
+    Param("published_from", "Archives only. Date (YYYY-MM-DD) the archive was made public."),
+    Param("published_to", "Archives only. Date (YYYY-MM-DD), inclusive."),
+    Param("created_from", "Authenticated callers only. Date (YYYY-MM-DD) the item was added."),
+    Param("created_to", "Authenticated callers only. Date (YYYY-MM-DD), inclusive."),
+    Param("sort", "relevance, size, image_count, and per index public_date, original_date (archives), "
+          "posted_date, rating (galleries), create_date (authenticated callers)."),
+    Param("order", "asc or desc (default)."),
+    Param("page", type="integer"),
+    Param("limit", "1-100, default 24.", "integer"),
+    Param("aggs", "0 to skip the facets, range bounds and totals (faster paging)."),
+    Param("tag_facet_size", "Number of tags in the tag facet, 0-200, default 60.", "integer"),
+    Param("tag_filter", "Only list tags containing this text in the tag facet."),
+)
+ES_SEARCH_ONLY_PARAMS = ("sort", "order", "page", "limit", "aggs", "tag_facet_size", "tag_filter")
 
 GET_COMMANDS: list[Command] = [
     # Newer commands go first: their keys can't appear in older requests, and a request such as
     # ?archives-simple&q=... must not be taken by the q command.
+    Command(
+        "GET",
+        "es-histogram",
+        handle_get_es_histogram,
+        "Histogram of the archive or gallery Elasticsearch index over a date field",
+        TAG_SEARCH,
+        key_param=Param("es-histogram", "Index: archive or gallery.", required=True),
+        params=(
+            *[p for p in ES_SEARCH_PARAMS if p.name not in ES_SEARCH_ONLY_PARAMS],
+            Param("field", "Date to count by: posted (default), published (archives), created (authenticated)."),
+            Param("interval", "year (default), quarter, month, week or day."),
+            Param("stack", "Split each bar by tags or by a facet (category, reason, source_type, provider, ...)."),
+            Param("stack_filter", "Only stack by values containing this text."),
+            Param("stack_size", "Number of values to stack by, 1-8 (default 8), the most frequent ones.", "integer"),
+        ),
+        description="Counts the items matching the same filters as es-search (all selections applied) per period. "
+        "With stack, each bar is split by the most frequent values over the whole result, the same values in every "
+        "bar; other is the rest (not given for tags, where an item counts once per tag). Answers 400 when the "
+        f"histogram would have more than {MAX_HISTOGRAM_BUCKETS} bars.",
+    ),
+    Command(
+        "GET",
+        "es-search",
+        handle_get_es_search,
+        "Faceted search of the archive or gallery Elasticsearch index",
+        TAG_SEARCH,
+        key_param=Param("es-search", "Index to search: archive or gallery.", required=True),
+        params=ES_SEARCH_PARAMS,
+        description="Search with facets (counts per value, ignoring the facet's own selection), range bounds and "
+        "totals. The query is built by the server from these parameters only. Anonymous callers only match public "
+        "items; authenticated callers match every indexed item and can filter and sort by public and create date. "
+        "The schema key lists the facets, ranges and sorts available to the caller. Pages stop at the index's "
+        "max_result_window. Answers 404 index_not_found when the index doesn't exist on this instance, and 503 "
+        "search_unavailable when Elasticsearch is disabled or unreachable.",
+    ),
     Command(
         "GET",
         "task",
@@ -353,6 +426,40 @@ GET_COMMANDS: list[Command] = [
             Param("page", type="integer"),
             Param("limit", "1-100, default 48.", "integer"),
         ),
+    ),
+    Command(
+        "GET",
+        "compare-archives",
+        handle_get_compare_archives,
+        "Archives, their images and image hashes, to compare them",
+        TAG_ARCHIVES,
+        params=(
+            Param("pk", f"Archive ID (repeat the parameter), at most {MAX_COMPARED_ARCHIVES}.", "integer", True, True),
+            Param(
+                "algos",
+                "Hash algorithm (repeat the parameter): sha1, phash, ahash, dhash, whash-haar, whash-db4 or colorhash.",
+                multi=True,
+            ),
+        ),
+        description="Images and hashes are keyed by image position. Hashes come from the stored ones; users with "
+        "viewer.download_gallery can use every algorithm, and archives without stored hashes are hashed from their "
+        "file (slow). Others only get sha1 and phash, and nothing for archives without stored hashes. Anonymous "
+        "callers only see public archives, and only get image URLs for extracted images.",
+        response={
+            "type": "object",
+            "properties": {
+                "archives": {"type": "array", "items": {"type": "object"}},
+                "algorithms": {"type": "array", "items": {"type": "string"}, "description": "Algorithms used."},
+                "hashes": {
+                    "type": "object",
+                    "description": "Algorithm -> archive ID -> image position -> hash.",
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": {"type": "object", "additionalProperties": {"type": "string"}},
+                    },
+                },
+            },
+        },
     ),
     Command(
         "GET",

@@ -87,8 +87,9 @@ class TimedAutoWanted(BaseScheduler):
                     )
                     if threads:
                         logger.info("Timed auto wanted: started the due sources of %d provider(s).", len(threads))
-                except Exception:
+                except Exception as e:
                     logger.exception("Could not start the auto wanted sources")
+                    self.report_error(e)
 
             self.update_last_run(django_tz.now())
             try:

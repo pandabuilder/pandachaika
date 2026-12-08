@@ -1,136 +1,115 @@
 {% extends "viewer/base.html" %}
+{% load static compress viewer_extras %}
 {% block title %}{{ gallery_match_group.title|default:gallery_match_group.pk }} | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
 
-{% load static %}
+{% block extra_head %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+    <link href="{% static 'css/archive-groups.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+{% endblock %}
 
 {% block content %}
-  {% load viewer_extras %}
-  {% if messages %}
-    {% for message in messages %}
-      <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
-    {% endfor %}
-  {% endif %}
-  <!-- GalleryMatchGroup  -->
-  <div class="container">
-    <div class="row">
-    <div class="col-md-9 col-sm-12">
-        <h3>{{ gallery_match_group.title|default:gallery_match_group.pk }}</h3>
+<div class="container-fluid py-3">
+  {% include "viewer/include/dm_messages.html" %}
+
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h3 mb-1">
+        <i class="fas fa-object-group text-info me-2"></i>{{ gallery_match_group.title|default:gallery_match_group.pk }}
+      </h2>
+      <p class="mb-0 small">Gallery Match Group #{{ gallery_match_group.pk }} &mdash; {{ results.paginator.count }} galler{{ results.paginator.count|pluralize:"y,ies" }}</p>
     </div>
+    <div class="d-flex flex-wrap gap-2">
+      <a href="{% url 'viewer:gallery-match-groups' %}" class="btn btn-outline-secondary btn-sm">
+        <i class="fas fa-arrow-left me-1"></i>All Groups
+      </a>
       {% if perms.viewer.change_gallerymatchgroup %}
-      <div class="col-md-3 col-sm-12">
-        {% if perms.viewer.delete_gallerymatchgroup %}<a class="btn btn-danger float-end open-modal" href="{% url 'viewer:gallery-match-group-tool-reason' gallery_match_group.pk 'delete' %}" data-popup-url="{% url 'viewer:gallery-match-group-tool-reason' gallery_match_group.pk 'delete' %}?inline=1" role="button">Delete</a>{% endif %}
-        {% if perms.viewer.change_gallerymatchgroup %}<a class="btn btn-secondary float-end" href="{% url 'viewer:gallery-match-group-edit' gallery_match_group.pk %}" role="button">Edit</a>{% endif %}
-      </div>
+        <a class="btn btn-outline-info btn-sm" href="{% url 'viewer:gallery-match-group-edit' gallery_match_group.pk %}">
+          <i class="fas fa-edit me-1"></i>Edit
+        </a>
+      {% endif %}
+      {% if perms.viewer.delete_gallerymatchgroup %}
+        <a class="btn btn-outline-danger btn-sm open-modal" href="{% url 'viewer:gallery-match-group-tool-reason' gallery_match_group.pk 'delete' %}" data-popup-url="{% url 'viewer:gallery-match-group-tool-reason' gallery_match_group.pk 'delete' %}?inline=1">
+          <i class="fas fa-trash me-1"></i>Delete
+        </a>
       {% endif %}
     </div>
   </div>
-  <div class="arch-cont">
 
-  <!-- Next/Prev page links  -->
+  <div class="dm-card">
     {% if results.object_list and results.paginator.num_pages > 1 %}
-      <div>
-        <nav aria-label="Middle navigation">
-          <ul class="pagination justify-content-center my-0">
-            <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-                <span aria-hidden="true">&laquo;</span>
-              </a>
-            </li>
-            {% if results.has_previous %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.previous_page_number %}">Previous</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
-            {% endif %}
-            <li class="page-item">
-              <div class="mid-item">Page {{ results.number }} of {{ results.paginator.num_pages }}, {{ results.paginator.count }} galleries</div>
-            </li>
-            {% if results.has_next %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.next_page_number %}">Next</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
-            {% endif %}
-            <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last">
-                <span aria-hidden="true">&raquo;</span>
-              </a>
-            </li>
-          </ul>
-        </nav>
+      <div class="dm-card-header">
+        {% include "viewer/include/dm_pagination.html" with page_obj=results noun="galleries" jump_id="top" %}
       </div>
     {% endif %}
-  {% for gallery_match_entry in results %}
-    {% include 'viewer/include/gallery_match_group_entry.html' with gallery_match_entry=gallery_match_entry %}
-  {% endfor %}
-  <!-- Next/Prev page links  -->
+    <div class="p-3">
+      {% if results %}
+        <div class="ag-grid">
+          {% for gallery_match_entry in results %}
+            {% with gallery=gallery_match_entry.gallery %}
+            <div class="ag-card">
+              <a class="ag-card-cover-wrap" href="{% url 'viewer:gallery' gallery.pk %}">
+                {% with thumbnail_details=gallery.get_available_thumbnail_plus_size %}
+                  <img class="ag-card-cover" alt="" title="{{ gallery.title }}" src="{{ thumbnail_details.0 }}" loading="lazy"/>
+                {% endwith %}
+              </a>
+              <div class="ag-card-body">
+                <a class="ag-card-title" href="{% url 'viewer:gallery' gallery.pk %}" title="{{ gallery.title }}">{{ gallery.title }}</a>
+                <div class="ag-card-meta">
+                  <span>{{ gallery.filecount }}p &middot; {{ gallery.filesize|filesizeformat }}</span>
+                  <a class="tag-preview" tabindex="0" role="button" data-bs-toggle="popover" data-bs-trigger="focus" data-bs-pk="{{ gallery.pk }}">Tags</a>
+                </div>
+              </div>
+            </div>
+            {% endwith %}
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="dm-empty">
+          <i class="fas fa-folder-open"></i>No galleries in this match group.
+        </div>
+      {% endif %}
+    </div>
     {% if results.object_list and results.paginator.num_pages > 1 %}
-      <div>
-        <nav aria-label="Middle navigation">
-          <ul class="pagination justify-content-center my-0">
-            <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-                <span aria-hidden="true">&laquo;</span>
-              </a>
-            </li>
-            {% if results.has_previous %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.previous_page_number %}">Previous</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
-            {% endif %}
-            <li class="page-item">
-              <div class="mid-item">Page {{ results.number }} of {{ results.paginator.num_pages }}, {{ results.paginator.count }} galleries</div>
-            </li>
-            {% if results.has_next %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'page' results.next_page_number %}">Next</a></li>
-            {% else %}
-              <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
-            {% endif %}
-            <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'page' results.paginator.num_pages %}" aria-label="Last">
-                <span aria-hidden="true">&raquo;</span>
-              </a>
-            </li>
-          </ul>
-        </nav>
+      <div class="p-2 px-3 border-top" style="border-color: var(--pg-border-subtle) !important;">
+        {% include "viewer/include/dm_pagination.html" with page_obj=results noun="galleries" jump_id="bottom" %}
       </div>
     {% endif %}
   </div>
-
+</div>
 {% endblock %}
 {% block afterJQ %}
-  {% load compress %}
   {% compress js %}
     <script>
     var tagData = {};
     var tagUrl = '{% url 'viewer:api' %}?gt=';
-    function tagToHtml (tag) {
-        return '<div class="tag">' + tag + '</div>'
+    function tagToHtml(tag) {
+      return '<div class="tag">' + tag + '</div>';
     }
     document.addEventListener("DOMContentLoaded", function() {
-        document.querySelectorAll('.tag-preview')?.forEach((element) => {
-            element.addEventListener("click", function (event) {
-                let el = event.currentTarget;
-                const pk = event.currentTarget.dataset['bsPk'];
-                if (tagData[pk]) {
-                    return tagData[pk];
-                } else {
-                    fetch(tagUrl + pk).then(function (response) {
-                        return response.json();
-                    }).then(function (body) {
-                        if (body.tags) {
-                            tagData[pk] = body.tags.map(tagToHtml);
-
-                            const popover = new bootstrap.Popover(el, {
-                                content: tagData[pk].join(""),
-                                html: true,
-                            })
-                            popover.show();
-
-                        }
-                    });
-                }
-            });
-        })
+      document.querySelectorAll('.tag-preview').forEach((element) => {
+        element.addEventListener("click", function(event) {
+          let el = event.currentTarget;
+          const pk = event.currentTarget.dataset['bsPk'];
+          if (tagData[pk]) {
+            return tagData[pk];
+          }
+          fetch(tagUrl + pk).then(function(response) {
+            return response.json();
+          }).then(function(body) {
+            if (body.tags) {
+              tagData[pk] = body.tags.map(tagToHtml);
+              const popover = new bootstrap.Popover(el, {
+                content: tagData[pk].join(""),
+                html: true,
+              });
+              popover.show();
+            }
+          });
+        });
+      });
     });
     </script>
   {% endcompress %}

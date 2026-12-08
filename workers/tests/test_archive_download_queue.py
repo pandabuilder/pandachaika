@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 
 from core.base.setup import Settings
+from viewer.tests.support import image_bytes, temp_dir, zip_bytes
 
 User = get_user_model()
 
@@ -14,20 +15,17 @@ User = get_user_model()
 
 class ArchiveDownloadQueueTests(TestCase):
 
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user, _ = User.objects.get_or_create(id=1, defaults={"username": "testarchiveuser", "password": "password123"})
+
     def setUp(self):
-        import tempfile
-        self.temp_dir = tempfile.mkdtemp()
-        self.user, _ = User.objects.get_or_create(id=1, defaults={"username": "testarchiveuser", "password": "password123"})
+        self.temp_dir = temp_dir(self)
         self.settings = Settings(load_from_disk=False)
         self.settings.MEDIA_ROOT = self.temp_dir
         self.settings.queue_archive_downloads = True
         self.settings.parallel_archive_downloaders = 2
-
-    def tearDown(self):
-        import shutil
-        import os
-        if os.path.exists(self.temp_dir):
-            shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_provider_rate_limit_slot_acquisition(self):
         from core.base.utilities import acquire_provider_rate_limit_slot
@@ -151,25 +149,14 @@ class ArchiveDownloadQueueTests(TestCase):
         self.assertEqual(c2.attempts, 1)
 
     def test_archive_download_worker_successful_download(self):
-        import io
         import os
         import uuid
-        import zipfile
-        from PIL import Image
         from unittest.mock import MagicMock, patch
         from core.workers.archive_download_queue import ArchiveDownloadQueue
         from viewer.models import Archive, DownloadEvent
 
         # Create dummy valid zip with a real valid JPEG
-        img = Image.new("RGB", (10, 10), color="red")
-        img_byte_arr = io.BytesIO()
-        img.save(img_byte_arr, format="JPEG")
-        valid_jpg_bytes = img_byte_arr.getvalue()
-
-        zip_buf = io.BytesIO()
-        with zipfile.ZipFile(zip_buf, "w") as zf:
-            zf.writestr("001.jpg", valid_jpg_bytes)
-        zip_bytes = zip_buf.getvalue()
+        zip_data = zip_bytes({"001.jpg": image_bytes((10, 10), "red")})
 
         zip_name = f"test_download_{uuid.uuid4().hex[:8]}.zip"
         archive = Archive.objects.create(
@@ -194,8 +181,8 @@ class ArchiveDownloadQueueTests(TestCase):
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
-        mock_resp.headers = {"Content-Length": str(len(zip_bytes))}
-        mock_resp.iter_content.return_value = [zip_bytes]
+        mock_resp.headers = {"Content-Length": str(len(zip_data))}
+        mock_resp.iter_content.return_value = [zip_data]
 
         adq = ArchiveDownloadQueue(self.settings)
 
@@ -225,22 +212,13 @@ class ArchiveDownloadQueueTests(TestCase):
             os.remove(target_path)
 
     def test_archive_download_worker_logs_success_with_gallery_link(self):
-        import io
         import os
         import uuid
-        import zipfile
-        from PIL import Image
         from unittest.mock import MagicMock, patch
         from core.workers.archive_download_queue import ArchiveDownloadQueue
         from viewer.models import Archive, DownloadEvent, EventLog, Gallery
 
-        img = Image.new("RGB", (10, 10), color="red")
-        img_byte_arr = io.BytesIO()
-        img.save(img_byte_arr, format="JPEG")
-        zip_buf = io.BytesIO()
-        with zipfile.ZipFile(zip_buf, "w") as zf:
-            zf.writestr("001.jpg", img_byte_arr.getvalue())
-        zip_bytes = zip_buf.getvalue()
+        zip_data = zip_bytes({"001.jpg": image_bytes((10, 10), "red")})
 
         gallery = Gallery.objects.create(title="Test Gallery", gid="2894006", token="915710df19", provider="panda")
         archive = Archive.objects.create(
@@ -271,8 +249,8 @@ class ArchiveDownloadQueueTests(TestCase):
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
-        mock_resp.headers = {"Content-Length": str(len(zip_bytes))}
-        mock_resp.iter_content.return_value = [zip_bytes]
+        mock_resp.headers = {"Content-Length": str(len(zip_data))}
+        mock_resp.iter_content.return_value = [zip_data]
 
         adq = ArchiveDownloadQueue(self.settings)
         with patch("core.workers.archive_download_queue.request_by_provider") as mock_req_prov:
@@ -487,10 +465,7 @@ class ArchiveDownloadQueueTests(TestCase):
         self.assertTrue(legacy_part_tail.endswith(".part"))
 
     def test_archive_download_worker_with_max_length_filename(self):
-        import io
         import os
-        import zipfile
-        from PIL import Image
         from unittest.mock import MagicMock, patch
         from core.workers.archive_download_queue import ArchiveDownloadQueue
         from viewer.models import Archive, DownloadEvent
@@ -501,13 +476,7 @@ class ArchiveDownloadQueueTests(TestCase):
         target_path = os.path.join(self.temp_dir, tail_255)
 
         # Valid zip
-        img = Image.new("RGB", (10, 10), color="blue")
-        img_buf = io.BytesIO()
-        img.save(img_buf, format="JPEG")
-        zip_buf = io.BytesIO()
-        with zipfile.ZipFile(zip_buf, "w") as zf:
-            zf.writestr("001.jpg", img_buf.getvalue())
-        zip_bytes = zip_buf.getvalue()
+        zip_data = zip_bytes({"001.jpg": image_bytes((10, 10), "blue")})
 
         archive = Archive.objects.create(
             title="Max Length Gallery",
@@ -529,8 +498,8 @@ class ArchiveDownloadQueueTests(TestCase):
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
-        mock_resp.headers = {"Content-Length": str(len(zip_bytes))}
-        mock_resp.iter_content.return_value = [zip_bytes]
+        mock_resp.headers = {"Content-Length": str(len(zip_data))}
+        mock_resp.iter_content.return_value = [zip_data]
 
         adq = ArchiveDownloadQueue(self.settings)
         with patch("core.workers.archive_download_queue.request_by_provider") as mock_req_prov:
@@ -1007,23 +976,14 @@ class ArchiveDownloadQueueTests(TestCase):
 
     def test_archive_download_worker_saves_progress_during_download(self):
         """Verify archive download worker records and saves progress during intermediate chunks."""
-        import io
         import zipfile
         import uuid
         import os
         from unittest.mock import MagicMock, patch
-        from PIL import Image
         from core.workers.archive_download_queue import ArchiveDownloadQueue
         from viewer.models import Archive, DownloadEvent
 
-        img = Image.new("RGB", (50, 50), color="blue")
-        img_buf = io.BytesIO()
-        img.save(img_buf, format="JPEG")
-
-        zip_buf = io.BytesIO()
-        with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr("001.jpg", img_buf.getvalue())
-        zip_bytes = zip_buf.getvalue()
+        zip_data = zip_bytes({"001.jpg": image_bytes((50, 50), "blue")}, zipfile.ZIP_DEFLATED)
 
         zip_name = f"test_prog_{uuid.uuid4().hex[:8]}.zip"
         archive = Archive.objects.create(
@@ -1042,19 +1002,19 @@ class ArchiveDownloadQueueTests(TestCase):
             download_url="http://example.com/prog.zip",
             archive=archive,
             status=DownloadEvent.Status.IN_PROGRESS,
-            total_size=len(zip_bytes),
+            total_size=len(zip_data),
             progress=0.0,
             request_options={"rate_limit_name": "chaika_web", "rate_limit_calls": 1, "rate_limit_period": 0.01},
         )
 
-        chunk1 = zip_bytes[:len(zip_bytes) // 2]
-        chunk2 = zip_bytes[len(zip_bytes) // 2:]
+        chunk1 = zip_data[:len(zip_data) // 2]
+        chunk2 = zip_data[len(zip_data) // 2:]
 
         recorded_progresses = []
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
-        mock_resp.headers = {"Content-Length": str(len(zip_bytes))}
+        mock_resp.headers = {"Content-Length": str(len(zip_data))}
 
         def chunk_generator():
             yield chunk1
@@ -1166,17 +1126,7 @@ class ArchiveDownloadQueueTests(TestCase):
         self.assertEqual(get_part_filepath("/x/y.zip", token="t1"), "/x/y.zip.t1.part")
 
     def _make_zip_bytes(self):
-        import io
-        import zipfile
-        from PIL import Image
-
-        img = Image.new("RGB", (10, 10), color="red")
-        img_buf = io.BytesIO()
-        img.save(img_buf, format="JPEG")
-        zip_buf = io.BytesIO()
-        with zipfile.ZipFile(zip_buf, "w") as zf:
-            zf.writestr("001.jpg", img_buf.getvalue())
-        return zip_buf.getvalue()
+        return zip_bytes({"001.jpg": image_bytes((10, 10), "red")})
 
     def _make_archive_event(self, name, **event_kwargs):
         import uuid
@@ -1205,12 +1155,12 @@ class ArchiveDownloadQueueTests(TestCase):
         from core.workers.archive_download_queue import ArchiveDownloadQueue
         from viewer.models import Archive, DownloadEvent
 
-        zip_bytes = self._make_zip_bytes()
+        zip_data = self._make_zip_bytes()
         archive, event = self._make_archive_event("postfail")
         mock_resp = MagicMock()
         mock_resp.status_code = 200
-        mock_resp.headers = {"Content-Length": str(len(zip_bytes))}
-        mock_resp.iter_content.return_value = [zip_bytes]
+        mock_resp.headers = {"Content-Length": str(len(zip_data))}
+        mock_resp.iter_content.return_value = [zip_data]
 
         adq = ArchiveDownloadQueue(self.settings)
         with (
@@ -1234,12 +1184,12 @@ class ArchiveDownloadQueueTests(TestCase):
         from core.workers.archive_download_queue import ArchiveDownloadQueue
         from viewer.models import Archive, DownloadEvent
 
-        zip_bytes = self._make_zip_bytes()
+        zip_data = self._make_zip_bytes()
         archive, event = self._make_archive_event("rejected", max_attempts=3)
         mock_resp = MagicMock()
         mock_resp.status_code = 200
-        mock_resp.headers = {"Content-Length": str(len(zip_bytes))}
-        mock_resp.iter_content.return_value = [zip_bytes]
+        mock_resp.headers = {"Content-Length": str(len(zip_data))}
+        mock_resp.iter_content.return_value = [zip_data]
 
         def fake_recalc(self_archive, *args, **kwargs):
             Archive.objects.filter(pk=self_archive.pk).update(filesize=-1)
@@ -1261,12 +1211,12 @@ class ArchiveDownloadQueueTests(TestCase):
         from core.workers.archive_download_queue import ArchiveDownloadQueue
         from viewer.models import DownloadEvent
 
-        zip_bytes = self._make_zip_bytes()
+        zip_data = self._make_zip_bytes()
         archive, event = self._make_archive_event("short", max_attempts=3)
         mock_resp = MagicMock()
         mock_resp.status_code = 200
-        mock_resp.headers = {"Content-Length": str(len(zip_bytes) + 100)}
-        mock_resp.iter_content.return_value = [zip_bytes]
+        mock_resp.headers = {"Content-Length": str(len(zip_data) + 100)}
+        mock_resp.iter_content.return_value = [zip_data]
 
         adq = ArchiveDownloadQueue(self.settings)
         with patch("core.workers.archive_download_queue.request_by_provider") as mock_req_prov:

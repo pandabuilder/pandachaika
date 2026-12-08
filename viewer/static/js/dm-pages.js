@@ -324,6 +324,11 @@ window.DM = (function () {
   }
 
   function wireConfirms() {
+    // In-page dialog (js/pg-notify.js, loaded for logged-in users). Native confirm only if it's missing.
+    if (window.PG && window.PG.confirmRule) {
+      window.PG.confirmRule('[data-dm-confirm]', function (el) { return formatConfirmMessage(el.dataset.dmConfirm); });
+      return;
+    }
     document.addEventListener('click', function (e) {
       const el = e.target.closest('[data-dm-confirm]');
       if (!el || el.tagName === 'FORM') return;

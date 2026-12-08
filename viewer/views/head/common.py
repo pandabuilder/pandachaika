@@ -79,7 +79,7 @@ def apply_tag_filters(
     for tag in non_empty_tags:
         negated = tag.startswith("-")
         exact = tag.startswith("^") or tag.startswith("-^")
-        tag_clean = re.sub("^[-|^]", "", tag)
+        tag_clean = re.sub(r"^(-\^|[-|^])", "", tag)
         scope_name = tag_clean.split(":", maxsplit=1)
         if len(scope_name) > 1:
             tag_scope = scope_name[0]

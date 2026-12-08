@@ -1,25 +1,22 @@
 """Tests for the empty media folder cleanup (service, Tools entry and worker task)."""
 
 import os
-import shutil
-import tempfile
 import time
 from io import StringIO
 from unittest.mock import patch
 
-from django.contrib.auth import get_user_model
+from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
 from django.core.management import call_command
-from django.test import Client, TestCase, override_settings
+from django.test import TestCase
 from django.urls import reverse
 
 from core.base.cancellation import TaskCancelledError
-from core.base.setup import Settings
 from viewer.models import Archive, Gallery
 from viewer.services.archive_extraction import ArchiveExtractionService
 from viewer.services.media_cleanup import cleanup_empty_media_dirs, remove_empty_parent_dirs
+from viewer.tests.support import TempMediaMixin, image_bytes, make_user, run_task, temp_dir, zip_bytes
 from workers.models import TaskQueue
-from workers.runner import WorkerRunner
 
 OLD = time.time() - 10 * 86400
 
@@ -44,13 +41,10 @@ def _age_all_dirs(root: str) -> None:
         os.utime(dirpath, (OLD, OLD))
 
 
-class CleanupEmptyMediaDirsTests(TestCase):
+class CleanupEmptyMediaDirsTests(TempMediaMixin, TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.media = self._tmp.name
-
-    def tearDown(self):
-        self._tmp.cleanup()
+        super().setUp()
+        self.media = self.media_root
 
     def test_removes_empty_trees_and_keeps_files(self):
         # Reduced archive: full/ and thumb/ empty, so the whole archive folder goes.
@@ -123,19 +117,16 @@ class CleanupEmptyMediaDirsTests(TestCase):
         self.assertEqual(results["images/extracted"]["removed"], 3)
 
     def test_symlinked_folders_are_not_followed(self):
-        target = tempfile.mkdtemp()
-        try:
-            _make_dir(target, "inner")
-            os.makedirs(os.path.join(self.media, "images/thumbs"))
-            os.symlink(target, os.path.join(self.media, "images/thumbs/archive_1"))
-            _age_all_dirs(self.media)
+        target = temp_dir(self)
+        _make_dir(target, "inner")
+        os.makedirs(os.path.join(self.media, "images/thumbs"))
+        os.symlink(target, os.path.join(self.media, "images/thumbs/archive_1"))
+        _age_all_dirs(self.media)
 
-            cleanup_empty_media_dirs(media_root=self.media)
+        cleanup_empty_media_dirs(media_root=self.media)
 
-            self.assertTrue(os.path.isdir(os.path.join(target, "inner")))
-            self.assertTrue(os.path.islink(os.path.join(self.media, "images/thumbs/archive_1")))
-        finally:
-            shutil.rmtree(target)
+        self.assertTrue(os.path.isdir(os.path.join(target, "inner")))
+        self.assertTrue(os.path.islink(os.path.join(self.media, "images/thumbs/archive_1")))
 
     def test_cancellation_stops_the_scan(self):
         for i in range(600):
@@ -147,8 +138,7 @@ class CleanupEmptyMediaDirsTests(TestCase):
         _make_dir(self.media, "images/thumbs/archive_1")
         _age_all_dirs(self.media)
         out = StringIO()
-        with override_settings(MEDIA_ROOT=self.media):
-            call_command("cleanup_media_dirs", "--dry-run", stdout=out)
+        call_command("cleanup_media_dirs", "--dry-run", stdout=out)
         self.assertIn("1 empty folders would be removed", out.getvalue())
         self.assertTrue(os.path.isdir(os.path.join(self.media, "images/thumbs/archive_1")))
 
@@ -156,12 +146,9 @@ class CleanupEmptyMediaDirsTests(TestCase):
 class CleanupMediaDirsToolTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.admin = get_user_model().objects.create_superuser(
-            username="media_cleanup_admin", password="password123", email="admin@example.com"
-        )
+        cls.admin = make_user("media_cleanup_admin", superuser=True)
 
     def setUp(self):
-        self.client = Client()
         self.client.force_login(self.admin)
 
     def test_tool_enqueues_and_worker_records_result(self):
@@ -179,10 +166,7 @@ class CleanupMediaDirsToolTests(TestCase):
             api_dup = self.client.post(reverse("viewer:tools-api", args=["cleanup_media_dirs"]))
             self.assertIn("already running", api_dup.json()["error"])
 
-            task.status = TaskQueue.Status.PROCESSING
-            task.save(update_fields=["status"])
-            WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False).execute_job(task)
-            task.refresh_from_db()
+            run_task(task)
 
             mock_cleanup.assert_called_once()
             self.assertFalse(mock_cleanup.call_args.kwargs["dry_run"])
@@ -199,23 +183,23 @@ class CleanupMediaDirsToolTests(TestCase):
         self.assertFalse(TaskQueue.objects.filter(task_type="media_cleanup_worker").exists())
 
 
-class RemoveEmptyDirsOnDeleteTests(TestCase):
+class RemoveEmptyDirsOnDeleteTests(TempMediaMixin, TestCase):
     """Folders are removed as soon as reducing or deleting empties them."""
 
+    user: User
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = make_user("media_cleanup_user")
+
     def setUp(self):
-        self.media = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.media, ignore_errors=True)
-        media_override = override_settings(MEDIA_ROOT=self.media)
-        media_override.enable()
-        self.addCleanup(media_override.disable)
-        self.user = get_user_model().objects.create_user(username="media_cleanup_user", password="password123")
+        super().setUp()
+        self.media = self.media_root
 
     def extracted_archive(self) -> Archive:
-        from viewer.tests.test_archive_extraction import make_image, make_zip
-
         archive = Archive.objects.create(title="Cleanup", user=self.user)
         archive.zipped.save(
-            "cleanup.zip", ContentFile(make_zip({"01.jpg": make_image(), "02.jpg": make_image()})), save=True
+            "cleanup.zip", ContentFile(zip_bytes({"01.jpg": image_bytes((120, 80)), "02.jpg": image_bytes((120, 80))})), save=True
         )
         self.assertTrue(ArchiveExtractionService.extract(archive))
         archive.refresh_from_db()

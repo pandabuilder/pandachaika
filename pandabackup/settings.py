@@ -188,10 +188,6 @@ if TESTING:
 if DEBUG and not TESTING and module_exists("debug_toolbar"):
     INSTALLED_APPS += ["debug_toolbar"]
 
-if module_exists("xmlrunner"):
-    TEST_RUNNER = "xmlrunner.extra.djangotestrunner.XMLTestRunner"
-    TEST_OUTPUT_DIR = "test-results"
-
 
 MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -228,6 +224,10 @@ DJANGO_VITE = {
     "archive_manager": {
         "manifest_path": os.path.join(BASE_DIR, "viewer/assets/archive-manager/.vite/manifest.json"),
         "static_url_prefix": "archive-manager",
+    },
+    "explorer": {
+        "manifest_path": os.path.join(BASE_DIR, "viewer/assets/explorer/.vite/manifest.json"),
+        "static_url_prefix": "explorer",
     },
     "admin_widgets": {
         "manifest_path": os.path.join(BASE_DIR, "viewer/assets/admin-widgets/.vite/manifest.json"),
@@ -481,7 +481,11 @@ if crawler_settings.mail_logging.enable:
     LOGGING["loggers"]["core"]["handlers"].append("mail_admins_urgent")
     LOGGING["loggers"]["django"]["handlers"].append("mail_admins")
 
-if crawler_settings.elasticsearch.enable or crawler_settings.elasticsearch.enable_match:
+if (
+    crawler_settings.elasticsearch.enable
+    or crawler_settings.elasticsearch.enable_match
+    or crawler_settings.elasticsearch.enable_content
+):
     from elasticsearch import Elasticsearch
 
     ES_CLIENT: Elasticsearch | None = Elasticsearch(
@@ -489,10 +493,12 @@ if crawler_settings.elasticsearch.enable or crawler_settings.elasticsearch.enabl
     )
     ES_ENABLED = bool(crawler_settings.elasticsearch.enable)
     ES_MATCH_ENABLED = bool(crawler_settings.elasticsearch.enable_match)
+    ES_CONTENT_ENABLED = bool(crawler_settings.elasticsearch.enable_content)
 else:
     ES_CLIENT = None
     ES_ENABLED = False
     ES_MATCH_ENABLED = False
+    ES_CONTENT_ENABLED = False
 
 MAX_RESULT_WINDOW: int = crawler_settings.elasticsearch.max_result_window
 ES_AUTOREFRESH: bool = crawler_settings.elasticsearch.auto_refresh
@@ -501,6 +507,7 @@ ES_INDEX_NAME: str = crawler_settings.elasticsearch.index_name
 ES_GALLERY_INDEX_NAME: str = crawler_settings.elasticsearch.gallery_index_name
 ES_ONLY_INDEX_PUBLIC: bool = crawler_settings.elasticsearch.only_index_public
 ES_MATCH_INDEX_NAME: str = crawler_settings.elasticsearch.match_index_name
+ES_CONTENT_INDEX_NAME: str = crawler_settings.elasticsearch.content_index_name
 
 # These are the default providers, you could register more after the program starts, but that's not supported
 # If for each new provider, you need to call this method to register it.

@@ -21,6 +21,7 @@ from viewer.models import (
     UserLongLivedToken,
     WantedGallery,
 )
+from viewer.tests.support import make_user
 
 
 class BaseRegistryApiMixin:
@@ -59,9 +60,9 @@ class BaseRegistryApiMixin:
     def setUp(self):
         self.anon_client = Client()
         self.auth_client = Client()
-        self.auth_client.login(username=self.superuser.username, password="password123")
+        self.auth_client.force_login(self.superuser)
         self.regular_client = Client()
-        self.regular_client.login(username=self.regular_user.username, password="password123")
+        self.regular_client.force_login(self.regular_user)
 
     def _api_get(self, client=None, path=None, **params):
         client = client or self.anon_client
@@ -917,10 +918,7 @@ class RegistryApiGalleryEndpointsTests(BaseRegistryApiMixin, TestCase):
         self.assertFalse(json.loads(res3.content)["replaced"])
 
     def _client_with_download_history_perm(self, username: str = "dl_viewer_user") -> tuple[User, Client]:
-        user, _ = User.objects.get_or_create(username=username)
-        user.set_password("password123")
-        user.save()
-        user.user_permissions.add(Permission.objects.get(codename="download_history"))
+        user = make_user(username, "download_history", password="password123")
         client = Client()
         client.force_login(user)
         return user, client
@@ -1372,7 +1370,7 @@ class RegistryApiArchiveGroupEndpointsTests(BaseRegistryApiMixin, TestCase):
     def setUp(self):
         super().setUp()
         self.manage_client = Client()
-        self.manage_client.login(username="user_group_manage", password="password123")
+        self.manage_client.force_login(self.user_group_manage)
 
     def test_get_archive_group_public_anon(self):
         response = self._api_get(self.anon_client, **{"archive-group": self.group_pub.pk})
@@ -1760,7 +1758,7 @@ class RegistryApiWantedGalleryEndpointsTests(BaseRegistryApiMixin, TestCase):
     def setUp(self):
         super().setUp()
         self.manage_client = Client()
-        self.manage_client.login(username="user_wanted_manage", password="password123")
+        self.manage_client.force_login(self.user_wanted_manage)
 
     def test_get_wanted_gallery_public_anon(self):
         response = self._api_get(self.anon_client, **{"wanted-gallery": self.wanted_pub.pk})
@@ -2109,19 +2107,7 @@ class RegistryApiGalleryStatusArchiveDeleteAndUpdateMetadataTests(BaseRegistryAp
             scopes=UserLongLivedToken.SCOPE_READ,
             expire_date=timezone.now() + timedelta(days=30),
         )
-
-    def setUp(self):
-        super().setUp()
-        self.mark_delete_client = Client()
-        self.mark_delete_client.login(username=self.user_mark_delete.username, password="password123")
-        self.approve_client = Client()
-        self.approve_client.login(username=self.user_approve.username, password="password123")
-        self.delete_archive_client = Client()
-        self.delete_archive_client.login(username=self.user_delete_archive_only.username, password="password123")
-        self.update_meta_client = Client()
-        self.update_meta_client.login(username=self.user_update_meta.username, password="password123")
-
-        self.gallery_panda = Gallery.objects.create(
+        cls.gallery_panda = Gallery.objects.create(
             title="API Ops Panda Gallery",
             gid="77001",
             token="tok77001",
@@ -2129,7 +2115,7 @@ class RegistryApiGalleryStatusArchiveDeleteAndUpdateMetadataTests(BaseRegistryAp
             public=True,
             status=Gallery.StatusChoices.NORMAL,
         )
-        self.gallery_nhentai = Gallery.objects.create(
+        cls.gallery_nhentai = Gallery.objects.create(
             title="API Ops NHentai Gallery",
             gid="77001",
             token="tok77001nh",
@@ -2137,18 +2123,29 @@ class RegistryApiGalleryStatusArchiveDeleteAndUpdateMetadataTests(BaseRegistryAp
             public=True,
             status=Gallery.StatusChoices.NORMAL,
         )
-        self.archive1 = Archive.objects.create(
+        cls.archive1 = Archive.objects.create(
             title="API Ops Archive 1",
-            user=self.superuser,
-            gallery=self.gallery_panda,
+            user=cls.superuser,
+            gallery=cls.gallery_panda,
             public=True,
         )
-        self.archive2 = Archive.objects.create(
+        cls.archive2 = Archive.objects.create(
             title="API Ops Archive 2",
-            user=self.superuser,
-            gallery=self.gallery_panda,
+            user=cls.superuser,
+            gallery=cls.gallery_panda,
             public=False,
         )
+
+    def setUp(self):
+        super().setUp()
+        self.mark_delete_client = Client()
+        self.mark_delete_client.force_login(self.user_mark_delete)
+        self.approve_client = Client()
+        self.approve_client.force_login(self.user_approve)
+        self.delete_archive_client = Client()
+        self.delete_archive_client.force_login(self.user_delete_archive_only)
+        self.update_meta_client = Client()
+        self.update_meta_client.force_login(self.user_update_meta)
 
     # --- PUT ?gid= / PUT ?gallery= (status change) ---
 

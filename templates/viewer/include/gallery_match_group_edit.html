@@ -1,11 +1,20 @@
-<form action="" method="POST">
-  {% csrf_token %}
-  <div id="add-change-gallery-match-group-form" class="collapse page-line">
-      {{ edit_form }}
-    {% if gallery_match_group_entry_formset %}
-        {{ gallery_match_group_entry_formset.management_form }}
-        {{ gallery_match_group_entry_formset.as_div }}
-    {% endif %}
-    <button type="submit" name="submit-gallery-match-group" value="Submit" class="btn btn-light me-sm-1">Submit</button>
+<div id="add-change-gallery-match-group-form" class="collapse">
+  <div class="dm-card">
+    <div class="dm-card-header"><i class="fas fa-edit text-info me-1"></i>Edit Group &amp; Entries</div>
+    <form action="" method="POST" class="p-3">
+      {% csrf_token %}
+      <div class="mb-3">
+        {{ edit_form }}
+      </div>
+      {% if gallery_match_group_entry_formset %}
+        <div class="mb-3">
+          {{ gallery_match_group_entry_formset.management_form }}
+          {{ gallery_match_group_entry_formset.as_div }}
+        </div>
+      {% endif %}
+      <button type="submit" name="submit-gallery-match-group" value="Submit" class="btn btn-info btn-sm fw-semibold">
+        <i class="fas fa-save me-1"></i>Submit
+      </button>
+    </form>
   </div>
-</form>
+</div>

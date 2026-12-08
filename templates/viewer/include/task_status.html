@@ -1,11 +1,12 @@
 {% comment %}
   Status of a queued worker task. While the task is pending or processing, this element asks the task status
   endpoint for a fresh copy of itself (outerHTML swap) after poll_delay_ms. js/task_actions.js keeps the button
-  width locked across stages so adjacent buttons never shift, and reloads the page once it shows a completed task.
+  width locked across stages so adjacent buttons never shift, and reloads the page once it shows a completed task
+  (unless its result summary flags failures: then it stays, showing the summary, until clicked).
   Context comes from viewer.utils.task_actions.task_status_context.
 {% endcomment %}
 <span class="task-status{% if variant == 'block' %} task-status-block{% else %} d-inline-flex align-items-center{% endif %}"
-      data-task-state="{{ state }}"{% if task %} data-task-id="{{ task.pk }}"{% endif %}
+      data-task-state="{{ state }}"{% if task %} data-task-id="{{ task.pk }}"{% endif %}{% if summary.needs_attention %} data-task-attention="true"{% endif %}
       data-worker-running="{% if active and not worker_running %}false{% else %}true{% endif %}"
       {% if variant == 'block' %}data-task-fluid="true"{% endif %}
       {% if active %}hx-get="{{ status_url }}" hx-trigger="load delay:{{ poll_delay_ms }}ms, task-retry delay:10s" hx-swap="outerHTML" hx-target="this"{% endif %}>
@@ -19,10 +20,16 @@
             title="{{ label }}... — Task #{{ task.pk }} is running{% if not worker_running %}. No worker process is reporting a heartbeat{% endif %}">
       <i class="fas fa-spinner fa-spin me-1 flex-shrink-0" aria-hidden="true"></i><span class="task-status-text">{{ label }}...</span>{% if not worker_running %}<i class="fas fa-exclamation-circle text-danger ms-1 flex-shrink-0" aria-hidden="true"></i>{% endif %}
     </button>
+  {% elif state == "completed" and summary.needs_attention %}
+    {% comment %}Completed, but some (or all) of the work failed: say what happened and don't reload on its own.{% endcomment %}
+    <button class="{% if variant == 'block' %}list-group-item list-group-item-action list-group-item-{{ summary.context }} text-start w-100 task-status-btn task-status-block-btn{% else %}btn btn-sm btn-outline-{{ summary.context }} task-status-btn{% endif %}" type="button" data-task-reload
+            title="{{ done_label }}: {{ summary.text }} — Click to reload the page">
+      <i class="fas fa-exclamation-triangle me-1 flex-shrink-0" aria-hidden="true"></i><span class="task-status-text">{{ done_label }}: {{ summary.text }}</span>
+    </button>
   {% elif state == "completed" %}
     <button class="{% if variant == 'block' %}list-group-item list-group-item-action list-group-item-success text-start w-100 task-status-btn task-status-block-btn{% else %}btn btn-sm btn-outline-success task-status-btn{% endif %}" type="button" data-task-reload
-            title="{{ done_label }} — Click to reload the page">
-      <i class="fas fa-check me-1 flex-shrink-0" aria-hidden="true"></i><span class="task-status-text">{{ done_label }}</span>
+            title="{{ done_label }}{% if summary %}: {{ summary.text }}{% endif %} — Click to reload the page">
+      <i class="fas fa-check me-1 flex-shrink-0" aria-hidden="true"></i><span class="task-status-text">{{ done_label }}{% if summary and variant == 'block' %}: {{ summary.text }}{% endif %}</span>
     </button>
   {% elif state == "failed" %}
     <button class="{% if variant == 'block' %}list-group-item list-group-item-action list-group-item-danger text-start w-100 task-status-btn task-status-block-btn{% else %}btn btn-sm btn-outline-danger task-status-btn{% endif %}" type="button" data-task-reload

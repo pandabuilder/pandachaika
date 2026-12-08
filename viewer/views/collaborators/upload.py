@@ -817,28 +817,26 @@ def upload_gallery(request: HttpRequest) -> HttpResponse:
         # check whether it's valid:
         if edit_form.is_valid():
             new_gallery = edit_form.save(commit=False)
-            parsers = crawler_settings.provider_context.get_parsers(crawler_settings)
-            # for parser in parsers:
-            # urls = parser.filter_accepted_urls(list(to_use_urls))
 
             continue_processing = True
 
-            if 'url' in p_local:
-                for parser in parsers:
-                    if parser.id_from_url_implemented():
-                        urls_filtered = parser.filter_accepted_urls([str(p_local["url"])])
-                        for url_filtered in urls_filtered:
-                            gallery_gid = parser.id_from_url(url_filtered)
-                            if gallery_gid:
-                                gallery_exists = Gallery.objects.filter(
-                                    gid=gallery_gid, provider=parser.name
-                                ).first()
-                                if gallery_exists:
-                                    continue_processing = False
-                                    messages.error(request, "The provided data maps to an already existing Gallery: {}".format(gallery_exists.get_absolute_url()), extra_tags="danger")
-                                else:
-                                    new_gallery.gid = gallery_gid
-                                    new_gallery.provider = parser.name
+            if "url" in p_local:
+                for gallery_gid, provider_name in crawler_settings.provider_context.match_gallery_url(
+                    str(p_local["url"]), crawler_settings
+                ):
+                    gallery_exists = Gallery.objects.filter(gid=gallery_gid, provider=provider_name).first()
+                    if gallery_exists:
+                        continue_processing = False
+                        messages.error(
+                            request,
+                            "The provided data maps to an already existing Gallery: {}".format(
+                                gallery_exists.get_absolute_url()
+                            ),
+                            extra_tags="danger",
+                        )
+                    else:
+                        new_gallery.gid = gallery_gid
+                        new_gallery.provider = provider_name
             if continue_processing:
                 if not new_gallery.gid or not new_gallery.provider:
                     messages.error(request, "The provided data is missing the GID and Provider fields that are mandatory", extra_tags="danger")

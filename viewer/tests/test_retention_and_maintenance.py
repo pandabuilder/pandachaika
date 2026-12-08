@@ -66,8 +66,12 @@ class RetentionConfigurationTests(TestCase):
 class DatabaseRetentionServiceTests(TestCase):
     """Test get_database_info, get_retention_counts, and prune_database."""
 
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="retention_tester", password="password")
+
     def setUp(self):
-        self.user = User.objects.create_user(username="retention_tester", password="password")
         self.now = timezone.now()
 
     def test_get_database_info(self):
@@ -305,30 +309,34 @@ class ManagementCommandPruneDbTests(TestCase):
 class DatabaseMaintenanceViewTests(TestCase):
     """Test database_maintenance view and navigation rendering."""
 
-    def setUp(self):
-        self.client = Client()
-        self.staff_user = User.objects.create_user(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff_user = User.objects.create_user(
             username="staff_admin", password="password", is_staff=True, is_superuser=True
         )
-        self.staff_only_user = User.objects.create_user(
+        cls.staff_only_user = User.objects.create_user(
             username="staff_only", password="password", is_staff=True
         )
-        self.regular_user = User.objects.create_user(
+        cls.regular_user = User.objects.create_user(
             username="regular_user", password="password", is_staff=False
         )
+
+    def setUp(self):
+        self.client = Client()
 
     def test_anonymous_redirects(self):
         resp = self.client.get(reverse("viewer:database-maintenance"))
         self.assertEqual(resp.status_code, 302)
 
     def test_non_staff_forbidden(self):
-        self.client.login(username="regular_user", password="password")
+        self.client.force_login(self.regular_user)
         resp = self.client.get(reverse("viewer:database-maintenance"), follow=True)
         self.assertEqual(resp.status_code, 200)
         self.assertIn(b"admin", resp.content)
 
     def test_staff_get_database_maintenance(self):
-        self.client.login(username="staff_admin", password="password")
+        self.client.force_login(self.staff_user)
         resp = self.client.get(reverse("viewer:database-maintenance"))
         self.assertEqual(resp.status_code, 200)
         self.assertIn(b"Database Maintenance & Retention", resp.content)
@@ -337,7 +345,7 @@ class DatabaseMaintenanceViewTests(TestCase):
         self.assertIn(b"Server Status Logs", resp.content)
 
     def test_staff_post_background_prune(self):
-        self.client.login(username="staff_admin", password="password")
+        self.client.force_login(self.staff_user)
         resp = self.client.post(
             reverse("viewer:database-maintenance"),
             {"action": "prune_background", "entity": "task_queue", "days": "30"},
@@ -350,7 +358,7 @@ class DatabaseMaintenanceViewTests(TestCase):
         self.assertEqual(task.override_options.get("days"), 30)
 
     def test_staff_post_immediate_prune(self):
-        self.client.login(username="staff_admin", password="password")
+        self.client.force_login(self.staff_user)
         resp = self.client.post(
             reverse("viewer:database-maintenance"),
             {"action": "prune_immediate", "entity": "status_log", "days": "30", "dry_run": "1"},
@@ -365,7 +373,7 @@ class DatabaseMaintenanceViewTests(TestCase):
         self.assertEqual(task.priority, 5)
 
     def test_staff_without_superuser_cannot_prune(self):
-        self.client.login(username="staff_only", password="password")
+        self.client.force_login(self.staff_only_user)
         resp = self.client.post(
             reverse("viewer:database-maintenance"),
             {"action": "prune_background", "entity": "task_queue", "days": "30", "json": "1"},
@@ -374,7 +382,7 @@ class DatabaseMaintenanceViewTests(TestCase):
         self.assertFalse(TaskQueue.objects.filter(task_type="database_prune").exists())
 
     def test_days_override_for_all_entities_is_rejected(self):
-        self.client.login(username="staff_admin", password="password")
+        self.client.force_login(self.staff_user)
         for action in ("prune_background", "prune_immediate"):
             resp = self.client.post(
                 reverse("viewer:database-maintenance"),
@@ -384,7 +392,7 @@ class DatabaseMaintenanceViewTests(TestCase):
         self.assertFalse(TaskQueue.objects.filter(task_type="database_prune").exists())
 
     def test_unknown_entity_is_rejected(self):
-        self.client.login(username="staff_admin", password="password")
+        self.client.force_login(self.staff_user)
         resp = self.client.post(
             reverse("viewer:database-maintenance"),
             {"action": "prune_immediate", "entity": "task_queu", "json": "1"},
@@ -392,7 +400,7 @@ class DatabaseMaintenanceViewTests(TestCase):
         self.assertEqual(resp.status_code, 400)
 
     def test_staff_post_scheduler_control(self):
-        self.client.login(username="staff_admin", password="password")
+        self.client.force_login(self.staff_user)
         resp = self.client.post(
             reverse("viewer:database-maintenance"),
             {"action": "scheduler_control", "command": "force_run"},
@@ -404,7 +412,7 @@ class DatabaseMaintenanceViewTests(TestCase):
         self.assertEqual(state.command_requested, "force_run")
 
     def test_navbar_navigation_grouping(self):
-        self.client.login(username="staff_admin", password="password")
+        self.client.force_login(self.staff_user)
         resp = self.client.get(reverse("viewer:database-maintenance"))
         content = resp.content.decode("utf-8")
 
@@ -438,8 +446,12 @@ class DatabaseMaintenanceViewTests(TestCase):
 class BackgroundWorkerExecutionTests(TestCase):
     """Test WorkerRunner execution of database_prune task."""
 
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="worker_tester", password="password")
+
     def setUp(self):
-        self.user = User.objects.create_user(username="worker_tester", password="password")
         self.settings = Settings()
         self.runner = WorkerRunner(self.settings, enable_schedulers=False)
 
@@ -486,14 +498,18 @@ class ChangeLogRetentionTests(TestCase):
 class PruneScopeTests(TestCase):
     """A prune only touches the entities asked for, and each keeps its configured retention unless overridden."""
 
-    def setUp(self):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
         old = timezone.now() - datetime.timedelta(days=400)
-        self.event = EventLog.objects.create(action="OLD_EVENT", data="old")
-        EventLog.objects.filter(pk=self.event.pk).update(create_date=old)
-        self.status = StatusLog.objects.create(logger_name="test", level=20, msg="old")
-        StatusLog.objects.filter(pk=self.status.pk).update(create_datetime=old)
-        self.processed = ProcessedLinks.objects.create(url="https://example.com/old", source_id="old")
-        ProcessedLinks.objects.filter(pk=self.processed.pk).update(create_date=old)
+        cls.event = EventLog.objects.create(action="OLD_EVENT", data="old")
+        EventLog.objects.filter(pk=cls.event.pk).update(create_date=old)
+        cls.status = StatusLog.objects.create(logger_name="test", level=20, msg="old")
+        StatusLog.objects.filter(pk=cls.status.pk).update(create_datetime=old)
+        cls.processed = ProcessedLinks.objects.create(url="https://example.com/old", source_id="old")
+        ProcessedLinks.objects.filter(pk=cls.processed.pk).update(create_date=old)
+
+    def setUp(self):
         self.settings = Settings(load_from_disk=False)
 
     def test_several_entities_only_prune_those(self):

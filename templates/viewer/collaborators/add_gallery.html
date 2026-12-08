@@ -360,8 +360,8 @@
 
       const clearBtn = document.getElementById('clear-fields');
       if (clearBtn) {
-        clearBtn.addEventListener('click', function () {
-          if (confirm('Clear all gallery form fields?')) {
+        clearBtn.addEventListener('click', async function () {
+          if (await PG.confirm('Clear all gallery form fields?', { confirmText: 'Clear', variant: 'warning' })) {
             availableFields.forEach(function (field) {
               const el = document.getElementById(field.id);
               if (!el) return;

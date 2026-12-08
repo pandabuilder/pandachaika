@@ -91,7 +91,7 @@ test-all:
     - uv sync --locked --active --group ci --group dev
     # No `manage.py migrate` here: pytest-django creates and migrates its own
     # test_<DATABASE_NAME> database, so migrating the main DB was wasted work.
-    - uv run --no-sync pytest --durations=20 --junitxml=test-results/TEST-pytest.xml
+    - uv run --no-sync pytest --junitxml=test-results/TEST-pytest.xml
     - uv cache prune --ci
   tags:
     - django

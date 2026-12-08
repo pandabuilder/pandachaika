@@ -26,7 +26,29 @@
     .log-table tr.log-matched-row > td { background-color: rgba(13, 110, 253, 0.18) !important; }
     .log-table tr.log-context-row > td { opacity: 0.7; }
     .log-table tr.log-context-row:hover > td { opacity: 1; }
+    .log-table tr.log-focused-row { scroll-margin-top: 30vh; }
+    .log-table tr.log-focused-row > td {
+      background-color: var(--pg-bg-selected) !important;
+      border-top: 1px solid var(--pg-accent-blue);
+      border-bottom: 1px solid var(--pg-accent-blue);
+      animation: log-focus-flash 1.4s ease-out;
+    }
+    @keyframes log-focus-flash {
+      0% { background-color: var(--pg-flash-bg); }
+      100% { background-color: var(--pg-bg-selected); }
+    }
+    .log-actions { width: 1%; white-space: nowrap; }
     .btn-trace { --bs-btn-padding-y: 0; --bs-btn-padding-x: 0.35rem; --bs-btn-font-size: 0.72rem; }
+    .btn-log-focus {
+      --bs-btn-padding-y: 0.05rem;
+      --bs-btn-padding-x: 0.35rem;
+      --bs-btn-font-size: 0.72rem;
+      opacity: 0.65;
+      transition: opacity 0.12s ease;
+    }
+    .log-table tbody tr:hover .btn-log-focus,
+    .btn-log-focus:focus,
+    .btn-log-focus.active { opacity: 1; }
   </style>
 {% endblock %}
 
@@ -42,7 +64,7 @@
     </div>
     <div class="d-flex flex-wrap align-items-center gap-2">
       <div class="dm-live" id="live-control">
-        <button class="btn btn-sm btn-outline-light" id="auto-refresh" type="button"{% if log_lines.number != 1 or is_context_view %} disabled title="Live updates only work on the first page, without context lines"{% endif %}><span class="dm-live-dot"></span>Paused</button>
+        <button class="btn btn-sm btn-outline-light" id="auto-refresh" type="button"{% if log_lines.number != 1 or is_context_view or focus_id or has_upper_time_bound %} disabled title="Live updates only work on the first page, without context lines, focus, or an upper time bound"{% endif %}><span class="dm-live-dot"></span>Paused</button>
         <select class="form-select form-select-sm bg-transparent text-light" id="refresh-interval" title="Refresh every" aria-label="Refresh every">
           <option value="2000">2s</option>
           <option value="5000" selected>5s</option>
@@ -118,11 +140,11 @@
           <label for="filter" class="form-label dm-lbl">Message contains</label>
           <input type="search" class="form-control form-control-sm" id="filter" name="filter" value="{{ request.GET.filter }}" placeholder="Search in messages…  ( / )" data-dm-hotkey="/" autocomplete="off">
         </div>
-        <div class="col-md-6 col-lg-2">
+        <div class="col-md-6 col-lg-3">
           <label for="logger-name" class="form-label dm-lbl">Logger</label>
           <input type="text" class="form-control form-control-sm" id="logger-name" name="logger-name" value="{{ request.GET|dict_key:'logger-name' }}" autocomplete="off">
         </div>
-        <div class="col-6 col-lg-2">
+        <div class="col-6 col-lg-3">
           <label for="log-level" class="form-label dm-lbl">Minimum level</label>
           <select class="form-select form-select-sm" id="log-level" name="log-level">
             {% with log_level=request.GET|dict_key:'log-level' %}
@@ -149,7 +171,26 @@
             {% endwith %}
           </select>
         </div>
-        <div class="col-lg-2 d-flex flex-wrap gap-2">
+      </div>
+      <div class="row g-2 align-items-end mt-1">
+        <div class="col-sm-6 col-lg-2">
+          <label for="time-range" class="form-label dm-lbl">Time range</label>
+          <select class="form-select form-select-sm" id="time-range" name="time-range">
+            <option{% if not log_time_range %} selected{% endif %} value="">Any time</option>
+            {% for key, label in time_range_choices %}
+              <option{% if log_time_range == key %} selected{% endif %} value="{{ key }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-sm-6 col-lg-3">
+          <label for="date-from" class="form-label dm-lbl" title="Entries logged at or after this server time">From</label>
+          <input type="datetime-local" step="1" class="form-control form-control-sm" id="date-from" name="date-from" value="{{ log_date_from }}">
+        </div>
+        <div class="col-sm-6 col-lg-3">
+          <label for="date-to" class="form-label dm-lbl" title="Entries logged at or before this server time">To</label>
+          <input type="datetime-local" step="1" class="form-control form-control-sm" id="date-to" name="date-to" value="{{ log_date_to }}">
+        </div>
+        <div class="col-sm-6 col-lg-4 d-flex flex-wrap gap-2 justify-content-lg-end">
           <button type="submit" class="btn btn-info btn-sm"><i class="fas fa-search me-1"></i>Apply</button>
           <a class="btn btn-outline-light btn-sm" href="{% url 'viewer:logs' %}"><i class="fas fa-times me-1"></i>Clear</a>
         </div>
@@ -160,6 +201,35 @@
           <div class="dm-chips" id="filter-chips"></div>
           {% if is_context_view %}
             <span class="badge bg-info text-dark"><i class="fas fa-layer-group me-1"></i>±{{ log_context }} line{{ log_context|pluralize }} around each match, matches highlighted</span>
+          {% endif %}
+          {% for err in time_filter_errors %}
+            <span class="badge bg-warning text-dark">
+              <i class="fas fa-exclamation-triangle me-1"></i>{{ err }}
+            </span>
+          {% endfor %}
+          {% if focus_id %}
+            {% if focus_status == 'found' %}
+              {% if focused_on_page %}
+                <a href="#log-{{ focused_log.id }}" class="badge bg-info text-dark text-decoration-none log-focus-jump" title="Scroll to focused log entry">
+                  <i class="fas fa-crosshairs me-1"></i>Focused on #{{ focused_log.id }} (page {{ focused_page }})
+                </a>
+              {% else %}
+                <a href="?{% url_filter 'focus' focused_log.id %}#log-{{ focused_log.id }}" class="badge bg-info text-dark text-decoration-none" title="Jump back to the page containing entry #{{ focused_log.id }}">
+                  <i class="fas fa-crosshairs me-1"></i>Jump to focused #{{ focused_log.id }} (page {{ focused_page }})
+                </a>
+              {% endif %}
+            {% elif focus_status == 'filtered_out' %}
+              <span class="badge bg-warning text-dark">
+                <i class="fas fa-exclamation-triangle me-1"></i>Entry #{{ focus_id }} is hidden by the active filters
+              </span>
+              <a href="{% url 'viewer:logs' %}?focus={{ focus_id }}#log-{{ focus_id }}" class="badge bg-info text-dark text-decoration-none">
+                <i class="fas fa-crosshairs me-1"></i>Show in full log
+              </a>
+            {% elif focus_status == 'not_found' %}
+              <span class="badge bg-warning text-dark">
+                <i class="fas fa-exclamation-triangle me-1"></i>Entry #{{ focus_id }} was not found
+              </span>
+            {% endif %}
           {% endif %}
         </div>
       </div>
@@ -179,16 +249,18 @@
             <th style="width: 5rem;">Level</th>
             <th style="width: 12rem;">Logger</th>
             <th>Message</th>
+            <th style="width: 1%;" class="text-end" title="Show full log focused on this line">Focus</th>
           </tr>
         </thead>
         <tbody id="log-table">
           {% for log_line in display_logs %}
             {% with level=log_line.get_level_display|lower %}
-            <tr class="log-line lv-{{ level }}{% if is_context_view %}{% if log_line.is_match %} log-matched-row{% else %} log-context-row{% endif %}{% endif %}" id="log-{{ log_line.id }}">
+            <tr class="log-line lv-{{ level }}{% if is_context_view %}{% if log_line.is_match %} log-matched-row{% else %} log-context-row{% endif %}{% endif %}{% if log_line.is_focus %} log-focused-row{% endif %}" id="log-{{ log_line.id }}">
               <td class="log-time">{{ log_line.create_datetime|date:"Y-m-d H:i:s.u" }}</td>
               <td>
                 <span class="badge log-level {% if level == 'error' or level == 'fatal' %}bg-danger{% elif level == 'warning' %}bg-warning text-dark{% elif level == 'info' %}bg-info text-dark{% else %}bg-secondary{% endif %}">{{ log_line.get_level_display|upper }}</span>
                 {% if is_context_view and log_line.is_match %}<span class="badge bg-primary log-level mt-1" title="Matches the filters">MATCH</span>{% endif %}
+                {% if log_line.is_focus %}<span class="badge bg-info text-dark log-level mt-1" title="Focused log entry">FOCUS</span>{% endif %}
               </td>
               <td class="log-logger" title="{{ log_line.logger_name }}"><a href="?{% url_filter 'logger-name' log_line.logger_name %}" title="Only {{ log_line.logger_name }}">{{ log_line.logger_name }}</a></td>
               <td>
@@ -198,10 +270,16 @@
                   <pre class="collapse log-trace" id="trace-{{ log_line.id }}">{{ log_line.trace }}</pre>
                 {% endif %}
               </td>
+              <td class="log-actions text-end text-nowrap">
+                <a href="{% url 'viewer:logs' %}?focus={{ log_line.id }}#log-{{ log_line.id }}"
+                   class="btn btn-outline-info btn-log-focus{% if log_line.is_focus %} active{% endif %}"
+                   title="View full log focused on entry #{{ log_line.id }}"
+                   aria-label="View full log focused on entry #{{ log_line.id }}"><i class="fas fa-crosshairs"></i></a>
+              </td>
             </tr>
             {% endwith %}
           {% empty %}
-            <tr id="no-logs-row"><td colspan="4" class="dm-empty"><i class="fas fa-file-alt"></i>No log entries match these filters.</td></tr>
+            <tr id="no-logs-row"><td colspan="5" class="dm-empty"><i class="fas fa-file-alt"></i>No log entries match these filters.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -270,16 +348,46 @@
 
       DM.filterChips(document.getElementById('log-filter-form'), document.getElementById('filter-chips'), {
         defaults: { context: '0' },
+        extra: { focus: 'Focus' },
+      });
+
+      const timeRangeSelect = document.getElementById('time-range');
+      const dateFromInput = document.getElementById('date-from');
+      const dateToInput = document.getElementById('date-to');
+      if (timeRangeSelect && dateFromInput && dateToInput) {
+        timeRangeSelect.addEventListener('change', function () {
+          if (this.value) {
+            dateFromInput.value = '';
+            dateToInput.value = '';
+          }
+        });
+        [dateFromInput, dateToInput].forEach(function (input) {
+          input.addEventListener('change', function () {
+            if (this.value) timeRangeSelect.value = '';
+          });
+        });
+      }
+
+      const focusedRow = logTable.querySelector('tr.log-focused-row');
+      if (focusedRow) {
+        focusedRow.scrollIntoView({ behavior: 'auto', block: 'center' });
+      }
+      document.querySelectorAll('.log-focus-jump').forEach(function (link) {
+        link.addEventListener('click', function (e) {
+          if (!focusedRow) return;
+          e.preventDefault();
+          focusedRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
       });
 
       // Copy the listed entries as plain text.
       document.getElementById('copy-logs').addEventListener('click', function () {
         const btn = this;
         const text = Array.from(logTable.querySelectorAll('tr.log-line')).map(function (row) {
-          const cells = row.querySelectorAll('td');
           const trace = row.querySelector('.log-trace');
-          return [cells[0].textContent.trim(), row.querySelector('.log-level').textContent.trim(), cells[2].textContent.trim(),
-                  row.querySelector('.log-msg').textContent].join('\t') + (trace ? '\n' + trace.textContent : '');
+          return [row.querySelector('.log-time').textContent.trim(), row.querySelector('.log-level').textContent.trim(),
+                  row.querySelector('.log-logger').textContent.trim(), row.querySelector('.log-msg').textContent].join('\t')
+                 + (trace ? '\n' + trace.textContent : '');
         }).join('\n');
         navigator.clipboard.writeText(text).then(function () {
           const original = btn.innerHTML;
@@ -294,6 +402,8 @@
         return '<span class="badge log-level ' + cls + '">' + esc(level.toUpperCase()) + '</span>';
       }
 
+      const logsBaseUrl = '{% url "viewer:logs" %}';
+
       function renderRow(log) {
         const row = document.createElement('tr');
         row.id = 'log-' + log.id;
@@ -301,6 +411,7 @@
         const params = new URLSearchParams(window.location.search);
         params.set('logger-name', log.logger_name);
         params.delete('page');
+        const focusUrl = logsBaseUrl + '?focus=' + encodeURIComponent(log.id) + '#log-' + encodeURIComponent(log.id);
         row.innerHTML =
           '<td class="log-time">' + esc(log.create_datetime) + '</td>' +
           '<td>' + levelBadge(log.level) + '</td>' +
@@ -308,6 +419,9 @@
           '<td><div class="log-msg">' + esc(log.msg) + '</div>' +
           (log.trace ? '<button type="button" class="btn btn-outline-danger btn-trace mt-1" data-bs-toggle="collapse" data-bs-target="#trace-' + log.id + '"><i class="fas fa-bug me-1"></i>Trace</button>' +
                        '<pre class="collapse log-trace" id="trace-' + log.id + '">' + esc(log.trace) + '</pre>' : '') +
+          '</td>' +
+          '<td class="log-actions text-end text-nowrap">' +
+          '<a href="' + esc(focusUrl) + '" class="btn btn-outline-info btn-log-focus" title="View full log focused on entry #' + esc(log.id) + '" aria-label="View full log focused on entry #' + esc(log.id) + '"><i class="fas fa-crosshairs"></i></a>' +
           '</td>';
         return row;
       }
@@ -343,15 +457,18 @@
       document.querySelectorAll('.quick-delete-btn').forEach(function (item) {
         item.addEventListener('click', function (e) {
           e.preventDefault();
-          if (!confirm(this.dataset.confirm)) return;
-          document.getElementById('quick-delete-type').value = this.dataset.deleteType;
-          document.getElementById('quick-delete-form').submit();
+          const deleteType = this.dataset.deleteType;
+          PG.confirm(this.dataset.confirm).then(function (ok) {
+            if (!ok) return;
+            document.getElementById('quick-delete-type').value = deleteType;
+            document.getElementById('quick-delete-form').submit();
+          });
         });
       });
       const dateInput = document.getElementById('custom_date');
       dateInput.max = new Date().toISOString().split('T')[0];
       document.getElementById('custom-date-delete-form').addEventListener('submit', function (e) {
-        if (!confirm('Delete all logs older than ' + dateInput.value + '?')) e.preventDefault();
+        PG.confirmEvent(e, 'Delete all logs older than ' + dateInput.value + '?');
       });
     });
   </script>

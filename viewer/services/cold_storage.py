@@ -158,7 +158,7 @@ def should_redirect_download(archive: "Archive") -> bool:
 def download_filename(archive: "Archive", original: bool) -> str:
     """Percent-encoded file name for a Content-Disposition ``filename*=UTF-8''`` value."""
     if original:
-        return quote(basename(archive.zipped.name or ""))
+        return quote(basename(archive.zipped.name or ""), safe="")
     return archive.pretty_name
 
 
@@ -372,6 +372,19 @@ def _activity_progress(
             ping_activity(activity_cb)
 
     return progress
+
+
+def transfer_task_result(archive_id: int, result: "TransferResult | None") -> dict[str, typing.Any]:
+    """TaskQueue.result of a cold storage offload/restore task."""
+    if result is None:
+        return {"archive_id": archive_id, "transferred": 0, "skipped": 1, "message": "Archive doesn't exist anymore"}
+    return {
+        "archive_id": archive_id,
+        "transferred": 0 if result.skipped else 1,
+        "skipped": 1 if result.skipped else 0,
+        "size": result.size,
+        "message": result.message,
+    }
 
 
 def run_transfer_task(

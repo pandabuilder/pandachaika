@@ -99,8 +99,9 @@ class TimedAutoUpdater(BaseScheduler):
 
                     self.warn_without_schedules()
                     run_due(self.settings, force=forced)
-                except Exception:
+                except Exception as e:
                     logger.exception("Auto updater run failed")
+                    self.report_error(e)
 
             self.update_last_run(django_tz.now())
             try:

@@ -12,6 +12,7 @@ from typing import Any
 import requests
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
+from django.utils import timezone
 
 from core.base.config_models import (
     DEFAULT_MANGA_EXTRACTOR_ARCHIVE_FIELDS,
@@ -26,6 +27,10 @@ if typing.TYPE_CHECKING:
     from viewer.models import Archive, Image
 
 logger = logging.getLogger(__name__)
+
+
+class ContextualExtractionError(Exception):
+    """Contextual extraction of an archive failed, and nothing was stored for it. The message says why."""
 
 
 LANGUAGE_TAG_MAP: dict[str, str] = {
@@ -46,6 +51,9 @@ class ArchiveContextualExtractorService:
     """Service handling contextual extraction of archives and images via manga-extractor REST API."""
 
     TAG = "manga-extractor"
+    # Archive-level row stored whenever an extraction stores anything (summary or pages), so "has contextual info"
+    # is one lookup per archive (content_index.has_contextual_info).
+    MARKER_FIELD = "extracted_at"
 
     @classmethod
     def _resolve_manga_extractor_settings(cls, settings_override: Any = None) -> MangaExtractorSettings:
@@ -181,6 +189,7 @@ class ArchiveContextualExtractorService:
         archive_ct = ContentType.objects.get_for_model(ArchiveModel)
         image_ct = ContentType.objects.get_for_model(ImageModel)
         max_len = storage_config.max_value_length
+        stored_any = False
 
         # 1. Save archive summary properties
         summary_data = job_data.get("summary")
@@ -201,6 +210,7 @@ class ArchiveContextualExtractorService:
                 for field_name, field_val in selected_summary.items()
             ]
             if archive_props:
+                stored_any = True
                 ItemProperties.objects.bulk_create(
                     archive_props,
                     update_conflicts=True,
@@ -212,7 +222,7 @@ class ArchiveContextualExtractorService:
                     content_type=archive_ct,
                     object_id=archive.pk,
                     tag=cls.TAG,
-                ).exclude(name__in=list(selected_summary.keys())).delete()
+                ).exclude(name__in=[*selected_summary.keys(), cls.MARKER_FIELD]).delete()
         elif not storage_config.store_archive_summary and storage_config.prune_removed_fields:
             ItemProperties.objects.filter(
                 content_type=archive_ct,
@@ -257,6 +267,7 @@ class ArchiveContextualExtractorService:
                     )
 
             if image_props_to_upsert:
+                stored_any = True
                 ItemProperties.objects.bulk_create(
                     image_props_to_upsert,
                     update_conflicts=True,
@@ -280,6 +291,34 @@ class ArchiveContextualExtractorService:
                     tag=cls.TAG,
                 ).delete()
 
+        # 3. Mark the archive as extracted
+        if stored_any:
+            ItemProperties.objects.update_or_create(
+                content_type=archive_ct,
+                object_id=archive.pk,
+                name=cls.MARKER_FIELD,
+                defaults={"tag": cls.TAG, "value": timezone.now().isoformat(timespec="seconds")},
+            )
+
+    @classmethod
+    def job_metadata(cls, archive: "Archive") -> dict[str, Any]:
+        """Describe the archive for the manga-extractor job's ``metadata``.
+
+        manga-extractor stores it on the job and returns it in job listings and its
+        ``/ws/jobs`` feed, so monitoring tools can show a title instead of a job id.
+        """
+        metadata: dict[str, Any] = {"source": "pandagallery", "archive_id": archive.pk}
+        title = (archive.title or "").strip() or (archive.title_jpn or "").strip()
+        if title:
+            metadata["title"] = title
+        if archive.title_jpn and archive.title_jpn.strip() and archive.title_jpn.strip() != title:
+            metadata["title_jpn"] = archive.title_jpn.strip()
+        gallery = archive.gallery
+        if gallery is not None:
+            metadata["gallery_id"] = gallery.gid
+            metadata["provider"] = gallery.provider
+        return metadata
+
     @classmethod
     def extract_for_archive(
         cls,
@@ -287,11 +326,14 @@ class ArchiveContextualExtractorService:
         settings_override: Any = None,
         profile: str | None = None,
     ) -> bool:
-        """Submit archive images to manga-extractor REST API, poll until completion, and store results."""
+        """Submit archive images to manga-extractor REST API, poll until completion, and store results.
+
+        Returns True when results were stored, and False when the task was cancelled. Raises
+        ``ContextualExtractionError`` when the extraction failed.
+        """
         me_settings = cls._resolve_manga_extractor_settings(settings_override)
         if not me_settings.enable:
-            logger.info("manga_extractor is disabled in settings; skipping archive %s", archive.pk)
-            return False
+            raise ContextualExtractionError("manga-extractor is disabled in settings")
 
         selected_profile = profile
         if selected_profile is None and settings_override is not None:
@@ -307,16 +349,11 @@ class ArchiveContextualExtractorService:
         storage_config = active_profile.storage_config
 
         if not archive.zipped or not archive.zipped.name or not os.path.isfile(archive.zipped.path):
-            logger.warning("Archive %s has no valid zip file on disk", archive.pk)
-            return False
-
-        if not archive.image_set.exists():
-            archive.generate_image_set()
+            raise ContextualExtractionError("archive has no zip file on disk")
 
         images = list(archive.image_set.all().order_by("archive_position"))
         if not images:
-            logger.warning("Archive %s has no images to extract contextual info for", archive.pk)
-            return False
+            raise ContextualExtractionError("archive has no images")
 
         activity_cb = getattr(archive, "_activity_callback", None) or getattr(
             settings_override, "activity_callback", None
@@ -340,8 +377,7 @@ class ArchiveContextualExtractorService:
         try:
             my_zip = zipfile.ZipFile(archive.zipped.path, "r")
         except (zipfile.BadZipFile, NotImplementedError, zlib.error, OSError) as e:
-            logger.error("Error opening zipfile for archive %s: %s", archive.pk, e)
-            return False
+            raise ContextualExtractionError(f"could not open the zip file: {e}") from e
 
         files_payload: list[tuple[str, tuple[str, bytes, str]]] = []
         images_by_index: dict[int, "Image"] = {}
@@ -378,8 +414,7 @@ class ArchiveContextualExtractorService:
                 my_zip.close()
 
         if not files_payload:
-            logger.warning("No readable images found in archive %s", archive.pk)
-            return False
+            raise ContextualExtractionError("no readable images in the zip file")
 
         base_url = me_settings.url.rstrip("/")
         lang_hint = cls.resolve_language_hint(archive, req_cfg.language_hint)
@@ -396,6 +431,8 @@ class ArchiveContextualExtractorService:
             form_data["ocr_max_dimension"] = str(req_cfg.ocr_max_dimension)
         if req_cfg.ocr_space_threshold is not None:
             form_data["ocr_space_threshold"] = str(req_cfg.ocr_space_threshold)
+        # Labels the job for monitoring tools; older manga-extractor versions ignore the field.
+        form_data["metadata"] = json.dumps(cls.job_metadata(archive), ensure_ascii=False)
 
         headers = me_settings.get_headers() if hasattr(me_settings, "get_headers") else {}
 
@@ -411,13 +448,11 @@ class ArchiveContextualExtractorService:
             submit_resp.raise_for_status()
             job_info = submit_resp.json()
         except Exception as e:
-            logger.error("Failed to submit job to manga-extractor for archive %s: %s", archive.pk, e)
-            return False
+            raise ContextualExtractionError(f"could not submit the job to manga-extractor: {e}") from e
 
         job_id = job_info.get("job_id")
         if not job_id:
-            logger.error("manga-extractor returned no job_id for archive %s: %s", archive.pk, job_info)
-            return False
+            raise ContextualExtractionError(f"manga-extractor returned no job_id: {job_info}")
 
         status = job_info.get("status")
         start_time = time.monotonic()
@@ -435,17 +470,13 @@ class ArchiveContextualExtractorService:
                 return False
 
             if time.monotonic() - start_time > timeout:
-                logger.error(
-                    "Timed out waiting for manga-extractor job %s on archive %s after %.1fs",
-                    job_id,
-                    archive.pk,
-                    timeout,
-                )
                 try:
                     requests.delete(f"{base_url}/api/v1/jobs/{job_id}", headers=headers, timeout=10.0)
                 except Exception:
                     pass
-                return False
+                raise ContextualExtractionError(
+                    f"timed out after {timeout:.0f}s waiting for manga-extractor job {job_id}"
+                )
 
             time.sleep(poll_interval)
             _ping_activity()
@@ -456,21 +487,18 @@ class ArchiveContextualExtractorService:
                 job_info = poll_resp.json()
                 status = job_info.get("status")
             except Exception as e:
-                logger.error("Error polling manga-extractor job %s for archive %s: %s", job_id, archive.pk, e)
-                return False
+                raise ContextualExtractionError(f"could not poll manga-extractor job {job_id}: {e}") from e
 
         if status != "completed":
-            logger.error(
-                "manga-extractor job %s for archive %s finished with status '%s': %s",
-                job_id,
-                archive.pk,
-                status,
-                job_info.get("error"),
+            raise ContextualExtractionError(
+                f"manga-extractor job {job_id} finished with status '{status}': {job_info.get('error')}"
             )
-            return False
 
         _ping_activity()
         cls.save_extraction_results(archive, images_by_index, job_info, storage_config)
+        from viewer.services.content_index import ContentIndexService
+
+        ContentIndexService.index_archive(archive.pk)
         logger.info(
             "Successfully extracted contextual info for archive %s (job %s, profile: %s)",
             archive.pk,

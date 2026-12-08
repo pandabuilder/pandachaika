@@ -1,21 +1,19 @@
-/* Swagger UI on /api/v1/docs/ in the site's dark blue theme.
+/* Swagger UI on /api/v1/docs/ styled via the site's --pg-* theme tokens.
    The page sets html.dark-mode, which enables Swagger UI's own dark styles
-   (vendor/swagger-ui.css); these rules only re-tint its neutral greys to the
-   site's navy palette (main.css: body #001122, cards #001a4c / #002855,
-   borders #17428b, inputs #29527a, links rgb(54, 176, 249)). The per-method
-   operation colors (GET blue, POST green, DELETE red...) are kept. */
+   (vendor/swagger-ui.css); these rules map its surfaces onto theme-tokens.css.
+   The per-method operation colors (GET blue, POST green, DELETE red...) are kept. */
 
 html.dark-mode {
-  --api-bg: #001122;
-  --api-surface: #001a4c;
-  --api-raised: #002855;
-  --api-code-bg: #000a17;
-  --api-border: #17428b;
-  --api-input: #0d2a4f;
-  --api-input-border: #4d76a3;
-  --api-text: #e2e8f0;
-  --api-muted: #a9bad0;
-  --api-link: rgb(54, 176, 249);
+  --api-bg: var(--pg-bg-darkest);
+  --api-surface: var(--pg-bg-card);
+  --api-raised: var(--pg-bg-card-header);
+  --api-code-bg: var(--pg-bg-code-dark);
+  --api-border: var(--pg-border);
+  --api-input: var(--pg-bg-inset);
+  --api-input-border: var(--pg-border);
+  --api-text: var(--pg-text-primary);
+  --api-muted: var(--pg-text-secondary);
+  --api-link: var(--pg-accent-blue);
   background: var(--api-bg);
 }
 
@@ -32,11 +30,11 @@ html.dark-mode .swagger-ui .info h2,
 html.dark-mode .swagger-ui .info h3,
 html.dark-mode .swagger-ui .info h4,
 html.dark-mode .swagger-ui .info h5 {
-  color: #ffffff;
+  color: var(--pg-text-primary);
 }
 
 html.dark-mode .swagger-ui .info .title small {
-  background: #29527a;
+  background: var(--pg-bg-active);
 }
 
 html.dark-mode .swagger-ui .info a,
@@ -48,7 +46,7 @@ html.dark-mode .swagger-ui .dialog-ux .modal-ux .scopes a {
 html.dark-mode .swagger-ui .markdown code,
 html.dark-mode .swagger-ui .renderedMarkdown code {
   background: var(--api-raised);
-  color: #93c5fd;
+  color: var(--pg-accent-code);
   border-radius: 3px;
   padding: 1px 4px;
 }
@@ -57,7 +55,7 @@ html.dark-mode .swagger-ui .renderedMarkdown code {
 html.dark-mode .swagger-ui .scheme-container {
   background: var(--api-surface);
   border: 1px solid var(--api-border);
-  border-radius: 6px;
+  border-radius: var(--pg-radius-panel);
   box-shadow: none;
   /* Same width as the content column (.wrapper: 1460px minus its padding) */
   margin: 0 auto 1.5rem;
@@ -80,7 +78,7 @@ html.dark-mode .swagger-ui textarea.invalid {
 html.dark-mode .swagger-ui input.invalid,
 html.dark-mode .swagger-ui select.invalid,
 html.dark-mode .swagger-ui textarea.invalid {
-  border-color: #ff5f5f;
+  border-color: var(--pg-semantic-danger-strong);
 }
 
 html.dark-mode .swagger-ui textarea {
@@ -112,7 +110,7 @@ html.dark-mode .swagger-ui .opblock-tag {
 }
 
 html.dark-mode .swagger-ui .opblock-tag:hover {
-  background: rgba(41, 82, 122, 0.35);
+  background: var(--pg-bg-hover);
 }
 
 html.dark-mode .swagger-ui .opblock-tag small {
@@ -136,7 +134,7 @@ html.dark-mode .swagger-ui .opblock .curl-command .btn.active {
 
 html.dark-mode .swagger-ui .copy-to-clipboard,
 html.dark-mode .swagger-ui .download-contents {
-  background: #29527a;
+  background: var(--pg-bg-active);
 }
 
 html.dark-mode .swagger-ui .opblock .btn.execute {
@@ -162,12 +160,12 @@ html.dark-mode .swagger-ui .json-schema-2020-12 button {
 }
 
 html.dark-mode .swagger-ui section.models .model-container:hover {
-  background: #003366;
+  background: var(--pg-bg-hover);
 }
 
 /* Authorize dialog */
 html.dark-mode .swagger-ui .dialog-ux .backdrop-ux {
-  background: rgba(0, 8, 20, 0.75);
+  background: var(--pg-bg-backdrop);
 }
 
 html.dark-mode .swagger-ui .dialog-ux .modal-ux {
@@ -180,8 +178,8 @@ html.dark-mode .swagger-ui .dialog-ux .modal-ux .auth-container {
   border-color: var(--api-border);
 }
 
-html.dark-mode .swagger-ui .dialog-ux .modal-ux .checkbox input[type=checkbox] + label > .item {
-  background-color: #29527a;
+html.dark-mode .swagger-ui .dialog-ux .modal-ux .checkbox input[type='checkbox'] + label > .item {
+  background-color: var(--pg-bg-active);
 }
 
 /* Error boxes */

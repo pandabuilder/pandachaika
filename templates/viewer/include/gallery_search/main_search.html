@@ -1,29 +1,25 @@
-<div class="row">
-    <div class="col-md-12">
-
-          <div class="row">
-            <div class="col-md-12">
-                <div id="main-search" class="collapse{% if prm.main_filters or force_show_form %} show{% endif %}">
-                  {% for field in gallery_search_form %}
-                    <div class="page-line">
-                      {{ field.errors }}
-                      {{ field }}
-                    </div>
-                  {% endfor %}
-                </div>
-            </div>
-              <div class="col-md-12 page-line d-flex align-items-center gap-2">
-              {% if not hide_submit_options %}
-                <button form="filter-gallery-form" type="submit" name="apply" class="btn btn-info">Search</button>
-                <button form="filter-gallery-form" type="submit" name="clear" class="btn btn-light">Clear</button>
-              {% endif %}
-                <div class="form-check mb-0">
-                  <input form="filter-gallery-form" id="checkbox-tags-or" class="form-check-input" type="checkbox" name="tags_or" value="1" {% if request.GET.tags_or == '1' %}checked{% endif %}><label class="form-check-label" for="checkbox-tags-or">Join Tags with OR</label>
-                </div>
-              {% if not hide_submit_options %}
-                <button type="button" class="btn btn-secondary js-instant-toggle d-lg-none" data-toggle-target="#advancedFilters">More filters</button>
-              {% endif %}
-              </div>
-          </div>
-    </div>
+<div id="main-search" class="collapse{% if prm.main_filters or force_show_form %} show{% endif %}">
+  <div class="row g-2 mb-2">
+    {% for field in gallery_search_form %}
+      <div class="col-md-6">
+        {{ field.errors }}
+        {{ field }}
+      </div>
+    {% endfor %}
+  </div>
+</div>
+<div class="d-flex flex-wrap align-items-center gap-2">
+  {% if not hide_submit_options %}
+    <button form="filter-gallery-form" type="submit" name="apply" class="btn btn-info btn-sm"><i class="fas fa-search me-1"></i>Search</button>
+    <button form="filter-gallery-form" type="submit" name="clear" class="btn btn-outline-secondary btn-sm">Clear</button>
+  {% endif %}
+  <div class="form-check mb-0">
+    <input form="filter-gallery-form" id="checkbox-tags-or" class="form-check-input" type="checkbox" name="tags_or" value="1"{% if request.GET.tags_or == '1' %} checked{% endif %}>
+    <label class="form-check-label small" for="checkbox-tags-or">Join Tags with OR</label>
+  </div>
+  {% if not hide_submit_options %}
+    <button type="button" class="btn btn-outline-secondary btn-sm js-instant-toggle d-lg-none ms-auto" data-toggle-target="#advancedFilters">
+      <i class="fas fa-sliders-h me-1"></i>More filters
+    </button>
+  {% endif %}
 </div>

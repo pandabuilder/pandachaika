@@ -1,17 +1,13 @@
-import io
 import json
 import os
-import shutil
-import tempfile
 import zipfile
 import zlib
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase, override_settings
+from django.test import TestCase
 from django.urls import reverse
 
 from core.base.cancellation import TaskCancelledError
-from core.base.setup import Settings
 from viewer.models import Archive, ArchiveFileCheck, ArchiveFileCheckIssue
 from viewer.services.archive_file_check import (
     TASK_TYPE,
@@ -22,8 +18,8 @@ from viewer.services.archive_file_check import (
     run_file_check,
 )
 from viewer.tests.factories import ArchiveFactory
+from viewer.tests.support import TempMediaMixin, run_task, zip_bytes
 from workers.models import TaskQueue
-from workers.runner import WorkerRunner
 
 User = get_user_model()
 
@@ -49,23 +45,21 @@ class ParseInputTests(TestCase):
                 normalize_folder(bad, root)
 
 
-class FileCheckTestBase(TestCase):
+class FileCheckTestBase(TempMediaMixin, TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_superuser(username="admin_fc", password="password", email="a@example.com")
+
     def setUp(self):
-        self.media_root = tempfile.mkdtemp(prefix="filecheck_test_")
-        self.addCleanup(shutil.rmtree, self.media_root, ignore_errors=True)
-        override = override_settings(MEDIA_ROOT=self.media_root)
-        override.enable()
-        self.addCleanup(override.disable)
-        self.user = User.objects.create_superuser(username="admin_fc", password="password", email="a@example.com")
+        super().setUp()
 
     @staticmethod
-    def zip_bytes(image: bytes, compress: bool = False) -> bytes:
-        buffer = io.BytesIO()
-        method = zipfile.ZIP_DEFLATED if compress else zipfile.ZIP_STORED
-        with zipfile.ZipFile(buffer, "w", compression=method) as zf:
-            zf.writestr("001.jpg", image)
-            zf.writestr("info.txt", b"not an image, not counted in the image size")
-        return buffer.getvalue()
+    def image_zip(image: bytes, compress: bool = False) -> bytes:
+        return zip_bytes(
+            {"001.jpg": image, "info.txt": b"not an image, not counted in the image size"},
+            zipfile.ZIP_DEFLATED if compress else zipfile.ZIP_STORED,
+        )
 
     def make_archive(
         self, relative_path: str | None, content: bytes = b"data", compress: bool = False, **kwargs
@@ -74,7 +68,7 @@ class FileCheckTestBase(TestCase):
 
         Like ``Archive.recalc_fileinfo``: ``filesize`` is the uncompressed size of the images, ``crc32`` the file's.
         """
-        data = self.zip_bytes(content, compress)
+        data = self.image_zip(content, compress)
         values = {"crc32": "%08X" % (zlib.crc32(data) & 0xFFFFFFFF), "filesize": len(content)}
         values.update(kwargs)
         archive: Archive = ArchiveFactory.create(gallery=None, **values)
@@ -300,12 +294,8 @@ class WorkerTaskTests(FileCheckTestBase):
         self.assertEqual(task.task_type, TASK_TYPE)
         self.assertEqual(task.options.get("check_id"), check.pk)
 
-        TaskQueue.objects.filter(pk=task.pk).update(status=TaskQueue.Status.PROCESSING)
-        task.refresh_from_db()
-        runner = WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False)
-        runner.execute_job(task)
+        run_task(task)
 
-        task.refresh_from_db()
         check.refresh_from_db()
         self.assertEqual(task.status, TaskQueue.Status.COMPLETED)
         self.assertEqual(check.status, ArchiveFileCheck.Status.COMPLETED)

@@ -187,7 +187,8 @@
     syncNoWorkerBanners();
     const statuses = elt.matches && elt.matches('.task-status') ? [elt] : elt.querySelectorAll('.task-status');
     statuses.forEach(function (status) {
-      if (status.dataset.taskState === 'completed') {
+      // A completed task whose result flags failures stays on screen with its summary until clicked.
+      if (status.dataset.taskState === 'completed' && status.dataset.taskAttention !== 'true') {
         scheduleReload();
       }
     });

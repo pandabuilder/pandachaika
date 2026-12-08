@@ -1,9 +1,12 @@
 {% extends "viewer/base.html" %}
 {% block title %}{{ page_title }} | {{ block.super }}{% endblock %}
-{% load static %}
+{% load static compress %}
 {% load viewer_extras %}
 {% block extra_head %}
-  <link href="{% static "css/dashboard.css" %}" rel="stylesheet">
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+    <link href="{% static 'css/dashboard.css' %}" rel="stylesheet">
+  {% endcompress %}
 {% endblock %}
 {% block content %}
   <div class="container-fluid">
@@ -40,6 +43,7 @@
         {% endif %}
         <h2>{{ page_title }}: Powered by <a href="https://www.elastic.co/guide/en/elasticsearch/reference/current/query-dsl-query-string-query.html#query-string-syntax">Elasticsearch</a></h2>
         <h5>Default fields: title, title_jpn, tags.full. Available fields: gid, title, title_jpn, tags.full, tags.name, tags.scope, size, image_count, posted_date, create_date, provider, reason, category, uploader, expunged, disowned, rating, last_in_chain, gallery_chain_urls, has_container, has_magazine, has_contained, has_chapters</h5>
+        {% include "viewer/include/es_unavailable.html" %}
         <div class="row">
           <div class="col-sm-12 text-center sub-header">
             <form>
@@ -223,52 +227,55 @@
                 </tbody>
               </table>
           {% elif view_parameters.view == 'extended' %}
-            <table class="table table-striped table-responsive-md">
-              <tbody>
-              {% for hit in hits %}
-                <tr>
-                  <td class="td-extended">
-                    <a href="{{ hit.url }}">
-                      <img alt="" title="{{ hit.title }}" src="{{ hit.thumbnail }}"/>
+            <div class="dm-card mt-2">
+              <div class="dm-ext-list">
+                {% for hit in hits %}
+                  <div class="dm-ext-row">
+                    <a class="dm-ext-cover-link" href="{{ hit.url }}">
+                      <img class="dm-ext-cover" alt="" title="{{ hit.title }}" src="{{ hit.thumbnail }}" loading="lazy"/>
                     </a>
-                  </td>
-                  <td class="td-extended">
-                    <h5>{{ hit.title }}</h5>
-                    <h6>{{ hit.title_jpn|default_if_none:"" }}</h6>
-                    <div>
-                    <ul class="tags">
-                      {% for tag_list in hit.tags|tag_query_to_tag_lists %}
-                        <li>
-                          {% if tag_list.0 %}
-                            <label class="label-extended">{{ tag_list.0 }}:</label>
-                          {% endif %}
-                          {% for tag in tag_list.1 %}
-                            <a href="{{ es_url }}?tags__full={{ tag.full|escape_colon }}">
-                              {% if tag_list.0 %}{{ tag.name }}{% else %}
-                                {{ tag.full }}{% endif %}</a>
-                          {% endfor %}
-                        </li>{% endfor %}
-                    </ul>
+
+                    <dl class="dm-ext-meta">
+                      <dt>Count</dt><dd>{{ hit.image_count }}</dd>
+                      <dt>Size</dt><dd>{{ hit.size|filesizeformat }}</dd>
+                      <dt>Category</dt><dd>{{ hit.category|default:"-" }}</dd>
+                      <dt>Posted</dt><dd>{{ hit.posted_date_formatted|default:'none' }}</dd>
+                      {% if user.is_authenticated %}
+                        <dt>Created</dt><dd>{{ hit.create_date_formatted }}</dd>
+                      {% endif %}
+                      <dt>Provider</dt><dd>{{ hit.provider|default:"-" }}</dd>
+                      {% if hit.reason %}<dt>Reason</dt><dd>{{ hit.reason }}</dd>{% endif %}
+                      {% if hit.uploader %}<dt>Uploader</dt><dd>{{ hit.uploader }}</dd>{% endif %}
+                      {% if hit.rating %}<dt>Rating</dt><dd>{{ hit.rating }}</dd>{% endif %}
+                    </dl>
+
+                    <div class="dm-ext-main">
+                      <div>
+                        <h5 class="dm-ext-title"><a href="{{ hit.url }}">{{ hit.title }}</a></h5>
+                        {% if hit.title_jpn %}<div class="dm-ext-subtitle">{{ hit.title_jpn }}</div>{% endif %}
+                      </div>
+
+                      <ul class="dm-ext-tags">
+                        {% for tag_list in hit.tags|tag_query_to_tag_lists %}
+                          <li>
+                            {% if tag_list.0 %}<span class="dm-ext-tag-scope">{{ tag_list.0 }}:</span>{% endif %}
+                            {% for tag in tag_list.1 %}
+                              <a href="{{ es_url }}?tags__full={{ tag.full|escape_colon }}">
+                                {% if tag_list.0 %}{{ tag.name }}{% else %}{{ tag.full }}{% endif %}
+                              </a>
+                            {% endfor %}
+                          </li>
+                        {% endfor %}
+                      </ul>
+
+                      <div class="dm-ext-source">
+                        <span class="dm-ext-source-label">Source URL:</span>{{ hit.source_url|urlize_all_rel }}
+                      </div>
                     </div>
-                    <div><label class="label-extended">Source URL:</label>{{ hit.source_url|urlize_all_rel }}</div>
-                  </td>
-                  <td class="td-extended">
-                    <div><label class="label-extended">Count:</label>{{ hit.image_count }}</div>
-                    <div><label class="label-extended">Size:</label>{{ hit.size|filesizeformat }}</div>
-                    <div><label class="label-extended">Category:</label>{{ hit.category }}</div>
-                    <div><label class="label-extended">Posted:</label>{{ hit.posted_date_formatted|default:'none' }}</div>
-                    {% if user.is_authenticated %}
-                      <div><label class="label-extended">Created:</label>{{ hit.create_date_formatted }}</div>
-                    {% endif %}
-                    <div><label class="label-extended">Provider:</label>{{ hit.provider }}</div>
-                    <div><label class="label-extended">Reason:</label>{{ hit.reason }}</div>
-                    <div><label class="label-extended">Uploader:</label>{{ hit.uploader }}</div>
-                    <div><label class="label-extended">Rating:</label>{{ hit.rating }}</div>
-                  </td>
-                </tr>
-              {% endfor %}
-              </tbody>
-            </table>
+                  </div>
+                {% endfor %}
+              </div>
+            </div>
           {% endif %}
         {% endif %}
         <div>

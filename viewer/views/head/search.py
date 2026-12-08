@@ -8,7 +8,7 @@ from typing import Any
 
 from django.contrib import messages
 from django.core.paginator import EmptyPage, InvalidPage, Paginator
-from django.db.models import Avg, Count, F, Max, Min, Q, QuerySet, Sum
+from django.db.models import Avg, Count, Exists, F, Max, Min, OuterRef, Q, QuerySet, Sum
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
 from django.http.request import QueryDict
 from django.shortcuts import redirect, render
@@ -19,6 +19,7 @@ from core.base.types import DataDict
 from viewer.forms import ArchiveSearchForm, ArchiveSearchSimpleForm, DivErrorList
 from viewer.models import (
     Archive,
+    ArchiveFileEntry,
     ArchiveGroup,
     ArchiveTag,
     Gallery,
@@ -55,7 +56,7 @@ def image_url(request: HttpRequest, pk: int) -> HttpResponse:
         raise Http404("Image does not exist")
     if not image.archive.public and not request.user.is_authenticated:
         raise Http404("Image is not public")
-    if "HTTP_X_FORWARDED_HOST" in request.META:
+    if crawler_settings.urls.behind_proxy:
         response = HttpResponse()
         # response["Content-Disposition"] = 'attachment; filename="{0}"'.format(
         #         archive.pretty_name)
@@ -465,12 +466,7 @@ def quick_search(request: HttpRequest, parameters: DataDict, display_parameters:
     q_search = display_parameters["qsearch"]
 
     # URL search
-    parsers = crawler_settings.provider_context.get_parsers(crawler_settings)
-    gallery_ids_providers = list()
-    for parser in parsers:
-        if parser.id_from_url_implemented():
-            accepted_urls = parser.filter_accepted_urls((q_search,))
-            gallery_ids_providers.extend([(parser.id_from_url(x), parser.name) for x in accepted_urls])
+    gallery_ids_providers = crawler_settings.provider_context.match_gallery_url(q_search, crawler_settings)
 
     if gallery_ids_providers:
         query = reduce(
@@ -730,7 +726,13 @@ def filter_archives_simple(
         if "created_to" in params and params["created_to"]:
             results = results.filter(create_date__lte=params["created_to"])
         if "extra_files" in params and params["extra_files"]:
-            results = results.filter(archivefileentry__file_name__icontains=params["extra_files"])
+            results = results.filter(
+                Exists(
+                    ArchiveFileEntry.objects.filter(
+                        archive=OuterRef("pk"), file_name__icontains=params["extra_files"]
+                    )
+                )
+            )
 
     if params["match_type"]:
         results = results.filter(match_type__icontains=params["match_type"])

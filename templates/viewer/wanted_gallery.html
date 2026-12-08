@@ -1,530 +1,533 @@
 {% extends "viewer/base.html" %}
-{% load static %}
-{% load viewer_extras %}
+{% load static compress viewer_extras %}
 
 {% block title %}{{ wanted_gallery.title }} | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
 
 {% block extra_head %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
   {% if can_change %}
     {% load django_vite %}
     {% vite_asset 'src/main.tsx' app="admin_widgets" %}
   {% endif %}
+  <style>
+    .wg-subtitle { color: var(--pg-accent-subtitle); font-size: 0.95rem; font-style: italic; }
+    .wg-reason {
+      padding: 0.5rem 0.65rem;
+      border-radius: var(--pg-radius-sm);
+      background: var(--pg-bg-darkest);
+      border: 1px solid var(--pg-border-subtle);
+      font-size: 0.84rem;
+    }
+    .wg-section-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .wg-nested-table { margin-bottom: 0; font-size: 0.8rem; }
+  </style>
 {% endblock %}
 
 {% block content %}
-{% if messages %}
-  {% for message in messages %}
-    <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %} alert-dismissible fade show" role="alert">
-      {{ message }}
-      <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+<div class="container-fluid py-3">
+  {% include "viewer/include/dm_messages.html" %}
+
+  <!-- Page Header & Action Toolbar -->
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h3 mb-1">
+        <span class="badge dm-badge-outline text-info me-2">#{{ wanted_gallery.id }}</span>{{ wanted_gallery.title }}
+      </h2>
+      {% if wanted_gallery.title_jpn %}
+        <div class="wg-subtitle">{{ wanted_gallery.title_jpn }}</div>
+      {% endif %}
     </div>
-  {% endfor %}
-{% endif %}
-
-<!-- Top Navigation & Action Toolbar -->
-<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-  <div>
-    <a href="{% url 'viewer:wanted-galleries' %}" class="btn btn-outline-info btn-sm">
-      <i class="fas fa-arrow-left me-1"></i>Back to Wanted Galleries
-    </a>
-  </div>
-  <div class="d-flex flex-wrap align-items-center gap-2">
-    {% if can_add %}
-      <a class="btn btn-secondary btn-sm" href="{% url 'viewer:col-create-wanted-gallery' %}?wanted-gallery={{ wanted_gallery.id }}" role="button">
-        <i class="fas fa-clone me-1"></i>Use as template
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <a href="{% url 'viewer:wanted-galleries' %}" class="btn btn-outline-secondary btn-sm">
+        <i class="fas fa-arrow-left me-1"></i>Wanted Galleries
       </a>
-    {% endif %}
-
-    {% if can_change %}
-      <button class="btn btn-outline-light btn-sm collapse-icon" id="edit-wanted" data-bs-toggle="collapse"
-              data-bs-target="#add-change-wanted-form" name="edit-wanted" type="button" aria-label="toggle edit wanted">
-        <i class="fas fa-edit me-1"></i>Edit <i class="fas fa-chevron-down ms-1"></i>
-      </button>
-    {% endif %}
-
-    {% if user.is_staff %}
-      <div class="dropdown">
-        <button class="btn btn-primary btn-sm dropdown-toggle" type="button" id="dropdownTools"
-                data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-          <i class="fas fa-tools me-1"></i>Tools
+      {% if can_add %}
+        <a class="btn btn-outline-secondary btn-sm" href="{% url 'viewer:col-create-wanted-gallery' %}?wanted-gallery={{ wanted_gallery.id }}" role="button">
+          <i class="fas fa-clone me-1"></i>Use as template
+        </a>
+      {% endif %}
+      {% if can_change %}
+        <button class="btn btn-outline-info btn-sm collapse-icon" id="edit-wanted" data-bs-toggle="collapse"
+                data-bs-target="#add-change-wanted-form" name="edit-wanted" type="button" aria-label="toggle edit wanted">
+          <i class="fas fa-edit me-1"></i>Edit <i class="fas fa-chevron-down ms-1"></i>
         </button>
-        <ul class="dropdown-menu dropdown-menu-end p-2 bg-dark border-secondary" aria-labelledby="dropdownTools" style="min-width: 280px;">
-          <li class="dropdown-header text-info fw-bold py-1 px-2">Match tools</li>
-          <li>
-            <form action="{% url 'viewer:wanted-gallery' wanted_gallery.pk %}" method="POST" class="px-2 py-1">
-              {% csrf_token %}
-              <div class="input-group input-group-sm mb-2">
-                <input class="form-control form-control-sm" name="provider" value="" placeholder="Provider filter" aria-label="Provider filter" />
-              </div>
-              <div class="d-flex gap-2 mb-2">
-                <input title="Minimum cutoff (0-1)" aria-label="Minimum cutoff" type="number" step="0.01" min="0" max="1" class="form-control form-control-sm" name="cutoff" value="" placeholder="Cutoff 0.4">
-                <input title="Max possible matches" aria-label="Max possible matches" type="number" step="1" min="1" class="form-control form-control-sm" name="max-matches" value="10" placeholder="Max">
-              </div>
-              <div class="form-check form-switch mb-2">
-                <input id="wanted-must-be-used" class="form-check-input" type="checkbox" name="must-be-used" value="1">
-                <label class="form-check-label small text-white" for="wanted-must-be-used">Must be used</label>
-              </div>
-              <button class="btn btn-sm btn-outline-light w-100 mb-1 text-start" name="tool" value="create-possible-matches-internally"
-                      title="Compare the search title with local gallery titles, using the cutoff and max matches">
-                <i class="fas fa-search-plus me-1"></i>Possible matches locally
-              </button>
-              <button class="btn btn-sm btn-outline-light w-100 mb-1 text-start" name="tool" value="create-rule-matches-internally"
-                      title="Possible matches from the wanted gallery rules (title, tags, providers, categories); only uses the provider filter">
-                <i class="fas fa-filter me-1"></i>Possible matches by rules
-              </button>
-              <button class="btn btn-sm btn-outline-light w-100 text-start" name="tool" value="create-matches-internally">
-                <i class="fas fa-magic me-1"></i>Matches locally
-              </button>
-            </form>
-          </li>
-          <li><hr class="dropdown-divider border-secondary my-1"></li>
-          <li class="dropdown-header text-info fw-bold py-1 px-2">Change state</li>
-          <li>
-            <form action="{% url 'viewer:wanted-gallery' wanted_gallery.pk %}" method="POST" class="px-2 py-1">
-              {% csrf_token %}
-              <button class="btn btn-sm btn-outline-light w-100 mb-1 text-start" name="tool" value="stop-searching">
-                <i class="fas fa-stop me-1"></i>Stop searching
-              </button>
-              <button class="btn btn-sm btn-outline-light w-100 mb-1 text-start" name="tool" value="toggle-public">
-                <i class="fas fa-exchange-alt me-1"></i>Set {% if wanted_gallery.public %}private{% else %}public{% endif %}
-              </button>
-              <button class="btn btn-sm btn-outline-light w-100 text-start" name="tool" value="clear-possible-matches">
-                <i class="fas fa-trash-alt me-1"></i>Clear possible matches
-              </button>
-            </form>
-          </li>
-          {% if backlog_search_urls %}
-            <li><hr class="dropdown-divider border-secondary my-1"></li>
-            <li class="dropdown-header text-info fw-bold py-1 px-2">Backlog Search</li>
+      {% endif %}
+      {% if user.is_staff %}
+        <div class="dropdown">
+          <button class="btn btn-info btn-sm dropdown-toggle" type="button" id="dropdownTools"
+                  data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+            <i class="fas fa-tools me-1"></i>Tools
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end dm-dropdown-menu p-2" aria-labelledby="dropdownTools">
+            <li class="dropdown-header dm-lbl py-1 px-2">Match tools</li>
             <li>
               <form action="{% url 'viewer:wanted-gallery' wanted_gallery.pk %}" method="POST" class="px-2 py-1">
                 {% csrf_token %}
-                <input type="hidden" name="tool" value="backlog-search">
-                {% for entry in backlog_search_urls %}
-                  <div class="form-check form-check-sm mb-1">
-                    <input class="form-check-input" type="checkbox" name="urls-to-match" value="{{ entry.name }}" id="backlog-{{ forloop.counter }}">
-                    <label class="form-check-label text-white small" for="backlog-{{ forloop.counter }}">{{ entry.name }}</label>
-                  </div>
-                {% endfor %}
-                <hr class="dropdown-divider border-secondary my-1">
-                <input type="hidden" name="non-current-option" value="1">
-                <div class="form-check form-check-sm mb-1" title="Galleries replaced by a newer version are only added as deleted (no archive), instead of being downloaded. Default from backlog_search.non_current_links_as_deleted in the settings.">
-                  <input class="form-check-input" type="checkbox" name="skip-non-current" value="1" id="backlog-skip-non-current"{% if backlog_non_current_default %} checked{% endif %}>
-                  <label class="form-check-label text-white small" for="backlog-skip-non-current">Add non-current galleries as deleted</label>
+                <div class="mb-2">
+                  <input class="form-control form-control-sm" name="provider" value="" placeholder="Provider filter" aria-label="Provider filter" />
                 </div>
-                <button type="submit" class="btn btn-primary btn-sm mt-1 w-100">Run Search</button>
+                <div class="d-flex gap-2 mb-2">
+                  <input title="Minimum cutoff (0-1)" aria-label="Minimum cutoff" type="number" step="0.01" min="0" max="1" class="form-control form-control-sm" name="cutoff" value="" placeholder="Cutoff 0.4">
+                  <input title="Max possible matches" aria-label="Max possible matches" type="number" step="1" min="1" class="form-control form-control-sm" name="max-matches" value="10" placeholder="Max">
+                </div>
+                <div class="form-check form-switch mb-2">
+                  <input id="wanted-must-be-used" class="form-check-input" type="checkbox" name="must-be-used" value="1">
+                  <label class="form-check-label small" for="wanted-must-be-used">Must be used</label>
+                </div>
+                <button class="btn btn-sm btn-outline-secondary w-100 mb-1 text-start" name="tool" value="create-possible-matches-internally"
+                        title="Compare the search title with local gallery titles, using the cutoff and max matches">
+                  <i class="fas fa-search-plus me-1"></i>Possible matches locally
+                </button>
+                <button class="btn btn-sm btn-outline-secondary w-100 mb-1 text-start" name="tool" value="create-rule-matches-internally"
+                        title="Possible matches from the wanted gallery rules (title, tags, providers, categories); only uses the provider filter">
+                  <i class="fas fa-filter me-1"></i>Possible matches by rules
+                </button>
+                <button class="btn btn-sm btn-outline-secondary w-100 text-start" name="tool" value="create-matches-internally">
+                  <i class="fas fa-magic me-1"></i>Matches locally
+                </button>
               </form>
             </li>
-          {% endif %}
-          <li><hr class="dropdown-divider border-secondary my-1"></li>
-          <li>
-            <a class="dropdown-item text-light small py-1" href="{% url 'admin:viewer_wantedgallery_change' wanted_gallery.pk %}">
-              <i class="fas fa-cog me-1"></i>Django Admin
-            </a>
-          </li>
-        </ul>
-      </div>
-    {% endif %}
+            <li><hr class="dropdown-divider my-1"></li>
+            <li class="dropdown-header dm-lbl py-1 px-2">Change state</li>
+            <li>
+              <form action="{% url 'viewer:wanted-gallery' wanted_gallery.pk %}" method="POST" class="px-2 py-1">
+                {% csrf_token %}
+                <button class="btn btn-sm btn-outline-secondary w-100 mb-1 text-start" name="tool" value="stop-searching">
+                  <i class="fas fa-stop me-1"></i>Stop searching
+                </button>
+                <button class="btn btn-sm btn-outline-secondary w-100 mb-1 text-start" name="tool" value="toggle-public">
+                  <i class="fas fa-exchange-alt me-1"></i>Set {% if wanted_gallery.public %}private{% else %}public{% endif %}
+                </button>
+                <button class="btn btn-sm btn-outline-danger w-100 text-start" name="tool" value="clear-possible-matches">
+                  <i class="fas fa-trash-alt me-1"></i>Clear possible matches
+                </button>
+              </form>
+            </li>
+            {% if backlog_search_urls %}
+              <li><hr class="dropdown-divider my-1"></li>
+              <li class="dropdown-header dm-lbl py-1 px-2">Backlog Search</li>
+              <li>
+                <form action="{% url 'viewer:wanted-gallery' wanted_gallery.pk %}" method="POST" class="px-2 py-1">
+                  {% csrf_token %}
+                  <input type="hidden" name="tool" value="backlog-search">
+                  {% for entry in backlog_search_urls %}
+                    <div class="form-check mb-1">
+                      <input class="form-check-input" type="checkbox" name="urls-to-match" value="{{ entry.name }}" id="backlog-{{ forloop.counter }}">
+                      <label class="form-check-label small" for="backlog-{{ forloop.counter }}">{{ entry.name }}</label>
+                    </div>
+                  {% endfor %}
+                  <hr class="dropdown-divider my-1">
+                  <input type="hidden" name="non-current-option" value="1">
+                  <div class="form-check mb-1" title="Galleries replaced by a newer version are only added as deleted (no archive), instead of being downloaded. Default from backlog_search.non_current_links_as_deleted in the settings.">
+                    <input class="form-check-input" type="checkbox" name="skip-non-current" value="1" id="backlog-skip-non-current"{% if backlog_non_current_default %} checked{% endif %}>
+                    <label class="form-check-label small" for="backlog-skip-non-current">Add non-current galleries as deleted</label>
+                  </div>
+                  <button type="submit" class="btn btn-info btn-sm mt-1 w-100">Run Search</button>
+                </form>
+              </li>
+            {% endif %}
+            <li><hr class="dropdown-divider my-1"></li>
+            <li>
+              <a class="dropdown-item small py-1" href="{% url 'admin:viewer_wantedgallery_change' wanted_gallery.pk %}">
+                <i class="fas fa-cog me-1 text-info"></i>Django Admin
+              </a>
+            </li>
+          </ul>
+        </div>
+      {% endif %}
+    </div>
   </div>
-</div>
 
-<!-- Header Card: Title & Status Badges -->
-<div class="card bg-dark border-secondary mb-3 shadow-sm">
-  <div class="card-body p-3">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-      <div class="flex-grow-1">
-        <h2 class="h3 fw-bold text-white mb-1">
-          <span class="badge bg-secondary me-2">#{{ wanted_gallery.id }}</span>{{ wanted_gallery.title }}
-        </h2>
-        {% if wanted_gallery.title_jpn %}
-          <div class="text-info fs-6 mb-2 fst-italic">{{ wanted_gallery.title_jpn }}</div>
+  <!-- Status Strip & Quick Jump -->
+  <div class="dm-card">
+    <div class="p-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div class="d-flex flex-wrap align-items-center gap-1">
+        {% if wanted_gallery.found %}
+          <span class="badge bg-success">
+            <i class="fas fa-check-circle me-1"></i>Found{% if wanted_gallery.date_found %} ({{ wanted_gallery.date_found|date:"SHORT_DATE_FORMAT" }}){% endif %}
+          </span>
+        {% else %}
+          <span class="badge bg-warning text-dark">
+            <i class="fas fa-hourglass-half me-1"></i>Wanted
+          </span>
         {% endif %}
+
+        {% if wanted_gallery.should_search %}
+          <span class="badge bg-info text-dark">
+            <i class="fas fa-sync-alt me-1"></i>Searching
+          </span>
+        {% else %}
+          <span class="badge dm-badge-outline text-secondary">
+            <i class="fas fa-pause me-1"></i>Search Paused
+          </span>
+        {% endif %}
+
+        {% if wanted_gallery.keep_searching %}
+          <span class="badge dm-badge-outline text-secondary">
+            <i class="fas fa-redo me-1"></i>Keep Searching
+          </span>
+        {% endif %}
+
+        {% if wanted_gallery.public %}
+          <span class="badge bg-primary">
+            <i class="fas fa-globe me-1"></i>Public
+          </span>
+        {% else %}
+          <span class="badge dm-badge-outline text-secondary">
+            <i class="fas fa-lock me-1"></i>Private
+          </span>
+        {% endif %}
+
+        {% if wanted_gallery.restricted_to_links %}
+          <span class="badge dm-badge-outline text-info">
+            <i class="fas fa-link me-1"></i>Restricted to Links
+          </span>
+        {% endif %}
+
+        {% if wanted_gallery.release_date %}
+          <span class="badge dm-badge-outline text-secondary">
+            <i class="far fa-calendar-alt me-1"></i>Release: {{ wanted_gallery.release_date|date }}
+          </span>
+        {% endif %}
+
+        <span class="badge dm-badge-outline text-secondary">
+          <i class="far fa-file-image me-1"></i>{{ wanted_gallery.page_count }} pages
+        </span>
+      </div>
+
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <span class="dm-lbl">Jump to</span>
+        <a href="#found-galleries" class="btn btn-sm btn-outline-success">
+          Found Galleries <span class="badge bg-success ms-1">{{ found_galleries.paginator.count }}</span>
+        </a>
+        {% if can_view_internal %}
+          <a href="#possible-matches" class="btn btn-sm btn-outline-info">
+            Possible Matches <span class="badge bg-info text-dark ms-1">{% if possible_matches %}{{ possible_matches.paginator.count }}{% else %}0{% endif %}</span>
+          </a>
+        {% endif %}
+        <a href="#mentions" class="btn btn-sm btn-outline-secondary">
+          Mentions <span class="badge bg-secondary ms-1">{{ mentions.paginator.count }}</span>
+        </a>
       </div>
     </div>
-    <div class="d-flex flex-wrap align-items-center gap-1 mt-2">
-      <!-- Found status -->
-      {% if wanted_gallery.found %}
-        <span class="badge bg-success py-1 px-2">
-          <i class="fas fa-check-circle me-1"></i>Found{% if wanted_gallery.date_found %} ({{ wanted_gallery.date_found|date:"SHORT_DATE_FORMAT" }}){% endif %}
-        </span>
-      {% else %}
-        <span class="badge bg-warning text-dark py-1 px-2">
-          <i class="fas fa-hourglass-half me-1"></i>Wanted
-        </span>
-      {% endif %}
-
-      <!-- Search status -->
-      {% if wanted_gallery.should_search %}
-        <span class="badge bg-info text-dark py-1 px-2">
-          <i class="fas fa-sync-alt me-1"></i>Searching
-        </span>
-      {% else %}
-        <span class="badge bg-secondary py-1 px-2">
-          <i class="fas fa-pause me-1"></i>Search Paused
-        </span>
-      {% endif %}
-
-      {% if wanted_gallery.keep_searching %}
-        <span class="badge bg-secondary py-1 px-2">
-          <i class="fas fa-redo me-1"></i>Keep Searching
-        </span>
-      {% endif %}
-
-      <!-- Public/Private status -->
-      {% if wanted_gallery.public %}
-        <span class="badge bg-primary py-1 px-2">
-          <i class="fas fa-globe me-1"></i>Public
-        </span>
-      {% else %}
-        <span class="badge bg-dark border border-secondary text-light py-1 px-2">
-          <i class="fas fa-lock me-1"></i>Private
-        </span>
-      {% endif %}
-
-      {% if wanted_gallery.restricted_to_links %}
-        <span class="badge bg-dark border border-info text-info py-1 px-2">
-          <i class="fas fa-link me-1"></i>Restricted to Links
-        </span>
-      {% endif %}
-
-      {% if wanted_gallery.release_date %}
-        <span class="badge bg-dark border border-secondary text-light py-1 px-2">
-          <i class="far fa-calendar-alt me-1"></i>Release: {{ wanted_gallery.release_date|date }}
-        </span>
-      {% endif %}
-
-      <span class="badge bg-dark border border-secondary text-light py-1 px-2">
-        <i class="far fa-file-image me-1"></i>{{ wanted_gallery.page_count }} pages
-      </span>
-    </div>
   </div>
-</div>
 
-<!-- Collapsible Edit Form (if can_change) -->
-{% if can_change and edit_form %}
-<div id="add-change-wanted-form" class="collapse mb-3">
-  <div class="card bg-dark border-info shadow">
-    <div class="card-header bg-secondary text-white py-2 d-flex justify-content-between align-items-center">
-      <h5 class="card-title h6 mb-0"><i class="fas fa-edit me-1"></i>Edit Wanted Gallery</h5>
-      <button type="button" class="btn-close btn-close-white btn-sm" data-bs-toggle="collapse" data-bs-target="#add-change-wanted-form" aria-label="Close"></button>
-    </div>
-    <div class="card-body p-3">
-      {% include 'viewer/include/wanted_gallery_edit.html' %}
-    </div>
-  </div>
-</div>
-{% endif %}
-
-<!-- Quick Jump Section Navigation -->
-<div class="card bg-dark border-secondary mb-3">
-  <div class="card-body py-2 px-3 text-center">
-    <span class="card-field-title me-2">Jump to:</span>
-    <a href="#found-galleries" class="btn btn-sm btn-outline-success me-2 mb-1">
-      Found Galleries <span class="badge bg-success ms-1">{{ found_galleries.paginator.count }}</span>
-    </a>
-    {% if can_view_internal %}
-      <a href="#possible-matches" class="btn btn-sm btn-outline-info me-2 mb-1">
-        Possible Matches <span class="badge bg-info text-dark ms-1">{% if possible_matches %}{{ possible_matches.paginator.count }}{% else %}0{% endif %}</span>
-      </a>
-    {% endif %}
-    <a href="#mentions" class="btn btn-sm btn-outline-light mb-1">
-      Mentions <span class="badge bg-secondary ms-1">{{ mentions.paginator.count }}</span>
-    </a>
-  </div>
-</div>
-
-<!-- 3-Column Detailed Information Grid -->
-<div class="row g-3 mb-4">
-  <!-- Column 1: Description & Metadata -->
-  <div class="col-lg-4 col-md-6">
-    <div class="card bg-dark border-secondary h-100 shadow-sm">
-      <div class="card-header bg-secondary text-white py-2 fw-bold">
-        <i class="fas fa-info-circle me-1 text-info"></i>Description
+  <!-- Collapsible Edit Form (if can_change) -->
+  {% if can_change and edit_form %}
+    <div id="add-change-wanted-form" class="collapse">
+      <div class="dm-card">
+        <div class="dm-card-header d-flex justify-content-between align-items-center">
+          <span><i class="fas fa-edit text-info me-1"></i>Edit Wanted Gallery</span>
+          <button type="button" class="btn-close btn-close-white btn-sm" data-bs-toggle="collapse" data-bs-target="#add-change-wanted-form" aria-label="Close"></button>
+        </div>
+        <div class="p-3">
+          {% include 'viewer/include/wanted_gallery_edit.html' %}
+        </div>
       </div>
-      <div class="card-body p-0">
-        <ul class="list-group list-group-flush">
-          <li class="list-group-item bg-dark text-light border-secondary d-flex justify-content-between align-items-center py-2 px-3">
-            <span class="card-field-title">Japanese title</span>
-            <span class="text-end fw-semibold">{{ wanted_gallery.title_jpn|default:"-" }}</span>
+    </div>
+  {% endif %}
+
+  <!-- 3-Column Detailed Information Grid -->
+  <div class="row g-3 mb-3">
+    <!-- Column 1: Description & Metadata -->
+    <div class="col-lg-4 col-md-6">
+      <div class="dm-card h-100 mb-0">
+        <div class="dm-card-header">
+          <i class="fas fa-info-circle text-info me-1"></i>Description
+        </div>
+        <ul class="dm-kv">
+          <li>
+            <span class="dm-kv-key">Japanese title</span>
+            <span class="dm-kv-val">{{ wanted_gallery.title_jpn|default:"-" }}</span>
           </li>
-          <li class="list-group-item bg-dark text-light border-secondary py-2 px-3">
+          <li class="flex-column align-items-stretch">
             <div class="d-flex justify-content-between align-items-center mb-1">
-              <span class="card-field-title">Artists</span>
-              <span class="badge bg-secondary">{{ wanted_gallery.artists.count }}</span>
+              <span class="dm-kv-key">Artists</span>
+              <span class="badge dm-badge-outline text-info">{{ wanted_gallery.artists.count }}</span>
             </div>
-            <div class="d-flex flex-wrap gap-1 mt-1">
+            <div class="dm-chips">
               {% for artist in wanted_gallery.artists.all %}
-                <span class="badge bg-secondary py-1 px-2">
-                  <i class="fas fa-paint-brush me-1 text-info"></i>{{ artist.name }}
+                <span class="dm-chip pe-2">
+                  <i class="fas fa-paint-brush text-info"></i>{{ artist.name }}
                   {% if artist.twitter_handle %}
-                    <a href="https://twitter.com/{{ artist.twitter_handle }}" target="_blank" rel="noopener noreferrer" class="text-info ms-1" title="@{{ artist.twitter_handle }}">
+                    <a href="https://twitter.com/{{ artist.twitter_handle }}" target="_blank" rel="noopener noreferrer" title="@{{ artist.twitter_handle }}">
                       <i class="fab fa-twitter"></i>
                     </a>
                   {% endif %}
                 </span>
               {% empty %}
-                <span class="text-light opacity-50 small fst-italic">None specified</span>
+                <span class="dm-dim small fst-italic">None specified</span>
               {% endfor %}
             </div>
           </li>
-          <li class="list-group-item bg-dark text-light border-secondary d-flex justify-content-between align-items-center py-2 px-3">
-            <span class="card-field-title">Book type</span>
-            <span class="badge bg-dark border border-secondary text-light">{{ wanted_gallery.book_type|default:"Not set" }}</span>
+          <li>
+            <span class="dm-kv-key">Book type</span>
+            <span class="dm-kv-val">{{ wanted_gallery.book_type|default:"Not set" }}</span>
           </li>
-          <li class="list-group-item bg-dark text-light border-secondary d-flex justify-content-between align-items-center py-2 px-3">
-            <span class="card-field-title">Publisher</span>
-            <span class="fw-semibold">{{ wanted_gallery.publisher|default:"-" }}</span>
+          <li>
+            <span class="dm-kv-key">Publisher</span>
+            <span class="dm-kv-val">{{ wanted_gallery.publisher|default:"-" }}</span>
           </li>
-          <li class="list-group-item bg-dark text-light border-secondary d-flex justify-content-between align-items-center py-2 px-3">
-            <span class="card-field-title">Target pages</span>
-            <span class="badge bg-info text-dark">{{ wanted_gallery.page_count }}</span>
+          <li>
+            <span class="dm-kv-key">Target pages</span>
+            <span class="dm-kv-val"><span class="badge bg-info text-dark">{{ wanted_gallery.page_count }}</span></span>
           </li>
-          <li class="list-group-item bg-dark text-light border-secondary py-2 px-3">
-            <span class="card-field-title d-block mb-1">Reason</span>
-            <div class="p-2 rounded bg-black bg-opacity-25 border border-secondary small">{{ wanted_gallery.reason|default:"No reason provided." }}</div>
+          <li class="flex-column align-items-stretch">
+            <span class="dm-kv-key mb-1">Reason</span>
+            <div class="wg-reason">{{ wanted_gallery.reason|default:"No reason provided." }}</div>
           </li>
         </ul>
       </div>
     </div>
-  </div>
 
-  <!-- Column 2: Match Parameters -->
-  <div class="col-lg-4 col-md-6">
-    <div class="card bg-dark border-secondary h-100 shadow-sm">
-      <div class="card-header bg-secondary text-white py-2 fw-bold">
-        <i class="fas fa-sliders-h me-1 text-info"></i>Match Parameters
-      </div>
-      <div class="card-body p-0">
-        <ul class="list-group list-group-flush">
-          <li class="list-group-item bg-dark text-light border-secondary py-2 px-3">
+    <!-- Column 2: Match Parameters -->
+    <div class="col-lg-4 col-md-6">
+      <div class="dm-card h-100 mb-0">
+        <div class="dm-card-header">
+          <i class="fas fa-sliders-h text-info me-1"></i>Match Parameters
+        </div>
+        <ul class="dm-kv">
+          <li class="flex-column align-items-stretch">
             <div class="d-flex justify-content-between align-items-center">
-              <span class="card-field-title">Search title</span>
-              <div>
-                {% if wanted_gallery.regexp_search_title %}<span class="badge bg-dark border border-info text-info me-1">regex</span>{% endif %}
-                {% if wanted_gallery.regexp_search_title_icase %}<span class="badge bg-dark border border-info text-info">icase</span>{% endif %}
+              <span class="dm-kv-key">Search title</span>
+              <div class="d-flex gap-1">
+                {% if wanted_gallery.regexp_search_title %}<span class="badge dm-badge-outline text-info">regex</span>{% endif %}
+                {% if wanted_gallery.regexp_search_title_icase %}<span class="badge dm-badge-outline text-info">icase</span>{% endif %}
               </div>
             </div>
-            <code class="d-block text-info mt-1 text-break">{{ wanted_gallery.search_title|default:"-" }}</code>
+            <code class="dm-code d-block mt-1 text-break">{{ wanted_gallery.search_title|default:"-" }}</code>
           </li>
           {% if wanted_gallery.unwanted_title %}
-          <li class="list-group-item bg-dark text-light border-secondary py-2 px-3">
-            <div class="d-flex justify-content-between align-items-center">
-              <span class="card-field-title">Unwanted title</span>
-              <div>
-                {% if wanted_gallery.regexp_unwanted_title %}<span class="badge bg-dark border border-danger text-danger me-1">regex</span>{% endif %}
-                {% if wanted_gallery.regexp_unwanted_title_icase %}<span class="badge bg-dark border border-danger text-danger">icase</span>{% endif %}
+            <li class="flex-column align-items-stretch">
+              <div class="d-flex justify-content-between align-items-center">
+                <span class="dm-kv-key">Unwanted title</span>
+                <div class="d-flex gap-1">
+                  {% if wanted_gallery.regexp_unwanted_title %}<span class="badge dm-badge-outline text-danger">regex</span>{% endif %}
+                  {% if wanted_gallery.regexp_unwanted_title_icase %}<span class="badge dm-badge-outline text-danger">icase</span>{% endif %}
+                </div>
               </div>
-            </div>
-            <code class="d-block text-danger mt-1 text-break">{{ wanted_gallery.unwanted_title }}</code>
-          </li>
+              <code class="dm-code d-block mt-1 text-danger text-break">{{ wanted_gallery.unwanted_title }}</code>
+            </li>
           {% endif %}
-          <li class="list-group-item bg-dark text-light border-secondary py-2 px-3">
-            <span class="card-field-title d-block mb-1">Wanted tags</span>
-            <div class="d-flex flex-wrap gap-1">
+          <li class="flex-column align-items-stretch">
+            <span class="dm-kv-key mb-1">Wanted tags</span>
+            <div class="dm-chips">
               {% for tag_list in wanted_gallery.sorted_wanted_tags_list %}
                 {% for tag in tag_list.1 %}
-                  <a href="{% url 'viewer:gallery-tag-search' 'gallery-tag' tag %}" class="badge bg-secondary text-decoration-none py-1 px-2">
-                    {% if tag_list.0 %}<span class="text-info">{{ tag_list.0 }}:</span>{% endif %}{% if tag_list.0 %}{{ tag.name }}{% else %}{{ tag }}{% endif %}
+                  <a href="{% url 'viewer:gallery-tag-search' 'gallery-tag' tag %}" class="dm-chip dm-chip-link">
+                    {% if tag_list.0 %}<span class="dm-chip-label">{{ tag_list.0 }}:</span>{{ tag.name }}{% else %}{{ tag }}{% endif %}
                   </a>
                 {% endfor %}
               {% empty %}
-                <span class="text-light opacity-50 small fst-italic">None</span>
+                <span class="dm-dim small fst-italic">None</span>
               {% endfor %}
             </div>
           </li>
-          <li class="list-group-item bg-dark text-light border-secondary py-2 px-3">
-            <span class="card-field-title d-block mb-1">Unwanted tags</span>
-            <div class="d-flex flex-wrap gap-1">
+          <li class="flex-column align-items-stretch">
+            <span class="dm-kv-key mb-1">Unwanted tags</span>
+            <div class="dm-chips">
               {% for tag_list in wanted_gallery.sorted_unwanted_tags_list %}
                 {% for tag in tag_list.1 %}
-                  <a href="{% url 'viewer:gallery-tag-search' 'gallery-tag' tag %}" class="badge bg-dark border border-danger text-danger text-decoration-none py-1 px-2">
+                  <a href="{% url 'viewer:gallery-tag-search' 'gallery-tag' tag %}" class="badge dm-badge-outline text-danger text-decoration-none py-1 px-2">
                     {% if tag_list.0 %}{{ tag_list.0 }}:{% endif %}{% if tag_list.0 %}{{ tag.name }}{% else %}{{ tag }}{% endif %}
                   </a>
                 {% endfor %}
               {% empty %}
-                <span class="text-light opacity-50 small fst-italic">None</span>
+                <span class="dm-dim small fst-italic">None</span>
               {% endfor %}
             </div>
           </li>
-          <li class="list-group-item bg-dark text-light border-secondary py-2 px-3">
-            <span class="card-field-title d-block mb-1">Categories</span>
+          <li class="flex-column align-items-stretch">
+            <span class="dm-kv-key mb-1">Categories</span>
             <div class="d-flex flex-wrap gap-1">
               {% if wanted_gallery.category %}
                 <span class="badge bg-info text-dark">{{ wanted_gallery.category }}</span>
               {% endif %}
               {% for category in wanted_gallery.categories.all %}
-                <span class="badge bg-dark border border-info text-info">{{ category }}</span>
+                <span class="badge dm-badge-outline text-info">{{ category }}</span>
               {% empty %}
-                {% if not wanted_gallery.category %}<span class="text-light opacity-50 small fst-italic">None</span>{% endif %}
+                {% if not wanted_gallery.category %}<span class="dm-dim small fst-italic">None</span>{% endif %}
               {% endfor %}
             </div>
           </li>
-          <li class="list-group-item bg-dark text-light border-secondary d-flex justify-content-between align-items-center py-2 px-3">
-            <span class="card-field-title">Page count bounds</span>
-            <span class="fw-semibold">{{ wanted_gallery.wanted_page_count_lower }} &ndash; {{ wanted_gallery.wanted_page_count_upper }}</span>
+          <li>
+            <span class="dm-kv-key">Page count bounds</span>
+            <span class="dm-kv-val">{{ wanted_gallery.wanted_page_count_lower }} &ndash; {{ wanted_gallery.wanted_page_count_upper }}</span>
           </li>
           {% if wanted_gallery.exclusive_scope_name or wanted_gallery.wanted_tags_accept_if_none_scope %}
-          <li class="list-group-item bg-dark text-light border-secondary py-2 px-3 small">
-            {% if wanted_gallery.exclusive_scope_name %}<div><span class="card-field-title">Exclusive scope:</span> {{ wanted_gallery.exclusive_scope_name }} ({{ wanted_gallery.wanted_tags_exclusive_scope|yesno }})</div>{% endif %}
-            {% if wanted_gallery.wanted_tags_accept_if_none_scope %}<div><span class="card-field-title">Accept if none:</span> {{ wanted_gallery.wanted_tags_accept_if_none_scope }}</div>{% endif %}
-          </li>
+            <li class="flex-column align-items-stretch small">
+              {% if wanted_gallery.exclusive_scope_name %}
+                <div><span class="dm-kv-key me-1">Exclusive scope:</span>{{ wanted_gallery.exclusive_scope_name }} ({{ wanted_gallery.wanted_tags_exclusive_scope|yesno }})</div>
+              {% endif %}
+              {% if wanted_gallery.wanted_tags_accept_if_none_scope %}
+                <div><span class="dm-kv-key me-1">Accept if none:</span>{{ wanted_gallery.wanted_tags_accept_if_none_scope }}</div>
+              {% endif %}
+            </li>
           {% endif %}
         </ul>
       </div>
     </div>
-  </div>
 
-  <!-- Column 3: Search Information & Lifecycle -->
-  <div class="col-lg-4 col-md-12">
-    <div class="card bg-dark border-secondary h-100 shadow-sm">
-      <div class="card-header bg-secondary text-white py-2 fw-bold">
-        <i class="fas fa-radar me-1 text-info"></i>Search Information
-      </div>
-      <div class="card-body p-0">
-        <ul class="list-group list-group-flush">
-          <li class="list-group-item bg-dark text-light border-secondary py-2 px-3">
-            <span class="card-field-title d-block mb-1">Wanted providers</span>
+    <!-- Column 3: Search Information & Lifecycle -->
+    <div class="col-lg-4 col-md-12">
+      <div class="dm-card h-100 mb-0">
+        <div class="dm-card-header">
+          <i class="fas fa-satellite-dish text-info me-1"></i>Search Information
+        </div>
+        <ul class="dm-kv">
+          <li class="flex-column align-items-stretch">
+            <span class="dm-kv-key mb-1">Wanted providers</span>
             <div class="d-flex flex-wrap gap-1">
               {% for provider in wanted_gallery.wanted_providers.all %}
                 <span class="badge bg-info text-dark">{{ provider.slug }}</span>
               {% empty %}
-                <span class="text-light opacity-50 small fst-italic">All providers</span>
+                <span class="dm-dim small fst-italic">All providers</span>
               {% endfor %}
             </div>
           </li>
           {% if wanted_gallery.unwanted_providers.all %}
-          <li class="list-group-item bg-dark text-light border-secondary py-2 px-3">
-            <span class="card-field-title d-block mb-1">Unwanted providers</span>
-            <div class="d-flex flex-wrap gap-1">
-              {% for provider in wanted_gallery.unwanted_providers.all %}
-                <span class="badge bg-dark border border-danger text-danger">{{ provider.slug }}</span>
-              {% endfor %}
-            </div>
-          </li>
+            <li class="flex-column align-items-stretch">
+              <span class="dm-kv-key mb-1">Unwanted providers</span>
+              <div class="d-flex flex-wrap gap-1">
+                {% for provider in wanted_gallery.unwanted_providers.all %}
+                  <span class="badge dm-badge-outline text-danger">{{ provider.slug }}</span>
+                {% endfor %}
+              </div>
+            </li>
           {% endif %}
           {% if wanted_gallery.monitoredlink_set.all %}
-          <li class="list-group-item bg-dark text-light border-secondary py-2 px-3">
-            <span class="card-field-title d-block mb-1">Monitored links</span>
-            <div class="d-flex flex-wrap gap-1">
-              {% for link in wanted_gallery.monitoredlink_set.all %}
-                <span class="badge bg-dark border border-info text-info">{{ link.name }}</span>
-              {% endfor %}
-            </div>
-          </li>
+            <li class="flex-column align-items-stretch">
+              <span class="dm-kv-key mb-1">Monitored links</span>
+              <div class="d-flex flex-wrap gap-1">
+                {% for link in wanted_gallery.monitoredlink_set.all %}
+                  <span class="badge dm-badge-outline text-info">{{ link.name }}</span>
+                {% endfor %}
+              </div>
+            </li>
           {% endif %}
-          <li class="list-group-item bg-dark text-light border-secondary d-flex justify-content-between align-items-center py-2 px-3">
-            <span class="card-field-title">Release date</span>
-            <span class="fw-semibold">{{ wanted_gallery.release_date|date|default:"Not set" }}</span>
+          <li>
+            <span class="dm-kv-key">Release date</span>
+            <span class="dm-kv-val">{{ wanted_gallery.release_date|date|default:"Not set" }}</span>
           </li>
           {% if wanted_gallery.wait_for_time %}
-          <li class="list-group-item bg-dark text-light border-secondary d-flex justify-content-between align-items-center py-2 px-3">
-            <span class="card-field-title">Wait for time</span>
-            <span>{{ wanted_gallery.wait_for_time }}</span>
-          </li>
+            <li>
+              <span class="dm-kv-key">Wait for time</span>
+              <span class="dm-kv-val">{{ wanted_gallery.wait_for_time }}</span>
+            </li>
           {% endif %}
           {% with backlog_query=wanted_gallery.get_backlog_url_query %}
-          {% if backlog_query %}
-          <li class="list-group-item bg-dark text-light border-secondary py-2 px-3">
-            <span class="card-field-title d-block mb-1">Backlog query{% if not wanted_gallery.backlog_url_query %} <span class="text-secondary small fw-normal">(from search title)</span>{% endif %}</span>
-            <code class="small text-info text-break">{{ backlog_query }}</code>
-          </li>
-          {% endif %}
+            {% if backlog_query %}
+              <li class="flex-column align-items-stretch">
+                <span class="dm-kv-key mb-1">Backlog query{% if not wanted_gallery.backlog_url_query %} <span class="dm-dim small fw-normal">(from search title)</span>{% endif %}</span>
+                <code class="dm-code small text-break">{{ backlog_query }}</code>
+              </li>
+            {% endif %}
           {% endwith %}
-          <li class="list-group-item bg-dark text-light border-secondary d-flex justify-content-between align-items-center py-2 px-3">
-            <span class="card-field-title">Found date</span>
-            <span class="fw-semibold">{% if wanted_gallery.date_found %}{{ wanted_gallery.date_found|date:"DATETIME_FORMAT" }}{% else %}-{% endif %}</span>
+          <li>
+            <span class="dm-kv-key">Found date</span>
+            <span class="dm-kv-val">{% if wanted_gallery.date_found %}{{ wanted_gallery.date_found|date:"DATETIME_FORMAT" }}{% else %}-{% endif %}</span>
           </li>
-          <li class="list-group-item bg-dark text-light border-secondary d-flex justify-content-between align-items-center py-2 px-3">
-            <span class="card-field-title">Created on</span>
-            <span class="small">{{ wanted_gallery.create_date|date:"DATETIME_FORMAT" }}</span>
+          <li>
+            <span class="dm-kv-key">Created on</span>
+            <span class="dm-kv-val small">{{ wanted_gallery.create_date|date:"DATETIME_FORMAT" }}</span>
           </li>
-          <li class="list-group-item bg-dark text-light border-secondary d-flex justify-content-between align-items-center py-2 px-3">
-            <span class="card-field-title">Last modified</span>
-            <span class="small">{{ wanted_gallery.last_modified|date:"DATETIME_FORMAT" }}</span>
+          <li>
+            <span class="dm-kv-key">Last modified</span>
+            <span class="dm-kv-val small">{{ wanted_gallery.last_modified|date:"DATETIME_FORMAT" }}</span>
           </li>
         </ul>
       </div>
     </div>
   </div>
-</div>
 
-<!-- Found Galleries Section -->
-<div class="card bg-dark border-secondary mb-4 shadow-sm" id="found-galleries">
-  <div class="card-header bg-secondary text-white py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <h4 class="h6 mb-0 fw-bold">
-      <i class="fas fa-check-circle text-success me-2"></i>Found Galleries
-      <span class="badge bg-success ms-1">{{ found_galleries.paginator.count }}</span>
-    </h4>
-    <div class="d-flex flex-wrap align-items-center gap-2">
+  <!-- Found Galleries Section -->
+  <div class="dm-card" id="found-galleries">
+    <div class="dm-card-header wg-section-head">
+      <span>
+        <i class="fas fa-check-circle text-success me-1"></i>Found Galleries
+        <span class="badge bg-success ms-1">{{ found_galleries.paginator.count }}</span>
+      </span>
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        {% if can_change %}
+          <button class="btn btn-outline-info btn-sm" type="button" id="add-found-galleries-toggle"
+                  data-bs-toggle="collapse" data-bs-target="#add-found-galleries" aria-expanded="false" aria-controls="add-found-galleries">
+            <i class="fas fa-plus me-1"></i>Add found galleries
+          </button>
+        {% endif %}
+        {% if found_galleries.paginator.num_pages > 1 %}
+          <div class="dm-pager">
+            <nav aria-label="Found galleries top pagination">
+              <ul class="pagination pagination-sm">
+                <li class="page-item{% if not found_galleries.has_previous %} disabled{% endif %}">
+                  <a class="page-link" href="?{% url_replace 'found_page' 1 %}#found-galleries" aria-label="First">&laquo;</a>
+                </li>
+                {% if found_galleries.has_previous %}
+                  <li class="page-item"><a class="page-link" href="?{% url_replace 'found_page' found_galleries.previous_page_number %}#found-galleries">Prev</a></li>
+                {% else %}
+                  <li class="page-item disabled"><span class="page-link">Prev</span></li>
+                {% endif %}
+                <li class="page-item disabled">
+                  <span class="page-link">Page {{ found_galleries.number }} of {{ found_galleries.paginator.num_pages }}</span>
+                </li>
+                {% if found_galleries.has_next %}
+                  <li class="page-item"><a class="page-link" href="?{% url_replace 'found_page' found_galleries.next_page_number %}#found-galleries">Next</a></li>
+                {% else %}
+                  <li class="page-item disabled"><span class="page-link">Next</span></li>
+                {% endif %}
+                <li class="page-item{% if not found_galleries.has_next %} disabled{% endif %}">
+                  <a class="page-link" href="?{% url_replace 'found_page' found_galleries.paginator.num_pages %}#found-galleries" aria-label="Last">&raquo;</a>
+                </li>
+              </ul>
+            </nav>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+
     {% if can_change %}
-      <button class="btn btn-outline-light btn-sm" type="button" id="add-found-galleries-toggle"
-              data-bs-toggle="collapse" data-bs-target="#add-found-galleries" aria-expanded="false" aria-controls="add-found-galleries">
-        <i class="fas fa-plus me-1"></i>Add found galleries
-      </button>
+      <div class="collapse border-bottom" style="border-color: var(--pg-border) !important;" id="add-found-galleries">
+        <form method="POST" action="{% url 'viewer:wanted-gallery' wanted_gallery.pk %}" class="p-3" id="add-found-galleries-form">
+          {% csrf_token %}
+          <input type="hidden" name="tool" value="add-found-galleries">
+          <p class="small dm-muted mb-2">
+            Search galleries, or add them by id or gallery link, then mark them as found galleries of this wanted gallery.
+            They are removed from the possible matches.
+          </p>
+          <div data-chaika-widget="gallery-picker"
+               id="found-gallery-picker"
+               data-input-name="gallery_ids"
+               data-api-url="{% url 'viewer:api-gallery-picker' %}"
+               data-marked-ids="{{ found_gallery_ids|join:',' }}"
+               data-marked-label="Already found"
+               data-initial-title="{% if wanted_gallery.search_title and not wanted_gallery.regexp_search_title %}{{ wanted_gallery.search_title }}{% else %}{{ wanted_gallery.title }}{% endif %}"></div>
+          <noscript>
+            <label class="form-label dm-lbl mb-1" for="gallery-ids-input">Gallery ids or links</label>
+            <textarea name="gallery_ids" id="gallery-ids-input" class="form-control form-control-sm font-monospace" rows="2"
+                      placeholder="12, 15 100-120"></textarea>
+          </noscript>
+          <button type="submit" class="btn btn-success btn-sm mt-3" id="add-found-galleries-submit">
+            <i class="fas fa-check me-1"></i>Mark as found
+          </button>
+        </form>
+      </div>
     {% endif %}
-    {% if found_galleries.paginator.num_pages > 1 %}
-      <nav aria-label="Found galleries top pagination">
-        <ul class="pagination pagination-sm my-0">
-          <li class="page-item{% if not found_galleries.has_previous %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'found_page' 1 %}#found-galleries" aria-label="First">&laquo;</a>
-          </li>
-          {% if found_galleries.has_previous %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'found_page' found_galleries.previous_page_number %}#found-galleries">Prev</a></li>
-          {% else %}
-            <li class="page-item disabled"><span class="page-link">Prev</span></li>
-          {% endif %}
-          <li class="page-item disabled">
-            <span class="page-link text-white bg-secondary border-secondary">Page {{ found_galleries.number }} of {{ found_galleries.paginator.num_pages }}</span>
-          </li>
-          {% if found_galleries.has_next %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'found_page' found_galleries.next_page_number %}#found-galleries">Next</a></li>
-          {% else %}
-            <li class="page-item disabled"><span class="page-link">Next</span></li>
-          {% endif %}
-          <li class="page-item{% if not found_galleries.has_next %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'found_page' found_galleries.paginator.num_pages %}#found-galleries" aria-label="Last">&raquo;</a>
-          </li>
-        </ul>
-      </nav>
-    {% endif %}
-    </div>
-  </div>
-  {% if can_change %}
-    <div class="collapse border-bottom border-secondary" id="add-found-galleries">
-      <form method="POST" action="{% url 'viewer:wanted-gallery' wanted_gallery.pk %}" class="p-3" id="add-found-galleries-form">
-        {% csrf_token %}
-        <input type="hidden" name="tool" value="add-found-galleries">
-        <p class="small text-light opacity-75 mb-2">
-          Search galleries, or add them by id or gallery link, then mark them as found galleries of this wanted gallery.
-          They are removed from the possible matches.
-        </p>
-        <div data-chaika-widget="gallery-picker"
-             id="found-gallery-picker"
-             data-input-name="gallery_ids"
-             data-api-url="{% url 'viewer:api-gallery-picker' %}"
-             data-marked-ids="{{ found_gallery_ids|join:',' }}"
-             data-marked-label="Already found"
-             data-initial-title="{% if wanted_gallery.search_title and not wanted_gallery.regexp_search_title %}{{ wanted_gallery.search_title }}{% else %}{{ wanted_gallery.title }}{% endif %}"></div>
-        <noscript>
-          <label class="form-label text-light small mb-1" for="gallery-ids-input">Gallery ids or links</label>
-          <textarea name="gallery_ids" id="gallery-ids-input" class="form-control form-control-sm font-monospace" rows="2"
-                    placeholder="12, 15 100-120"></textarea>
-        </noscript>
-        <button type="submit" class="btn btn-success btn-sm mt-3" id="add-found-galleries-submit">
-          <i class="fas fa-check me-1"></i>Mark as found
-        </button>
-      </form>
-    </div>
-  {% endif %}
-  <div class="card-body p-0">
+
     {% if found_galleries.paginator.count > 0 %}
       <div class="table-responsive">
-        <table class="table table-dark table-hover table-bordered border-secondary align-middle mb-0">
-          <thead class="table-secondary text-dark">
+        <table class="table table-dm table-hover table-sm">
+          <thead>
             <tr>
               <th scope="col">Gallery</th>
-              <th scope="col" style="width: 70px;">Cover</th>
+              <th scope="col" style="width: 64px;">Cover</th>
               <th scope="col">Found date</th>
               <th scope="col">Posted date</th>
               <th scope="col">Files</th>
@@ -536,23 +539,23 @@
           <tbody>
             {% for found_entry in found_galleries %}
               <tr>
-                <td>
-                  <a title="{{ found_entry.gallery.title_jpn }}" href="{% url 'viewer:gallery' found_entry.gallery.pk %}" class="fw-semibold text-decoration-none">
+                <td class="dm-wrap">
+                  <a title="{{ found_entry.gallery.title_jpn }}" href="{% url 'viewer:gallery' found_entry.gallery.pk %}" class="fw-semibold">
                     {{ found_entry.gallery.title }}
                   </a>
                   {% if found_entry.gallery.title_jpn %}
-                    <div class="text-info opacity-75 small fst-italic">{{ found_entry.gallery.title_jpn }}</div>
+                    <div class="wg-subtitle small">{{ found_entry.gallery.title_jpn }}</div>
                   {% endif %}
                 </td>
                 <td class="text-center">
                   <a href="{{ found_entry.gallery.get_link }}" data-image-url="{% if found_entry.gallery.thumbnail.name %}{{ found_entry.gallery.thumbnail.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}" class="img-preview" rel="popover noopener noreferrer nofollow">
-                    <img src="{% if found_entry.gallery.thumbnail.name %}{{ found_entry.gallery.thumbnail.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}" alt="cover" class="img-thumbnail" style="max-height: 48px; max-width: 48px;">
+                    <img src="{% if found_entry.gallery.thumbnail.name %}{{ found_entry.gallery.thumbnail.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}" alt="cover" class="dm-thumb">
                   </a>
                 </td>
-                <td class="small">{{ found_entry.create_date|date:"SHORT_DATE_FORMAT" }}</td>
-                <td class="small">{{ found_entry.gallery.posted|date:"SHORT_DATE_FORMAT" }}</td>
-                <td><span class="badge bg-secondary">{{ found_entry.gallery.filecount }}</span></td>
-                <td class="small">{{ found_entry.gallery.filesize|filesizeformat }}</td>
+                <td class="small text-nowrap">{{ found_entry.create_date|date:"SHORT_DATE_FORMAT" }}</td>
+                <td class="small text-nowrap">{{ found_entry.gallery.posted|date:"SHORT_DATE_FORMAT" }}</td>
+                <td><span class="badge dm-badge-outline text-secondary">{{ found_entry.gallery.filecount }}</span></td>
+                <td class="small text-nowrap">{{ found_entry.gallery.filesize|filesizeformat }}</td>
                 <td>
                   <div class="d-inline-flex gap-1">
                     <form method="POST" action="{% url 'viewer:gallery-tool' found_entry.gallery.pk 'download' %}" class="d-inline">
@@ -576,9 +579,9 @@
                 <td>
                   {% if found_entry.gallery.archive_set.all %}
                     <div class="table-responsive">
-                      <table class="table table-sm table-dark table-bordered border-secondary mb-0 small">
+                      <table class="table table-dm table-sm wg-nested-table">
                         <thead>
-                          <tr class="text-light opacity-75">
+                          <tr>
                             <th>Archive</th>
                             <th>Files</th>
                             <th>Size</th>
@@ -589,14 +592,14 @@
                           {% for archive in found_entry.gallery.archive_set.all %}
                             <tr>
                               <td>
-                                <a title="{{ archive.title_jpn }}" href="{% url 'viewer:archive' archive.pk %}" class="text-decoration-none text-light">
+                                <a title="{{ archive.title_jpn }}" href="{% url 'viewer:archive' archive.pk %}">
                                   {{ archive.title|truncatechars:40 }}
                                 </a>
                               </td>
                               <td>{{ archive.filecount }}</td>
-                              <td>{{ archive.filesize|filesizeformat }}</td>
+                              <td class="text-nowrap">{{ archive.filesize|filesizeformat }}</td>
                               <td>
-                                <a href="#" data-image-url="{% if archive.thumbnail.name %}{{ archive.thumbnail.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}" class="img-preview text-info" rel="popover">
+                                <a href="#" data-image-url="{% if archive.thumbnail.name %}{{ archive.thumbnail.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}" class="img-preview" rel="popover">
                                   <i class="far fa-image"></i>
                                 </a>
                               </td>
@@ -606,7 +609,7 @@
                       </table>
                     </div>
                   {% else %}
-                    <span class="text-light opacity-50 small fst-italic">No archives</span>
+                    <span class="dm-dim small fst-italic">No archives</span>
                   {% endif %}
                 </td>
               </tr>
@@ -615,328 +618,336 @@
         </table>
       </div>
     {% else %}
-      <div class="p-3 text-center text-light opacity-75">
-        <i class="fas fa-info-circle me-1"></i>No found galleries yet.
+      <div class="dm-empty">
+        <i class="fas fa-info-circle"></i>No found galleries yet.
+      </div>
+    {% endif %}
+
+    {% if found_galleries.paginator.num_pages > 1 %}
+      <div class="p-2 px-3 border-top d-flex justify-content-center" style="border-color: var(--pg-border-subtle) !important;">
+        <div class="dm-pager">
+          <nav aria-label="Found galleries bottom pagination">
+            <ul class="pagination pagination-sm">
+              <li class="page-item{% if not found_galleries.has_previous %} disabled{% endif %}">
+                <a class="page-link" href="?{% url_replace 'found_page' 1 %}#found-galleries" aria-label="First">&laquo;</a>
+              </li>
+              {% if found_galleries.has_previous %}
+                <li class="page-item"><a class="page-link" href="?{% url_replace 'found_page' found_galleries.previous_page_number %}#found-galleries">Prev</a></li>
+              {% else %}
+                <li class="page-item disabled"><span class="page-link">Prev</span></li>
+              {% endif %}
+              <li class="page-item disabled">
+                <span class="page-link">Page {{ found_galleries.number }} of {{ found_galleries.paginator.num_pages }}</span>
+              </li>
+              {% if found_galleries.has_next %}
+                <li class="page-item"><a class="page-link" href="?{% url_replace 'found_page' found_galleries.next_page_number %}#found-galleries">Next</a></li>
+              {% else %}
+                <li class="page-item disabled"><span class="page-link">Next</span></li>
+              {% endif %}
+              <li class="page-item{% if not found_galleries.has_next %} disabled{% endif %}">
+                <a class="page-link" href="?{% url_replace 'found_page' found_galleries.paginator.num_pages %}#found-galleries" aria-label="Last">&raquo;</a>
+              </li>
+            </ul>
+          </nav>
+        </div>
       </div>
     {% endif %}
   </div>
-  {% if found_galleries.paginator.num_pages > 1 %}
-    <div class="card-footer bg-secondary bg-opacity-25 py-2 d-flex justify-content-center">
-      <nav aria-label="Found galleries bottom pagination">
-        <ul class="pagination pagination-sm my-0">
-          <li class="page-item{% if not found_galleries.has_previous %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'found_page' 1 %}#found-galleries" aria-label="First">&laquo;</a>
-          </li>
-          {% if found_galleries.has_previous %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'found_page' found_galleries.previous_page_number %}#found-galleries">Prev</a></li>
-          {% else %}
-            <li class="page-item disabled"><span class="page-link">Prev</span></li>
-          {% endif %}
-          <li class="page-item disabled">
-            <span class="page-link text-white bg-secondary border-secondary">Page {{ found_galleries.number }} of {{ found_galleries.paginator.num_pages }}</span>
-          </li>
-          {% if found_galleries.has_next %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'found_page' found_galleries.next_page_number %}#found-galleries">Next</a></li>
-          {% else %}
-            <li class="page-item disabled"><span class="page-link">Next</span></li>
-          {% endif %}
-          <li class="page-item{% if not found_galleries.has_next %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'found_page' found_galleries.paginator.num_pages %}#found-galleries" aria-label="Last">&raquo;</a>
-          </li>
-        </ul>
-      </nav>
-    </div>
-  {% endif %}
-</div>
 
-<!-- Possible Matches Section (if can_view_internal) -->
-{% if can_view_internal %}
-<div class="card bg-dark border-secondary mb-4 shadow-sm" id="possible-matches">
-  <div class="card-header bg-secondary text-white py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <h4 class="h6 mb-0 fw-bold">
-      <i class="fas fa-search-plus text-info me-2"></i>Possible Matches
-      <span class="badge bg-info text-dark ms-1">{% if possible_matches %}{{ possible_matches.paginator.count }}{% else %}0{% endif %}</span>
-    </h4>
-    <div class="d-flex flex-wrap align-items-center gap-2">
-      {% if possible_matches and possible_matches.paginator.num_pages > 1 %}
-        <nav aria-label="Possible matches top pagination">
-          <ul class="pagination pagination-sm my-0">
-            <li class="page-item{% if not possible_matches.has_previous %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'matches_page' 1 %}#possible-matches" aria-label="First">&laquo;</a>
-            </li>
-            {% if possible_matches.has_previous %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'matches_page' possible_matches.previous_page_number %}#possible-matches">Prev</a></li>
-            {% else %}
-              <li class="page-item disabled"><span class="page-link">Prev</span></li>
-            {% endif %}
-            <li class="page-item disabled">
-              <span class="page-link text-white bg-secondary border-secondary">Page {{ possible_matches.number }} of {{ possible_matches.paginator.num_pages }}</span>
-            </li>
-            {% if possible_matches.has_next %}
-              <li class="page-item"><a class="page-link" href="?{% url_replace 'matches_page' possible_matches.next_page_number %}#possible-matches">Next</a></li>
-            {% else %}
-              <li class="page-item disabled"><span class="page-link">Next</span></li>
-            {% endif %}
-            <li class="page-item{% if not possible_matches.has_next %} disabled{% endif %}">
-              <a class="page-link" href="?{% url_replace 'matches_page' possible_matches.paginator.num_pages %}#possible-matches" aria-label="Last">&raquo;</a>
-            </li>
-          </ul>
-        </nav>
-      {% endif %}
-      {% if user.is_staff and possible_matches and possible_matches.paginator.count > 0 %}
-        <form method="POST" action="{% url 'viewer:wanted-gallery' wanted_gallery.pk %}" class="d-inline">
-          {% csrf_token %}
-          <input type="hidden" name="tool" value="clear-possible-matches">
-          <button type="submit" class="btn btn-outline-light btn-sm">
-            <i class="fas fa-trash-alt me-1"></i>Clear all possible matches
-          </button>
-        </form>
-      {% endif %}
-    </div>
-  </div>
-  <div class="card-body p-0">
-    {% if possible_matches and possible_matches.paginator.count > 0 %}
-      <div class="table-responsive">
-        <table class="table table-dark table-hover table-bordered border-secondary align-middle mb-0">
-          <thead class="table-secondary text-dark">
-            <tr>
-              <th scope="col" style="width: 80px;">Action</th>
-              <th scope="col">Gallery</th>
-              <th scope="col" style="width: 70px;">Cover</th>
-              <th scope="col">Accuracy</th>
-              <th scope="col">Posted</th>
-              <th scope="col">Files</th>
-              <th scope="col">Size</th>
-              <th scope="col">Archives</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for match in possible_matches %}
+  <!-- Possible Matches Section (if can_view_internal) -->
+  {% if can_view_internal %}
+    <div class="dm-card" id="possible-matches">
+      <div class="dm-card-header wg-section-head">
+        <span>
+          <i class="fas fa-search-plus text-info me-1"></i>Possible Matches
+          <span class="badge bg-info text-dark ms-1">{% if possible_matches %}{{ possible_matches.paginator.count }}{% else %}0{% endif %}</span>
+        </span>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          {% if possible_matches and possible_matches.paginator.num_pages > 1 %}
+            <div class="dm-pager">
+              <nav aria-label="Possible matches top pagination">
+                <ul class="pagination pagination-sm">
+                  <li class="page-item{% if not possible_matches.has_previous %} disabled{% endif %}">
+                    <a class="page-link" href="?{% url_replace 'matches_page' 1 %}#possible-matches" aria-label="First">&laquo;</a>
+                  </li>
+                  {% if possible_matches.has_previous %}
+                    <li class="page-item"><a class="page-link" href="?{% url_replace 'matches_page' possible_matches.previous_page_number %}#possible-matches">Prev</a></li>
+                  {% else %}
+                    <li class="page-item disabled"><span class="page-link">Prev</span></li>
+                  {% endif %}
+                  <li class="page-item disabled">
+                    <span class="page-link">Page {{ possible_matches.number }} of {{ possible_matches.paginator.num_pages }}</span>
+                  </li>
+                  {% if possible_matches.has_next %}
+                    <li class="page-item"><a class="page-link" href="?{% url_replace 'matches_page' possible_matches.next_page_number %}#possible-matches">Next</a></li>
+                  {% else %}
+                    <li class="page-item disabled"><span class="page-link">Next</span></li>
+                  {% endif %}
+                  <li class="page-item{% if not possible_matches.has_next %} disabled{% endif %}">
+                    <a class="page-link" href="?{% url_replace 'matches_page' possible_matches.paginator.num_pages %}#possible-matches" aria-label="Last">&raquo;</a>
+                  </li>
+                </ul>
+              </nav>
+            </div>
+          {% endif %}
+          {% if user.is_staff and possible_matches and possible_matches.paginator.count > 0 %}
+            <form method="POST" action="{% url 'viewer:wanted-gallery' wanted_gallery.pk %}" class="d-inline">
+              {% csrf_token %}
+              <input type="hidden" name="tool" value="clear-possible-matches">
+              <button type="submit" class="btn btn-outline-danger btn-sm">
+                <i class="fas fa-trash-alt me-1"></i>Clear all possible matches
+              </button>
+            </form>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if possible_matches and possible_matches.paginator.count > 0 %}
+        <div class="table-responsive">
+          <table class="table table-dm table-hover table-sm">
+            <thead>
               <tr>
-                <td class="text-center">
-                  {% if can_change %}
-                    <form method="POST" action="{% url 'viewer:wanted-gallery' wanted_gallery.pk %}" class="d-inline">
-                      {% csrf_token %}
-                      <input type="hidden" name="tool" value="select-as-match">
-                      <input type="hidden" name="tool-id" value="{{ match.gallery.pk }}">
-                      <button type="submit" class="btn btn-success btn-sm" title="Select as match">
-                        <i class="fas fa-check me-1"></i>Select
-                      </button>
-                    </form>
-                  {% else %}
-                    <span class="badge bg-secondary">-</span>
-                  {% endif %}
-                </td>
-                <td>
-                  <a title="{{ match.gallery.title_jpn }}" href="{% url 'viewer:gallery' match.gallery.pk %}" class="fw-semibold text-decoration-none">
-                    {{ match.gallery.title }}
-                  </a>
-                  {% if match.gallery.title_jpn %}
-                    <div class="text-info opacity-75 small fst-italic">{{ match.gallery.title_jpn }}</div>
-                  {% endif %}
-                </td>
-                <td class="text-center">
-                  <a href="{{ match.gallery.get_link }}" data-image-url="{% if match.gallery.thumbnail.name %}{{ match.gallery.thumbnail.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}" class="img-preview" rel="popover noopener noreferrer nofollow">
-                    <img src="{% if match.gallery.thumbnail.name %}{{ match.gallery.thumbnail.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}" alt="cover" class="img-thumbnail" style="max-height: 48px; max-width: 48px;">
-                  </a>
-                </td>
-                <td>
-                  <span class="badge bg-dark border border-info text-info fw-bold">
-                    {{ match.match_accuracy|floatformat:3 }}
-                  </span>
-                </td>
-                <td class="small">{{ match.gallery.posted|date:"SHORT_DATE_FORMAT"|default:match.gallery.posted }}</td>
-                <td><span class="badge bg-secondary">{{ match.gallery.filecount }}</span></td>
-                <td class="small">{{ match.gallery.filesize|filesizeformat }}</td>
-                <td>
-                  {% if match.gallery.archive_set.all %}
-                    <div class="table-responsive">
-                      <table class="table table-sm table-dark table-bordered border-secondary mb-0 small">
-                        <thead>
-                          <tr class="text-light opacity-75">
-                            <th>Archive</th>
-                            <th>Files</th>
-                            <th>Size</th>
-                            <th>Thumb</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {% for archive in match.gallery.archive_set.all %}
-                            <tr>
-                              <td>
-                                <a title="{{ archive.title_jpn }}" href="{% url 'viewer:archive' archive.pk %}" class="text-decoration-none text-light">
-                                  {{ archive.title|truncatechars:40 }}
-                                </a>
-                              </td>
-                              <td>{{ archive.filecount }}</td>
-                              <td>{{ archive.filesize|filesizeformat }}</td>
-                              <td>
-                                <a href="#" data-image-url="{% if archive.thumbnail.name %}{{ archive.thumbnail.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}" class="img-preview text-info" rel="popover">
-                                  <i class="far fa-image"></i>
-                                </a>
-                              </td>
-                            </tr>
-                          {% endfor %}
-                        </tbody>
-                      </table>
-                    </div>
-                  {% else %}
-                    <span class="text-light opacity-50 small fst-italic">No archives</span>
-                  {% endif %}
-                </td>
+                <th scope="col" style="width: 85px;">Action</th>
+                <th scope="col">Gallery</th>
+                <th scope="col" style="width: 64px;">Cover</th>
+                <th scope="col">Accuracy</th>
+                <th scope="col">Posted</th>
+                <th scope="col">Files</th>
+                <th scope="col">Size</th>
+                <th scope="col">Archives</th>
               </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    {% else %}
-      <div class="p-3 text-center text-light opacity-75">
-        <i class="fas fa-info-circle me-1"></i>No possible matches found.
-      </div>
-    {% endif %}
-  </div>
-  {% if possible_matches and possible_matches.paginator.num_pages > 1 %}
-    <div class="card-footer bg-secondary bg-opacity-25 py-2 d-flex justify-content-center">
-      <nav aria-label="Possible matches bottom pagination">
-        <ul class="pagination pagination-sm my-0">
-          <li class="page-item{% if not possible_matches.has_previous %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'matches_page' 1 %}#possible-matches" aria-label="First">&laquo;</a>
-          </li>
-          {% if possible_matches.has_previous %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'matches_page' possible_matches.previous_page_number %}#possible-matches">Prev</a></li>
-          {% else %}
-            <li class="page-item disabled"><span class="page-link">Prev</span></li>
-          {% endif %}
-          <li class="page-item disabled">
-            <span class="page-link text-white bg-secondary border-secondary">Page {{ possible_matches.number }} of {{ possible_matches.paginator.num_pages }}</span>
-          </li>
-          {% if possible_matches.has_next %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'matches_page' possible_matches.next_page_number %}#possible-matches">Next</a></li>
-          {% else %}
-            <li class="page-item disabled"><span class="page-link">Next</span></li>
-          {% endif %}
-          <li class="page-item{% if not possible_matches.has_next %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'matches_page' possible_matches.paginator.num_pages %}#possible-matches" aria-label="Last">&raquo;</a>
-          </li>
-        </ul>
-      </nav>
+            </thead>
+            <tbody>
+              {% for match in possible_matches %}
+                <tr>
+                  <td class="text-center">
+                    {% if can_change %}
+                      <form method="POST" action="{% url 'viewer:wanted-gallery' wanted_gallery.pk %}" class="d-inline">
+                        {% csrf_token %}
+                        <input type="hidden" name="tool" value="select-as-match">
+                        <input type="hidden" name="tool-id" value="{{ match.gallery.pk }}">
+                        <button type="submit" class="btn btn-success btn-sm" title="Select as match">
+                          <i class="fas fa-check me-1"></i>Select
+                        </button>
+                      </form>
+                    {% else %}
+                      <span class="dm-dim">-</span>
+                    {% endif %}
+                  </td>
+                  <td class="dm-wrap">
+                    <a title="{{ match.gallery.title_jpn }}" href="{% url 'viewer:gallery' match.gallery.pk %}" class="fw-semibold">
+                      {{ match.gallery.title }}
+                    </a>
+                    {% if match.gallery.title_jpn %}
+                      <div class="wg-subtitle small">{{ match.gallery.title_jpn }}</div>
+                    {% endif %}
+                  </td>
+                  <td class="text-center">
+                    <a href="{{ match.gallery.get_link }}" data-image-url="{% if match.gallery.thumbnail.name %}{{ match.gallery.thumbnail.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}" class="img-preview" rel="popover noopener noreferrer nofollow">
+                      <img src="{% if match.gallery.thumbnail.name %}{{ match.gallery.thumbnail.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}" alt="cover" class="dm-thumb">
+                    </a>
+                  </td>
+                  <td>
+                    <span class="badge dm-badge-outline text-info">{{ match.match_accuracy|floatformat:3 }}</span>
+                  </td>
+                  <td class="small text-nowrap">{{ match.gallery.posted|date:"SHORT_DATE_FORMAT"|default:match.gallery.posted }}</td>
+                  <td><span class="badge dm-badge-outline text-secondary">{{ match.gallery.filecount }}</span></td>
+                  <td class="small text-nowrap">{{ match.gallery.filesize|filesizeformat }}</td>
+                  <td>
+                    {% if match.gallery.archive_set.all %}
+                      <div class="table-responsive">
+                        <table class="table table-dm table-sm wg-nested-table">
+                          <thead>
+                            <tr>
+                              <th>Archive</th>
+                              <th>Files</th>
+                              <th>Size</th>
+                              <th>Thumb</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {% for archive in match.gallery.archive_set.all %}
+                              <tr>
+                                <td>
+                                  <a title="{{ archive.title_jpn }}" href="{% url 'viewer:archive' archive.pk %}">
+                                    {{ archive.title|truncatechars:40 }}
+                                  </a>
+                                </td>
+                                <td>{{ archive.filecount }}</td>
+                                <td class="text-nowrap">{{ archive.filesize|filesizeformat }}</td>
+                                <td>
+                                  <a href="#" data-image-url="{% if archive.thumbnail.name %}{{ archive.thumbnail.url }}{% else %}{% static 'imgs/no_cover.png' %}{% endif %}" class="img-preview" rel="popover">
+                                    <i class="far fa-image"></i>
+                                  </a>
+                                </td>
+                              </tr>
+                            {% endfor %}
+                          </tbody>
+                        </table>
+                      </div>
+                    {% else %}
+                      <span class="dm-dim small fst-italic">No archives</span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div class="dm-empty">
+          <i class="fas fa-info-circle"></i>No possible matches found.
+        </div>
+      {% endif %}
+
+      {% if possible_matches and possible_matches.paginator.num_pages > 1 %}
+        <div class="p-2 px-3 border-top d-flex justify-content-center" style="border-color: var(--pg-border-subtle) !important;">
+          <div class="dm-pager">
+            <nav aria-label="Possible matches bottom pagination">
+              <ul class="pagination pagination-sm">
+                <li class="page-item{% if not possible_matches.has_previous %} disabled{% endif %}">
+                  <a class="page-link" href="?{% url_replace 'matches_page' 1 %}#possible-matches" aria-label="First">&laquo;</a>
+                </li>
+                {% if possible_matches.has_previous %}
+                  <li class="page-item"><a class="page-link" href="?{% url_replace 'matches_page' possible_matches.previous_page_number %}#possible-matches">Prev</a></li>
+                {% else %}
+                  <li class="page-item disabled"><span class="page-link">Prev</span></li>
+                {% endif %}
+                <li class="page-item disabled">
+                  <span class="page-link">Page {{ possible_matches.number }} of {{ possible_matches.paginator.num_pages }}</span>
+                </li>
+                {% if possible_matches.has_next %}
+                  <li class="page-item"><a class="page-link" href="?{% url_replace 'matches_page' possible_matches.next_page_number %}#possible-matches">Next</a></li>
+                {% else %}
+                  <li class="page-item disabled"><span class="page-link">Next</span></li>
+                {% endif %}
+                <li class="page-item{% if not possible_matches.has_next %} disabled{% endif %}">
+                  <a class="page-link" href="?{% url_replace 'matches_page' possible_matches.paginator.num_pages %}#possible-matches" aria-label="Last">&raquo;</a>
+                </li>
+              </ul>
+            </nav>
+          </div>
+        </div>
+      {% endif %}
     </div>
   {% endif %}
-</div>
-{% endif %}
 
-<!-- Mentions Section -->
-<div class="card bg-dark border-secondary mb-4 shadow-sm" id="mentions">
-  <div class="card-header bg-secondary text-white py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <h4 class="h6 mb-0 fw-bold">
-      <i class="fas fa-bullhorn text-warning me-2"></i>Mentions
-      <span class="badge bg-secondary ms-1">{{ mentions.paginator.count }}</span>
-    </h4>
-    {% if mentions.paginator.num_pages > 1 %}
-      <nav aria-label="Mentions top pagination">
-        <ul class="pagination pagination-sm my-0">
-          <li class="page-item{% if not mentions.has_previous %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'mentions_page' 1 %}#mentions" aria-label="First">&laquo;</a>
-          </li>
-          {% if mentions.has_previous %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'mentions_page' mentions.previous_page_number %}#mentions">Prev</a></li>
-          {% else %}
-            <li class="page-item disabled"><span class="page-link">Prev</span></li>
-          {% endif %}
-          <li class="page-item disabled">
-            <span class="page-link text-white bg-secondary border-secondary">Page {{ mentions.number }} of {{ mentions.paginator.num_pages }}</span>
-          </li>
-          {% if mentions.has_next %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'mentions_page' mentions.next_page_number %}#mentions">Next</a></li>
-          {% else %}
-            <li class="page-item disabled"><span class="page-link">Next</span></li>
-          {% endif %}
-          <li class="page-item{% if not mentions.has_next %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'mentions_page' mentions.paginator.num_pages %}#mentions" aria-label="Last">&raquo;</a>
-          </li>
-        </ul>
-      </nav>
-    {% endif %}
-  </div>
-  <div class="card-body p-0">
+  <!-- Mentions Section -->
+  <div class="dm-card" id="mentions">
+    <div class="dm-card-header wg-section-head">
+      <span>
+        <i class="fas fa-bullhorn text-warning me-1"></i>Mentions
+        <span class="badge dm-badge-outline text-secondary ms-1">{{ mentions.paginator.count }}</span>
+      </span>
+      {% if mentions.paginator.num_pages > 1 %}
+        <div class="dm-pager">
+          <nav aria-label="Mentions top pagination">
+            <ul class="pagination pagination-sm">
+              <li class="page-item{% if not mentions.has_previous %} disabled{% endif %}">
+                <a class="page-link" href="?{% url_replace 'mentions_page' 1 %}#mentions" aria-label="First">&laquo;</a>
+              </li>
+              {% if mentions.has_previous %}
+                <li class="page-item"><a class="page-link" href="?{% url_replace 'mentions_page' mentions.previous_page_number %}#mentions">Prev</a></li>
+              {% else %}
+                <li class="page-item disabled"><span class="page-link">Prev</span></li>
+              {% endif %}
+              <li class="page-item disabled">
+                <span class="page-link">Page {{ mentions.number }} of {{ mentions.paginator.num_pages }}</span>
+              </li>
+              {% if mentions.has_next %}
+                <li class="page-item"><a class="page-link" href="?{% url_replace 'mentions_page' mentions.next_page_number %}#mentions">Next</a></li>
+              {% else %}
+                <li class="page-item disabled"><span class="page-link">Next</span></li>
+              {% endif %}
+              <li class="page-item{% if not mentions.has_next %} disabled{% endif %}">
+                <a class="page-link" href="?{% url_replace 'mentions_page' mentions.paginator.num_pages %}#mentions" aria-label="Last">&raquo;</a>
+              </li>
+            </ul>
+          </nav>
+        </div>
+      {% endif %}
+    </div>
+
     {% if mentions.paginator.count > 0 %}
       <div class="table-responsive">
-        <table class="table table-dark table-hover table-bordered border-secondary align-middle mb-0">
-          <thead class="table-secondary text-dark">
+        <table class="table table-dm table-hover table-sm">
+          <thead>
             <tr>
               <th scope="col" style="width: 50px;">#</th>
               <th scope="col">Mention date</th>
               <th scope="col">Release date</th>
               <th scope="col">Type</th>
               <th scope="col">Source</th>
-              <th scope="col" style="width: 70px;">Image</th>
+              <th scope="col" style="width: 64px;">Image</th>
               <th scope="col">Comment</th>
             </tr>
           </thead>
           <tbody>
             {% for mention in mentions %}
               <tr>
-                <th scope="row">
+                <td>
                   {% if user.is_staff %}
-                    <a href="{% url 'admin:viewer_mention_change' mention.pk %}" class="text-info text-decoration-none">{{ mention.pk }}</a>
+                    <a href="{% url 'admin:viewer_mention_change' mention.pk %}">{{ mention.pk }}</a>
                   {% else %}
                     {{ mention.pk }}
                   {% endif %}
-                </th>
-                <td class="small">{{ mention.mention_date|date:"SHORT_DATE_FORMAT"|default:mention.mention_date }}</td>
-                <td class="small">{{ mention.release_date|date:"SHORT_DATE_FORMAT"|default:mention.release_date }}</td>
-                <td><span class="badge bg-dark border border-secondary text-light">{{ mention.type }}</span></td>
+                </td>
+                <td class="small text-nowrap">{{ mention.mention_date|date:"SHORT_DATE_FORMAT"|default:mention.mention_date }}</td>
+                <td class="small text-nowrap">{{ mention.release_date|date:"SHORT_DATE_FORMAT"|default:mention.release_date }}</td>
+                <td><span class="badge dm-badge-outline text-secondary">{{ mention.type }}</span></td>
                 <td>{{ mention.source }}</td>
                 <td class="text-center">
                   {% if mention.image %}
                     <a href="{{ mention.image.url }}" data-image-url="{{ mention.thumbnail.url }}" class="img-preview" rel="popover">
-                      <img src="{{ mention.thumbnail.url }}" alt="thumb" class="img-thumbnail" style="max-height: 48px; max-width: 48px;">
+                      <img src="{{ mention.thumbnail.url }}" alt="thumb" class="dm-thumb">
                     </a>
                   {% else %}
-                    <span class="text-light opacity-50 small">-</span>
+                    <span class="dm-dim small">-</span>
                   {% endif %}
                 </td>
-                <td class="small">{{ mention.comment|default:"-" }}</td>
+                <td class="small dm-wrap">{{ mention.comment|default:"-" }}</td>
               </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
     {% else %}
-      <div class="p-3 text-center text-light opacity-75">
-        <i class="fas fa-info-circle me-1"></i>No mentions recorded.
+      <div class="dm-empty">
+        <i class="fas fa-info-circle"></i>No mentions recorded.
+      </div>
+    {% endif %}
+
+    {% if mentions.paginator.num_pages > 1 %}
+      <div class="p-2 px-3 border-top d-flex justify-content-center" style="border-color: var(--pg-border-subtle) !important;">
+        <div class="dm-pager">
+          <nav aria-label="Mentions bottom pagination">
+            <ul class="pagination pagination-sm">
+              <li class="page-item{% if not mentions.has_previous %} disabled{% endif %}">
+                <a class="page-link" href="?{% url_replace 'mentions_page' 1 %}#mentions" aria-label="First">&laquo;</a>
+              </li>
+              {% if mentions.has_previous %}
+                <li class="page-item"><a class="page-link" href="?{% url_replace 'mentions_page' mentions.previous_page_number %}#mentions">Prev</a></li>
+              {% else %}
+                <li class="page-item disabled"><span class="page-link">Prev</span></li>
+              {% endif %}
+              <li class="page-item disabled">
+                <span class="page-link">Page {{ mentions.number }} of {{ mentions.paginator.num_pages }}</span>
+              </li>
+              {% if mentions.has_next %}
+                <li class="page-item"><a class="page-link" href="?{% url_replace 'mentions_page' mentions.next_page_number %}#mentions">Next</a></li>
+              {% else %}
+                <li class="page-item disabled"><span class="page-link">Next</span></li>
+              {% endif %}
+              <li class="page-item{% if not mentions.has_next %} disabled{% endif %}">
+                <a class="page-link" href="?{% url_replace 'mentions_page' mentions.paginator.num_pages %}#mentions" aria-label="Last">&raquo;</a>
+              </li>
+            </ul>
+          </nav>
+        </div>
       </div>
     {% endif %}
   </div>
-  {% if mentions.paginator.num_pages > 1 %}
-    <div class="card-footer bg-secondary bg-opacity-25 py-2 d-flex justify-content-center">
-      <nav aria-label="Mentions bottom pagination">
-        <ul class="pagination pagination-sm my-0">
-          <li class="page-item{% if not mentions.has_previous %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'mentions_page' 1 %}#mentions" aria-label="First">&laquo;</a>
-          </li>
-          {% if mentions.has_previous %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'mentions_page' mentions.previous_page_number %}#mentions">Prev</a></li>
-          {% else %}
-            <li class="page-item disabled"><span class="page-link">Prev</span></li>
-          {% endif %}
-          <li class="page-item disabled">
-            <span class="page-link text-white bg-secondary border-secondary">Page {{ mentions.number }} of {{ mentions.paginator.num_pages }}</span>
-          </li>
-          {% if mentions.has_next %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'mentions_page' mentions.next_page_number %}#mentions">Next</a></li>
-          {% else %}
-            <li class="page-item disabled"><span class="page-link">Next</span></li>
-          {% endif %}
-          <li class="page-item{% if not mentions.has_next %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'mentions_page' mentions.paginator.num_pages %}#mentions" aria-label="Last">&raquo;</a>
-          </li>
-        </ul>
-      </nav>
-    </div>
-  {% endif %}
 </div>
-
 {% endblock %}
 
 {% block afterJQ %}

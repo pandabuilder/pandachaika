@@ -100,7 +100,7 @@
       {% if source %}
         <button type="submit" name="action" value="run" class="btn btn-sm btn-outline-light" formnovalidate title="Run the saved configuration"><i class="fas fa-play-circle me-1"></i>Run now</button>
         <button type="submit" name="action" value="delete" class="btn btn-sm btn-outline-danger ms-auto" formnovalidate
-                onclick="return confirm('Delete the source {{ source.name|escapejs }}? The wanted galleries it created are kept.');"><i class="fas fa-trash-alt me-1"></i>Delete</button>
+                data-pg-confirm="Delete the source {{ source.name }}? The wanted galleries it created are kept."><i class="fas fa-trash-alt me-1"></i>Delete</button>
       {% endif %}
     </div>
   </form>

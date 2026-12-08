@@ -1,5 +1,6 @@
-{% autoescape off %}Admin report: {{ summary }}
-From {{ report.since|date:"Y-m-d H:i" }} to {{ report.until|date:"Y-m-d H:i" }} ({{ time_zone }}).
+{% autoescape off %}Admin report{% if site_name %} for {{ site_name }}{% endif %}: {{ summary }}
+{% if site_url %}Site: {{ site_url }}
+{% endif %}From {{ report.since|date:"Y-m-d H:i" }} to {{ report.until|date:"Y-m-d H:i" }} ({{ time_zone }}).
 {% if report_url %}See it on the site: {{ report_url }}
 {% endif %}
 NEEDS ATTENTION
@@ -57,5 +58,5 @@ STORAGE (now)
 {% endfor %}- Archives: {{ s.storage.archives_total }} ({{ s.storage.archives_total_size|filesizeformat }}), galleries: {{ s.storage.galleries_total }}
 {% endif %}{% endif %}
 --
-You get this email because you enabled the admin report. Change its schedule or disable it on the admin report page.
+You get this email because you enabled the admin report{% if site_name %} on {{ site_name }}{% endif %}. Change its schedule or disable it on the admin report page.
 {% endautoescape %}

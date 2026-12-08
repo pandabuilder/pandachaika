@@ -93,17 +93,21 @@ class SubscriptionScheduleTests(TestCase):
 
 
 class DeliveryTests(TestCase):
-    def setUp(self):
-        self.now = timezone.now()
-        self.staff = User.objects.create_user(username="staff", email="staff@example.com", is_staff=True)
-        self.subscription = AdminReportSubscription.objects.create(
-            user=self.staff,
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.now = timezone.now()
+        cls.staff = User.objects.create_user(username="staff", email="staff@example.com", is_staff=True)
+        cls.subscription = AdminReportSubscription.objects.create(
+            user=cls.staff,
             enabled=True,
             frequency="daily",
             send_time=datetime.time(8, 0),
             time_zone="UTC",
-            next_send_at=self.now - datetime.timedelta(minutes=1),
+            next_send_at=cls.now - datetime.timedelta(minutes=1),
         )
+
+    def setUp(self):
         self.crawler_settings = _mail_settings()
 
     def test_sends_due_report_and_moves_the_schedule(self):
@@ -115,13 +119,17 @@ class DeliveryTests(TestCase):
         self.assertEqual(message.to, ["staff@example.com"])
         self.assertEqual(message.from_email, "panda@example.com")
         # No worker process exists in the test database, which the report flags.
-        self.assertIn("Admin report", message.subject)
+        # The site it's from, to tell the reports of several instances apart.
+        self.assertTrue(message.subject.startswith("[panda.example] Admin report "), message.subject)
         self.assertIn("1 error", message.subject)
+        self.assertTrue(message.body.startswith("Admin report for panda.example: "), message.body[:200])
+        self.assertIn("Site: https://panda.example/", message.body)
         self.assertIn("No worker process is running", message.body)
         self.assertIn("https://panda.example/admin-report/?window=custom", message.body)
         html, mimetype = message.alternatives[0]
         self.assertEqual(mimetype, "text/html")
         self.assertIn("No worker process is running", html)
+        self.assertIn('<a href="https://panda.example/"', html)
 
         self.subscription.refresh_from_db()
         self.assertEqual(self.subscription.last_sent_at, self.now)
@@ -206,6 +214,20 @@ class DeliveryTests(TestCase):
         self.assertIn("(Asia/Tokyo)", mail.outbox[0].body)
 
 
+    def test_subject_uses_the_site_name(self):
+        self.crawler_settings.urls.site_name = "Panda backup"
+
+        send_due_admin_reports(self.crawler_settings, now=self.now)
+
+        self.assertTrue(mail.outbox[0].subject.startswith("[Panda backup] Admin report "), mail.outbox[0].subject)
+
+    def test_no_site_without_name_or_url(self):
+        send_due_admin_reports(_mail_settings(base_url=""), now=self.now)
+
+        self.assertTrue(mail.outbox[0].subject.startswith("Admin report "), mail.outbox[0].subject)
+        self.assertNotIn("Site:", mail.outbox[0].body)
+
+
 class TimedAdminReporterTests(TestCase):
     def test_job_sends_due_reports_and_records_the_run(self):
         reporter = TimedAdminReporter(Settings(load_from_disk=False), timer=15)
@@ -230,11 +252,15 @@ class TimedAdminReporterTests(TestCase):
 
 @override_settings(COMPRESS_OFFLINE=False, COMPRESS_ENABLED=False)
 class SubscriptionViewTests(TestCase):
-    def setUp(self):
-        self.client = Client()
-        self.staff = User.objects.create_user(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff = User.objects.create_user(
             username="staff", password="pw", email="staff@example.com", is_staff=True
         )
+
+    def setUp(self):
+        self.client = Client()
         self.url = reverse("viewer:admin-report-subscription")
 
     def _form_data(self, **overrides):
@@ -253,8 +279,7 @@ class SubscriptionViewTests(TestCase):
         return data
 
     def test_regular_users_cannot_subscribe(self):
-        User.objects.create_user(username="regular", password="pw")
-        self.client.login(username="regular", password="pw")
+        self.client.force_login(User.objects.create_user(username="regular", password="pw"))
 
         response = self.client.post(self.url, self._form_data())
 
@@ -262,7 +287,7 @@ class SubscriptionViewTests(TestCase):
         self.assertFalse(AdminReportSubscription.objects.exists())
 
     def test_save_creates_and_schedules_the_subscription(self):
-        self.client.login(username="staff", password="pw")
+        self.client.force_login(self.staff)
 
         response = self.client.post(self.url, self._form_data())
 
@@ -280,7 +305,7 @@ class SubscriptionViewTests(TestCase):
         self.assertIsNone(subscription.next_send_at)
 
     def test_invalid_time_zone_shows_the_errors(self):
-        self.client.login(username="staff", password="pw")
+        self.client.force_login(self.staff)
 
         response = self.client.post(self.url, self._form_data(time_zone="Mars/Olympus"))
 
@@ -289,7 +314,7 @@ class SubscriptionViewTests(TestCase):
         self.assertFalse(AdminReportSubscription.objects.exists())
 
     def test_send_now_makes_the_report_due_and_wakes_the_scheduler(self):
-        self.client.login(username="staff", password="pw")
+        self.client.force_login(self.staff)
         self.client.post(self.url, self._form_data())
         SchedulerState.objects.create(
             name="timed_admin_reporter", is_running=True, last_heartbeat=timezone.now()
@@ -302,7 +327,7 @@ class SubscriptionViewTests(TestCase):
         self.assertEqual(SchedulerState.objects.get(name="timed_admin_reporter").command_requested, "force_run")
 
     def test_since_last_report_window(self):
-        self.client.login(username="staff", password="pw")
+        self.client.force_login(self.staff)
         report_url = reverse("viewer:admin-report")
 
         response = self.client.get(report_url, {"window": "last_report", "format": "json"})

@@ -1,14 +1,9 @@
-import io
 import os
-import shutil
-import tempfile
-import zipfile
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 from django.conf import settings
-from django.test import TestCase, override_settings
-from PIL import Image as PILImage
+from django.test import TestCase
 
 from core.base.errors import ProviderBannedError
 from core.base.matchers import Matcher
@@ -18,6 +13,7 @@ from core.matching.local import GalleryScope, LocalCrc32Matcher, LocalSizeMatche
 from core.matching.types import MatchingMode, MatchTarget, SearchResult
 from core.providers.chaika.matchers import ChaikaMatcher
 from viewer.models import Archive, ArchiveMatches, Gallery, GalleryMatch, WantedGallery
+from viewer.tests.support import TempMediaMixin, fake_response, image_bytes, zip_bytes
 from viewer.utils.matching import (
     create_matches_wanted_galleries_from_providers,
     create_matches_wanted_galleries_from_providers_internal,
@@ -36,34 +32,16 @@ def ensure_default_user() -> None:
 
 def make_zip(path: str, images: int = 2) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with zipfile.ZipFile(path, "w") as zf:
-        for i in range(images):
-            buffer = io.BytesIO()
-            PILImage.new("RGB", (8, 8), (i * 40, 10, 10)).save(buffer, format="PNG")
-            zf.writestr("{:03d}.png".format(i + 1), buffer.getvalue())
+    with open(path, "wb") as f:
+        f.write(zip_bytes({"{:03d}.png".format(i + 1): image_bytes((8, 8), (i * 40, 10, 10), "PNG") for i in range(images)}))
 
 
-def fake_response(text: str = "", json_data: Any = None) -> MagicMock:
-    response = MagicMock()
-    response.__bool__.return_value = True
-    response.text = text
-    response.status_code = 200
-    response.json.return_value = [] if json_data is None else json_data
-    return response
-
-
-class MatcherRateLimitTests(TestCase):
+class MatcherRateLimitTests(TempMediaMixin, TestCase):
     """Every provider matcher must send its requests through the shared rate limiter, never directly."""
 
     def setUp(self) -> None:
-        self.media_root = tempfile.mkdtemp()
-        self.old_media_root = crawler_settings.MEDIA_ROOT
-        crawler_settings.MEDIA_ROOT = self.media_root
+        super().setUp()
         make_zip(os.path.join(self.media_root, "files", "[Artist] Some Long Title.zip"))
-
-    def tearDown(self) -> None:
-        crawler_settings.MEDIA_ROOT = self.old_media_root
-        shutil.rmtree(self.media_root, ignore_errors=True)
 
     def test_all_matchers_use_provider_rate_limit_bucket(self) -> None:
         matcher_classes = crawler_settings.provider_context.matchers
@@ -440,18 +418,7 @@ class OfflineEngineTests(TestCase):
         self.assertEqual(list(archive.possible_matches.values_list("gid", flat=True)), ["1002"])
 
 
-class FolderCrawlerMatchingTests(TestCase):
-    def setUp(self) -> None:
-        self.media_root = tempfile.mkdtemp()
-        self.old_media_root = crawler_settings.MEDIA_ROOT
-        crawler_settings.MEDIA_ROOT = self.media_root
-        self.media_patch = override_settings(MEDIA_ROOT=self.media_root)
-        self.media_patch.enable()
-
-    def tearDown(self) -> None:
-        self.media_patch.disable()
-        crawler_settings.MEDIA_ROOT = self.old_media_root
-        shutil.rmtree(self.media_root, ignore_errors=True)
+class FolderCrawlerMatchingTests(TempMediaMixin, TestCase):
 
     def test_offline_mode_links_new_files_to_local_galleries(self) -> None:
         from core.base.setup import Settings

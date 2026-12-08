@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from django.core.files import File
 from django.test import TestCase
+import numpy as np
 from PIL import Image
 
 from core.base.process_pool import (
@@ -28,6 +29,7 @@ from core.base.process_pool import (
 from core.base.utilities import calc_crc32
 from core.workers.archive_work import ArchiveWorker
 from viewer.models import Archive, Image as GalleryImage, ItemProperties
+from viewer.services import CompareObjectsService
 
 
 class ProcessPoolUnitTests(TestCase):
@@ -166,6 +168,34 @@ class ProcessPoolUnitTests(TestCase):
         self.assertIsNotNone(phash)
         sha1 = worker_calc_image_hash(raw, algorithm="sha1")
         self.assertIsNotNone(sha1)
+
+    def test_16_bit_grayscale_hashes_like_its_8_bit_version(self) -> None:
+        # Pillow's convert() clamps 16-bit values to 255, which hashed these pages as almost all white.
+        gray = Image.effect_mandelbrot((256, 256), (-2, -1.5, 1, 1.5), 100)
+        images = {}
+        for name, im in (("8", gray), ("16", Image.fromarray(np.asarray(gray, dtype=np.uint16) * 257))):
+            buf = io.BytesIO()
+            im.save(buf, format="PNG")
+            images[name] = buf.getvalue()
+        self.assertTrue(Image.open(io.BytesIO(images["16"])).mode.startswith("I"))
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            zip_path = os.path.join(tmp_dir, "pages.zip")
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                for name, data in images.items():
+                    zf.writestr(f"{name}.png", data)
+
+            for algorithm in ("phash", "ahash", "colorhash"):
+                with self.subTest(algorithm=algorithm):
+                    expected = worker_calc_image_hash(images["8"], algorithm=algorithm)
+                    self.assertEqual(worker_calc_image_hash(images["16"], algorithm=algorithm), expected)
+                    self.assertEqual(
+                        CompareObjectsService.hash_thumbnail(io.BytesIO(images["16"]), algorithm), expected
+                    )
+            self.assertEqual(
+                worker_calc_phash_for_zip_member((zip_path, "16.png", None))[1],
+                worker_calc_phash_for_zip_member((zip_path, "8.png", None))[1],
+            )
 
     def test_run_in_pool_fallback_on_error(self) -> None:
         def failing_task(x: int) -> int:

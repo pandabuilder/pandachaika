@@ -50,7 +50,7 @@ class ArchiveIngestionService:
     @classmethod
     def ingest(cls, archive: "Archive", save: bool = True, skip_zip_check: bool = False) -> bool:
         """Ingest an archive's zip file: verify integrity, create image set, compute hashes/stats, and generate cover."""
-        from viewer.models.archive import Archive, ArchiveManageEntry, Image, thumb_path_handler
+        from viewer.models.archive import Archive, ArchiveManageEntry, thumb_path_handler
         from viewer.services.archive_hashing import ArchiveHashingService
         from viewer.services.archive_thumbnail import ArchiveThumbnailService
 
@@ -120,12 +120,7 @@ class ArchiveIngestionService:
                 )
 
             if not image_set_present and filtered_files:
-                Image.objects.bulk_create(
-                    [
-                        Image(archive=archive, archive_position=count, position=count, image=None)
-                        for count, _ in enumerate(filtered_files, start=1)
-                    ]
-                )
+                archive.create_images(len(filtered_files))
                 was_new_archive = True
 
             should_hash_images = bool(settings.CRAWLER_SETTINGS.auto_hash_images and not archive.thumbnail)

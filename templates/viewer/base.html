@@ -4,7 +4,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#29527a">
+  <meta name="panda-backup-root" content="{% url 'viewer:main-page' %}">
+  <meta name="theme-color" content="#001122">
+  <script>
+    try {
+      var _pgTheme = localStorage.getItem('pg-theme');
+      if (_pgTheme) { document.documentElement.dataset.theme = _pgTheme; }
+    } catch (e) {}
+  </script>
   <title>{% block title %}Panda Backup{% endblock %}</title>
   {% load static %}
   <link rel="shortcut icon" href="{% static 'favicon.ico' %}">
@@ -29,8 +36,12 @@
   {% compress css %}
   <link href="{% static 'css/vendor/bootstrap.min.css' %}" rel="stylesheet">
   <link href="{% static 'css/vendor/fontawesome-all.min.css' %}" rel="stylesheet">
+  <link rel="stylesheet" type="text/css" href="{% static 'css/theme-tokens.css' %}">
   <link rel="stylesheet" type="text/css" href="{% static 'css/main.css' %}">
   {% endcompress %}
+  {% if user.is_authenticated %}
+  <link rel="stylesheet" type="text/css" href="{% static 'css/pg-notify.css' %}">
+  {% endif %}
   {% block extra_head %} {% endblock %}
 </head>
 {% load viewer_extras %}
@@ -39,21 +50,21 @@
   <div class="container-fluid">
     {% block nav-global %}
     <!-- MENU -->
-    <nav class="navbar navbar-expand-lg navbar-light bg-light py-0 text-nowrap">
+    <nav class="navbar navbar-expand-lg pg-navbar py-0 text-nowrap">
       <div class="container-fluid">
         <a class="navbar-brand" href="{% url 'viewer:main-page' %}">
           <img alt="PG" src="{% static 'favicon-32.png' %}" width="28" height="28">
         </a>
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar"
           aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
-          <span class="navbar-toggler-icon"></span>
+          <i class="fas fa-bars"></i>
         </button>
         <div id="navbar" class="collapse navbar-collapse">
           <ul class="navbar-nav">
             <li class="nav-item"><a class="nav-link" href="{% url 'viewer:archive-search' %}">Archives</a></li>
             <li class="nav-item"><a class="nav-link" href="{% url 'viewer:gallery-list' %}">Galleries</a></li>
             {% if not user.is_staff %}
-            <li class="nav-item"><a class="nav-link" href="/explorer/">Explorer</a></li>
+            <li class="nav-item"><a class="nav-link" href="{% url 'viewer:explorer' %}">Explorer</a></li>
             <li class="nav-item dropdown">
               <a href="#" class="nav-link dropdown-toggle" id="navbarDropdown" data-bs-toggle="dropdown" role="button"
                 aria-haspopup="true" aria-expanded="false">Help needed</a>
@@ -121,6 +132,7 @@
                 {% endif %}
                 <div class="dropdown-divider"></div>
                 <a class="dropdown-item" href="{% url 'viewer:archive-groups' %}">Archive Groups</a>
+                <a class="dropdown-item" href="{% url 'viewer:content-search' %}">Content Search</a>
                 <a class="dropdown-item" href="{% url 'viewer:stats-visualizations' %}">Visualizations</a>
               </ul>
             </li>
@@ -173,8 +185,9 @@
                 <li><a class="dropdown-item" href="{% url 'viewer:release-series' %}">Release completeness (magazines)</a></li>
                 <li><hr class="dropdown-divider"></li>
                 <li><h6 class="dropdown-header">Search &amp; Exploration</h6></li>
-                <li><a class="dropdown-item" href="/explorer/">Explorer</a></li>
+                <li><a class="dropdown-item" href="{% url 'viewer:explorer' %}">Explorer</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:image-search' %}">Image Search</a></li>
+                <li><a class="dropdown-item" href="{% url 'viewer:content-search' %}">Content Search</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:es-index-view' %}">Advanced search (Archive)</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:es-gallery-index-view' %}">Advanced search (Gallery)</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:archive-groups' %}">Archive Groups</a></li>
@@ -211,6 +224,7 @@
                 <li><a class="dropdown-item" href="{% url 'viewer:logs' %}">Server Logs</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:admin-report' %}">Admin Report</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:database-maintenance' %}">Database Maintenance</a></li>
+                <li><a class="dropdown-item" href="{% url 'viewer:elasticsearch-maintenance' %}">Elasticsearch Maintenance</a></li>
                 {% if user.is_superuser %}
                 <li><hr class="dropdown-divider"></li>
                 <li><h6 class="dropdown-header">System</h6></li>
@@ -248,6 +262,39 @@
             </div>
           </form>
           <ul class="navbar-nav">
+            <li class="nav-item dropdown">
+              <a href="#" class="nav-link dropdown-toggle" id="themeDropdown" data-bs-toggle="dropdown" role="button"
+                aria-haspopup="true" aria-expanded="false" aria-label="Theme" title="Switch theme">
+                <i class="fas fa-palette"></i>
+              </a>
+              <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="themeDropdown" id="pg-theme-menu">
+                <li><h6 class="dropdown-header">Theme</h6></li>
+                <li>
+                  <button type="button" class="dropdown-item d-flex align-items-center justify-content-between gap-3" data-pg-theme="">
+                    <span><span class="pg-theme-swatch" style="background: #001a4c; border-color: #36b0f9;"></span>Deep Navy</span>
+                    <i class="fas fa-check pg-theme-check" aria-hidden="true"></i>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item d-flex align-items-center justify-content-between gap-3" data-pg-theme="charcoal">
+                    <span><span class="pg-theme-swatch" style="background: #1a1d24; border-color: #a78bfa;"></span>Charcoal</span>
+                    <i class="fas fa-check pg-theme-check" aria-hidden="true"></i>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item d-flex align-items-center justify-content-between gap-3" data-pg-theme="light">
+                    <span><span class="pg-theme-swatch" style="background: #f4f6f9; border-color: #0284c7;"></span>Light</span>
+                    <i class="fas fa-check pg-theme-check" aria-hidden="true"></i>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item d-flex align-items-center justify-content-between gap-3" data-pg-theme="auto">
+                    <span><span class="pg-theme-swatch" style="background: linear-gradient(135deg, #001a4c 50%, #f4f6f9 50%); border-color: #8ba4be;"></span>Auto (System)</span>
+                    <i class="fas fa-check pg-theme-check" aria-hidden="true"></i>
+                  </button>
+                </li>
+              </ul>
+            </li>
             {% if user.is_staff %}
             <li class="nav-item"><a class="nav-link" href="{% url 'admin:index' %}">Admin</a></li>
             {% endif %}
@@ -282,6 +329,10 @@
   <script src="{% static 'js/vendor/bootstrap.bundle.min.js' %}"></script>
   <script src="{% static 'js/main.js' %}"></script>
   {% endcompress %}
+  {% if user.is_authenticated %}
+  {# In-page confirm/alert dialogs and toasts, instead of the browser's native popups. #}
+  <script src="{% static 'js/pg-notify.js' %}"></script>
+  {% endif %}
   {% block afterJQ %}{% endblock %}
 </body>
 

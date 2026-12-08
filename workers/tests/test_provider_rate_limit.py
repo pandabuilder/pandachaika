@@ -14,6 +14,7 @@ from core.base.utilities import (
 )
 from core.providers.panda.parsers import Parser
 from core.base.setup import Settings
+from viewer.tests.support import fake_response, mute_db_log_handler
 from workers.models import ProviderRateLimit
 
 
@@ -222,11 +223,7 @@ class ProviderBanEscalationTests(TestCase):
 
     @staticmethod
     def _response(text, content_type="text/html"):
-        response = MagicMock()
-        response.text = text
-        response.status_code = 200
-        response.headers = {"Content-Type": content_type}
-        return response
+        return fake_response(text, headers={"Content-Type": content_type})
 
     @patch("core.base.utilities.request_with_retries")
     @patch("time.sleep")
@@ -313,6 +310,10 @@ class ProviderBanEscalationTests(TestCase):
 
 
 class BannedTaskRequeueTests(TestCase):
+    def setUp(self):
+        # The provider crawl threads log the ban on their own connection, committed outside the test transaction.
+        mute_db_log_handler(self)
+
     def test_banned_task_is_delayed_and_keeps_its_attempts(self):
         from core.base.errors import ProviderBannedError
         from workers.models import TaskQueue

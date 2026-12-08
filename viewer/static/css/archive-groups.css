@@ -1,33 +1,33 @@
 /*
  * Archive Groups interface (explorer, detail, classic edit, and visual editor host),
- * built on top of dm-pages.css and matching archive_new / gallery_new / manage_archives.
+ * built on top of dm-pages.css and theme-tokens.css.
  */
 
 /* --- Type & visibility badges --- */
 .ag-badge-static {
-  background: rgba(54, 176, 249, 0.14);
-  color: #7dd3fc;
-  border: 1px solid rgba(54, 176, 249, 0.35);
+  background: var(--pg-badge-info-bg);
+  color: var(--pg-badge-info-color);
+  border: 1px solid var(--pg-badge-info-border);
 }
 .ag-badge-dynamic {
-  background: rgba(168, 85, 247, 0.16);
-  color: #d8b4fe;
-  border: 1px solid rgba(168, 85, 247, 0.45);
+  background: var(--pg-badge-purple-bg);
+  color: var(--pg-badge-purple-color);
+  border: 1px solid var(--pg-badge-purple-border);
 }
 .ag-badge-preset {
-  background: rgba(20, 184, 166, 0.16);
-  color: #5eead4;
-  border: 1px solid rgba(20, 184, 166, 0.4);
+  background: var(--pg-badge-teal-bg);
+  color: var(--pg-badge-teal-color);
+  border: 1px solid var(--pg-badge-teal-border);
 }
 .ag-badge-public {
-  background: rgba(40, 167, 69, 0.16);
-  color: #7ee787;
-  border: 1px solid rgba(40, 167, 69, 0.4);
+  background: var(--pg-badge-success-bg);
+  color: var(--pg-badge-success-color);
+  border: 1px solid var(--pg-badge-success-border);
 }
 .ag-badge-private {
-  background: rgba(255, 193, 7, 0.14);
-  color: #ffd666;
-  border: 1px solid rgba(255, 193, 7, 0.35);
+  background: var(--pg-badge-warning-bg);
+  color: var(--pg-badge-warning-color);
+  border: 1px solid var(--pg-badge-warning-border);
 }
 
 /* --- Group cards in /archive-groups/ explorer --- */
@@ -78,7 +78,7 @@
 .ag-card:hover {
   border-color: var(--pg-accent-blue);
   transform: translateY(-2px);
-  box-shadow: 0 6px 16px rgba(0, 10, 28, 0.55);
+  box-shadow: var(--pg-shadow-card-hover);
 }
 .ag-card-cover-wrap {
   position: relative;
@@ -100,10 +100,10 @@
   position: absolute;
   top: 0.35rem;
   left: 0.35rem;
-  background: rgba(0, 17, 34, 0.86);
-  color: var(--pg-text-primary);
+  background: var(--pg-bg-overlay);
+  color: var(--pg-text-on-active);
   border: 1px solid var(--pg-border);
-  border-radius: 4px;
+  border-radius: var(--pg-radius-sm);
   padding: 0.05rem 0.35rem;
   font-size: 0.7rem;
   font-weight: 600;
@@ -117,9 +117,10 @@
   gap: 0.25rem;
 }
 .ag-card-flag {
-  background: rgba(0, 17, 34, 0.86);
+  background: var(--pg-bg-overlay);
+  color: var(--pg-text-on-active);
   border: 1px solid var(--pg-border);
-  border-radius: 4px;
+  border-radius: var(--pg-radius-sm);
   padding: 0.08rem 0.3rem;
   font-size: 0.68rem;
   line-height: 1.1;
@@ -149,7 +150,7 @@
   color: var(--pg-accent-blue);
 }
 .ag-card-title.archive-incomplete {
-  color: #ffc107;
+  color: var(--pg-semantic-warning);
 }
 .ag-card-meta {
   font-size: 0.74rem;
@@ -204,13 +205,13 @@
 .ag-rule-panel {
   background: var(--pg-bg-inset);
   border: 1px solid var(--pg-border-subtle);
-  border-radius: 6px;
+  border-radius: var(--pg-radius-panel);
   padding: 0.85rem;
 }
 .ag-preview-box {
   background: var(--pg-bg-darkest);
   border: 1px solid var(--pg-border-subtle);
-  border-radius: 6px;
+  border-radius: var(--pg-radius-panel);
   padding: 0.75rem;
 }
 .ag-preview-thumbs {
@@ -292,4 +293,3 @@
   color: var(--pg-text-primary);
   overflow-wrap: anywhere;
 }
-

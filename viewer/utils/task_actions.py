@@ -17,6 +17,7 @@ import django.utils.timezone as django_tz
 
 from workers import client
 from workers.models import TaskQueue
+from workers.result_summary import summarize_task
 
 TASK_STATUS_TEMPLATE = "viewer/include/task_status.html"
 VALID_VARIANTS = ("button", "block")
@@ -53,6 +54,7 @@ TASK_LABELS: dict[str, tuple[str, str]] = {
     "update_provider_wanted_worker": ("Creating wanted galleries", "Wanted galleries created"),
     "send_email_worker": ("Sending emails", "Emails sent"),
     "database_prune": ("Pruning database", "Database pruned"),
+    "elasticsearch_maintenance": ("Updating index", "Index updated"),
     "web_match_worker": ("Web matching", "Web match done"),
 }
 
@@ -66,6 +68,14 @@ def task_labels(task_type: str, task: TaskQueue | None = None) -> tuple[str, str
             return ("Updating galleries", "Galleries updated")
         if "-umt" in task.args:
             return ("Updating thumbnails", "Thumbnails updated")
+    if task_type == "elasticsearch_maintenance" and task is not None and isinstance(task.options, dict):
+        verbs = {str(op).partition("_")[0] for op in task.options.get("es_operations") or []}
+        if verbs == {"recreate", "push"}:
+            return ("Rebuilding index", "Index rebuilt")
+        if verbs == {"recreate"}:
+            return ("Recreating index", "Index recreated")
+        if verbs == {"push"}:
+            return ("Pushing to index", "Index updated")
     for alias in aliases:
         if alias in TASK_LABELS:
             return TASK_LABELS[alias]
@@ -137,6 +147,9 @@ def task_status_context(task: TaskQueue | None, variant: str = "button") -> dict
         "status_url": status_url,
         "variant": resolved_variant,
     }
+    summary = summarize_task(task)
+    if summary is not None:
+        context["summary"] = summary
     if active:
         context["poll_delay_ms"] = poll_delay_ms(task)
         context["worker_running"] = client.is_worker_running()
@@ -222,16 +235,18 @@ def task_batch_status_summary(task_ids: list[int], user: Any) -> dict[str, Any]:
             counts[state] += 1
         if state in (TaskQueue.Status.PENDING, TaskQueue.Status.PROCESSING):
             active_delays.append(poll_delay_ms(task))
-        items.append(
-            {
-                "id": task.pk,
-                "task_type": task.task_type,
-                "status": state,
-                "label": running_label,
-                "done_label": done_label,
-                "error_message": task.error_message or "",
-            }
-        )
+        item = {
+            "id": task.pk,
+            "task_type": task.task_type,
+            "status": state,
+            "label": running_label,
+            "done_label": done_label,
+            "error_message": task.error_message or "",
+        }
+        summary = summarize_task(task)
+        if summary is not None:
+            item["summary"] = summary.as_dict()
+        items.append(item)
 
     active = (counts["pending"] + counts["processing"]) > 0
     done = counts["completed"] + counts["failed"] + counts["cancelled"] + counts["missing"]

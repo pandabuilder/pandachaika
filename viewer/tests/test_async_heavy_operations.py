@@ -10,7 +10,6 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
 from django.urls import reverse
 
-from core.base.setup import Settings
 from viewer.models import (
     Archive,
     ArchiveGroup,
@@ -24,25 +23,17 @@ from viewer.models import (
     GalleryMatch,
     GalleryMatchGroup,
     GalleryMatchGroupEntry,
-    Profile,
+    NotificationChannel,
+    NotificationDelivery,
     Provider,
     Tag,
     UserArchivePrefs,
     WantedGallery,
 )
+from viewer.tests.support import run_task
 from workers.models import TaskQueue
-from workers.runner import WorkerRunner
 
 User = get_user_model()
-
-
-def _run_task(task: TaskQueue) -> TaskQueue:
-    task.status = TaskQueue.Status.PROCESSING
-    task.save(update_fields=["status"])
-    runner = WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False)
-    runner.execute_job(task)
-    task.refresh_from_db()
-    return task
 
 
 class ReaderAndRemoteApiAsyncTests(TestCase):
@@ -53,21 +44,21 @@ class ReaderAndRemoteApiAsyncTests(TestCase):
             Permission.objects.get(codename="expand_archive"),
             Permission.objects.get(codename="use_remote_api"),
         )
+        cls.gallery = Gallery.objects.create(
+            gid="1001", token="abcdef1234", provider="panda", title="Parent Gallery"
+        )
+        cls.archive = Archive.objects.create(
+            title="Parent Archive",
+            gallery=cls.gallery,
+            extracted=False,
+            user=cls.user,
+            match_type="non-match",
+            zipped="parent.zip",
+        )
 
     def setUp(self):
         self.client = Client()
         self.client.force_login(self.user)
-        self.gallery = Gallery.objects.create(
-            gid="1001", token="abcdef1234", provider="panda", title="Parent Gallery"
-        )
-        self.archive = Archive.objects.create(
-            title="Parent Archive",
-            gallery=self.gallery,
-            extracted=False,
-            user=self.user,
-            match_type="non-match",
-            zipped="parent.zip",
-        )
 
     @patch.object(Archive, "extract")
     def test_extract_archive_queues_and_deduplicates(self, mock_extract):
@@ -171,7 +162,7 @@ class ReaderAndRemoteApiAsyncTests(TestCase):
             patch.object(Archive, "delete_files_but_archive"),
             patch("workers.runner.WebCrawler.start_crawling", autospec=True, side_effect=fake_crawl),
         ):
-            _run_task(task)
+            run_task(task)
 
         self.assertEqual(task.status, TaskQueue.Status.COMPLETED)
         self.assertEqual(call_order, ["delete_files", "crawl"])
@@ -224,8 +215,12 @@ class ReaderAndRemoteApiAsyncTests(TestCase):
 
 
 class CollaboratorBatchOperationsAsyncTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin = User.objects.create_superuser("batch_admin", "admin@example.com", "pw")
+
     def setUp(self):
-        self.admin = User.objects.create_superuser("batch_admin", "admin@example.com", "pw")
         self.client = Client()
         self.client.force_login(self.admin)
 
@@ -241,7 +236,7 @@ class CollaboratorBatchOperationsAsyncTests(TestCase):
         resp = self.client.post(url, {"unpublish_archives": "1", f"sel-{a1.pk}": str(a1.pk), "reason": "hide"})
         body = resp.json()
         self.assertEqual(len(body["task_ids"]), 1)
-        task = _run_task(TaskQueue.objects.get(pk=body["task_ids"][0]))
+        task = run_task(TaskQueue.objects.get(pk=body["task_ids"][0]))
         self.assertEqual(task.status, TaskQueue.Status.COMPLETED)
         a1.refresh_from_db()
         self.assertFalse(a1.public)
@@ -250,20 +245,20 @@ class CollaboratorBatchOperationsAsyncTests(TestCase):
         resp = self.client.post(
             url, {"add_to_group": "1", f"sel-{a1.pk}": str(a1.pk), "archive_group": str(group.pk)}
         )
-        task = _run_task(TaskQueue.objects.get(pk=resp.json()["task_ids"][0]))
+        task = run_task(TaskQueue.objects.get(pk=resp.json()["task_ids"][0]))
         self.assertEqual(task.status, TaskQueue.Status.COMPLETED)
         self.assertTrue(ArchiveGroupEntry.objects.filter(archive=a1, archive_group=group).exists())
 
         # 3. release_gallery
         resp = self.client.post(url, {"release_gallery": "1", f"sel-{a1.pk}": str(a1.pk)})
-        task = _run_task(TaskQueue.objects.get(pk=resp.json()["task_ids"][0]))
+        task = run_task(TaskQueue.objects.get(pk=resp.json()["task_ids"][0]))
         self.assertEqual(task.status, TaskQueue.Status.COMPLETED)
         a1.refresh_from_db()
         self.assertIsNone(a1.gallery)
 
         # 4. gallery_to_alternative
         resp = self.client.post(url, {"gallery_to_alternative": "1", f"sel-{a2.pk}": str(a2.pk)})
-        task = _run_task(TaskQueue.objects.get(pk=resp.json()["task_ids"][0]))
+        task = run_task(TaskQueue.objects.get(pk=resp.json()["task_ids"][0]))
         self.assertEqual(task.status, TaskQueue.Status.COMPLETED)
         a2.refresh_from_db()
         self.assertIsNone(a2.gallery)
@@ -278,7 +273,7 @@ class CollaboratorBatchOperationsAsyncTests(TestCase):
             task = TaskQueue.objects.get(pk=resp.json()["task_ids"][0])
             self.assertEqual(task.task_type, "reduce_worker")
             self.assertEqual(task.args, [a1.pk])
-            _run_task(task)
+            run_task(task)
             mock_reduce.assert_called_once()
 
         # 6. recalc_fileinfo
@@ -287,7 +282,7 @@ class CollaboratorBatchOperationsAsyncTests(TestCase):
             mock_recalc.assert_not_called()
             task = TaskQueue.objects.get(pk=resp.json()["task_ids"][0])
             self.assertEqual(task.task_type, "fileinfo_worker")
-            _run_task(task)
+            run_task(task)
             mock_recalc.assert_called_once()
             self.assertTrue(EventLog.objects.filter(action="RECALC_ARCHIVE").exists())
 
@@ -297,7 +292,7 @@ class CollaboratorBatchOperationsAsyncTests(TestCase):
             mock_similar.assert_not_called()
             task = TaskQueue.objects.get(pk=resp.json()["task_ids"][0])
             self.assertEqual(task.task_type, "mark_similar_worker")
-            _run_task(task)
+            run_task(task)
             mock_similar.assert_called_once()
 
         # 8. delete_archives (batch multi-PK delete_archive_worker)
@@ -309,7 +304,7 @@ class CollaboratorBatchOperationsAsyncTests(TestCase):
             task = TaskQueue.objects.get(pk=resp.json()["task_ids"][0])
             self.assertEqual(task.task_type, "delete_archive_worker")
             self.assertEqual(task.args, [a1.pk, a2.pk])
-            _run_task(task)
+            run_task(task)
             self.assertFalse(Archive.objects.filter(pk__in=[a1.pk, a2.pk]).exists())
 
     def test_unmatched_archives_auto_select_first_match_queues_task(self):
@@ -327,7 +322,7 @@ class CollaboratorBatchOperationsAsyncTests(TestCase):
 
         task = TaskQueue.objects.filter(task_type="archive_batch_worker").latest("pk")
         self.assertEqual(task.options["operation"], "auto_select_first_match")
-        _run_task(task)
+        run_task(task)
         archive.refresh_from_db()
         self.assertEqual(archive.gallery_id, gallery.pk)
 
@@ -347,26 +342,26 @@ class CollaboratorBatchOperationsAsyncTests(TestCase):
         self.client.post(url, {"private_galleries": "1", f"sel-{g1.pk}": str(g1.pk)})
         g1.refresh_from_db()
         self.assertTrue(g1.public)
-        _run_task(TaskQueue.objects.filter(task_type="gallery_batch_worker").latest("pk"))
+        run_task(TaskQueue.objects.filter(task_type="gallery_batch_worker").latest("pk"))
         g1.refresh_from_db()
         self.assertFalse(g1.public)
 
         # auto_select_first_match
         self.client.post(url, {"auto_select_first_match": "1", f"sel-{g2.pk}": str(g2.pk)})
-        _run_task(TaskQueue.objects.filter(task_type="gallery_batch_worker").latest("pk"))
+        run_task(TaskQueue.objects.filter(task_type="gallery_batch_worker").latest("pk"))
         self.assertTrue(group.galleries.filter(pk=g3.pk).exists())
         self.assertFalse(GalleryGroupPossibleMatches.objects.filter(gallery_match_group=group).exists())
 
         # delete_galleries (mark deleted)
         self.client.post(url, {"delete_galleries": "1", f"sel-{g1.pk}": str(g1.pk)})
-        _run_task(TaskQueue.objects.filter(task_type="gallery_batch_worker").latest("pk"))
+        run_task(TaskQueue.objects.filter(task_type="gallery_batch_worker").latest("pk"))
         g1.refresh_from_db()
         self.assertTrue(g1.is_deleted())
 
         # real_delete_galleries
         self.client.post(url, {"real_delete_galleries": "1", f"sel-{g1.pk}": str(g1.pk)})
         self.assertTrue(Gallery.objects.filter(pk=g1.pk).exists())
-        _run_task(TaskQueue.objects.filter(task_type="gallery_batch_worker").latest("pk"))
+        run_task(TaskQueue.objects.filter(task_type="gallery_batch_worker").latest("pk"))
         self.assertFalse(Gallery.objects.filter(pk=g1.pk).exists())
 
     def test_gallery_batch_worker_chunks_large_pk_lists_and_deduplicates(self):
@@ -383,15 +378,19 @@ class CollaboratorBatchOperationsAsyncTests(TestCase):
             user=self.admin,
         )
         with patch("workers.batch_tasks.BATCH_FETCH_CHUNK_SIZE", 2):
-            _run_task(task)
+            run_task(task)
         self.assertEqual(task.status, TaskQueue.Status.COMPLETED)
         self.assertEqual(task.result, {"operation": "publish", "processed": 5, "skipped": 0})
         self.assertEqual(Gallery.objects.filter(pk__in=[g.pk for g in galleries], public=True).count(), 5)
 
 
 class ExternalAndMaintenanceViewsAsyncTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin = User.objects.create_superuser("ext_admin", "ext_admin@example.com", "pw")
+
     def setUp(self):
-        self.admin = User.objects.create_superuser("ext_admin", "ext_admin@example.com", "pw")
         self.client = Client()
         self.client.force_login(self.admin)
 
@@ -420,17 +419,17 @@ class ExternalAndMaintenanceViewsAsyncTests(TestCase):
         self.assertEqual(task.options["wanted_providers"], ["panda"])
         self.assertEqual(task.options["categories"], ["Doujinshi"])
 
-        _run_task(task)
+        run_task(task)
         self.assertEqual(task.status, TaskQueue.Status.COMPLETED)
         self.assertTrue(WantedGallery.objects.filter(publisher="panda").exists())
         self.assertTrue(EventLog.objects.filter(action="CREATE_WANTED_GALLERY_FROM_COMMAND").exists())
 
-    def test_url_submit_enqueues_email_worker_instead_of_sending_synchronously(self):
-        Profile.objects.update_or_create(user=self.admin, defaults={"notify_new_submissions": True})
+    def test_url_submit_queues_a_notification_instead_of_sending_synchronously(self):
+        NotificationChannel.objects.create(user=self.admin, name="Email", kind="email", event_types=["submission.new"])
 
         with (
             patch.object(settings.CRAWLER_SETTINGS.urls, "enable_public_submit", True),
-            patch("workers.batch_tasks.send_mass_html_mail", return_value=1) as mock_mail,
+            patch("viewer.utils.functions.send_mass_html_mail", return_value=1) as mock_mail,
         ):
             resp = self.client.post(
                 reverse("viewer:url-submit"),
@@ -439,14 +438,13 @@ class ExternalAndMaintenanceViewsAsyncTests(TestCase):
             self.assertEqual(resp.status_code, 302)
             mock_mail.assert_not_called()
 
-            task = TaskQueue.objects.filter(task_type="send_email_worker").latest("pk")
-            self.assertEqual(len(task.options["messages"]), 1)
-            self.assertEqual(task.options["messages"][0][4], ["ext_admin@example.com"])
-
-            _run_task(task)
-            self.assertEqual(task.status, TaskQueue.Status.COMPLETED)
-            self.assertEqual(task.result, {"attempted": 1, "sent": 1})
-            mock_mail.assert_called_once()
+        delivery = NotificationDelivery.objects.get(event_type="submission.new")
+        self.assertEqual(delivery.status, NotificationDelivery.Status.PENDING)
+        self.assertEqual(delivery.context["submissions"][0]["reason"], "please add")
+        self.assertEqual(
+            delivery.context["submissions"][0]["urls"],
+            [{"url": "https://e-hentai.org/g/12345/abcdef1234/", "status": "new", "link": "", "reason": ""}],
+        )
 
     def test_wanted_gallery_internal_matching_tools_enqueue_tasks(self):
         wanted = WantedGallery.objects.create(title="Wanted Test", search_title="Special Title", should_search=True)
@@ -476,10 +474,10 @@ class ExternalAndMaintenanceViewsAsyncTests(TestCase):
         self.assertEqual(tasks[0].options["provider_filter"], "panda")
         self.assertEqual(tasks[1].options["mode"], "found_matches")
 
-        _run_task(tasks[0])
+        run_task(tasks[0])
         self.assertTrue(GalleryMatch.objects.filter(wanted_gallery=wanted, gallery=gallery).exists())
 
-        _run_task(tasks[1])
+        run_task(tasks[1])
         self.assertTrue(FoundGallery.objects.filter(wanted_gallery=wanted, gallery=gallery).exists())
 
     def test_reconcile_downloads_view_and_api_enqueue_and_record_result(self):
@@ -513,7 +511,7 @@ class ExternalAndMaintenanceViewsAsyncTests(TestCase):
             self.assertIn("already running", api_dup.json()["error"])
 
             # Execute worker task and verify result persisted
-            _run_task(task)
+            run_task(task)
             mock_reconcile.assert_called_once()
             self.assertEqual(task.status, TaskQueue.Status.COMPLETED)
             self.assertEqual(task.result, fake_stats)

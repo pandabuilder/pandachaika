@@ -72,6 +72,8 @@ For the full stack, you'll need at least 3 paths/mapped volumes:
 - `/media`: Holds the media files (zip files, images, uploads, etc.). 
 - `/static`: Holds the static files for the backend, to be served by the Reverse Proxy.
 
+See [Backup and Restore](BACKUP.md) for backing up the database, `/config` and `/media` (`scripts/backup.sh --compose-dir .`).
+
 These other paths are for the Nginx service (if used):
 
 - `/var/www/media/`: Map it to the same folder used in the pandachaika container for media files.

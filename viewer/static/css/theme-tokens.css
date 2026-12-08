@@ -1,0 +1,366 @@
+/*
+ * PandaGallery / Chaika — Design System Theme Tokens
+ *
+ * Central CSS custom property layer loaded by base.html (bundled via django-compressor).
+ * Default theme (:root) is Chaika Deep Navy. Future themes override these tokens via
+ * :root[data-theme='<name>'] or @media (prefers-color-scheme: ...) on :root[data-theme='auto'].
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* --- Typography --- */
+  --pg-font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --pg-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+
+  /* --- Surfaces --- */
+  --pg-bg-darkest: #001122;
+  --pg-bg-card: #001a4c;
+  --pg-bg-card-header: #002855;
+  --pg-bg-inset: #00234a;
+  --pg-bg-inset-hover: #002d60;
+  --pg-bg-input-focus: #00183a;
+  --pg-bg-hover: #0c3268;
+  --pg-bg-row-hover: #001f55;
+  --pg-bg-item-hover: #002450;
+  --pg-bg-btn-hover: #003a78;
+  --pg-bg-selected: #0a3a78;
+  --pg-bg-active: #1b5cad;
+  --pg-bg-actionbar: rgba(0, 26, 76, 0.97);
+  --pg-bg-overlay: rgba(0, 17, 34, 0.86);
+  --pg-bg-drop-overlay: rgba(0, 26, 76, 0.88);
+  --pg-bg-backdrop: rgba(0, 8, 20, 0.75);
+  --pg-bg-code-dark: #000a17;
+
+  /* --- Borders --- */
+  --pg-border: #17428b;
+  --pg-border-subtle: #123066;
+  --pg-border-custom-tag: #8a6d1a;
+  --pg-border-danger: #8b2c3c;
+
+  /* --- Text --- */
+  --pg-text-primary: #e6edf3;
+  --pg-text-secondary: #8ba4be;
+  --pg-text-dim: #5f7a96;
+  --pg-text-on-active: #ffffff;
+  --pg-text-on-accent: #00142c;
+
+  /* --- Accents & Semantic --- */
+  --pg-accent-blue: #36b0f9;
+  --pg-accent-blue-hover: #6cc6fb;
+  --pg-accent-subtitle: #7dd3fc;
+  --pg-accent-code: #90caf9;
+  --pg-accent-green: #28a745;
+  --pg-semantic-success: #4cd964;
+  --pg-semantic-warning: #ffc107;
+  --pg-semantic-danger: #f86c7d;
+  --pg-semantic-danger-strong: #ff4747;
+  --pg-semantic-danger-bg: #8b1a2b;
+  --pg-semantic-danger-checked: #b02a37;
+  --pg-semantic-warning-checked: #b8860b;
+  --pg-focus-ring: rgba(54, 176, 249, 0.2);
+  --pg-focus-ring-strong: rgba(54, 176, 249, 0.28);
+  --pg-flash-bg: rgba(54, 176, 249, 0.35);
+
+  /* --- Translucent semantic badges --- */
+  --pg-badge-info-bg: rgba(54, 176, 249, 0.14);
+  --pg-badge-info-color: #7dd3fc;
+  --pg-badge-info-border: rgba(54, 176, 249, 0.35);
+  --pg-badge-purple-bg: rgba(168, 85, 247, 0.16);
+  --pg-badge-purple-color: #d8b4fe;
+  --pg-badge-purple-border: rgba(168, 85, 247, 0.45);
+  --pg-badge-teal-bg: rgba(20, 184, 166, 0.16);
+  --pg-badge-teal-color: #5eead4;
+  --pg-badge-teal-border: rgba(20, 184, 166, 0.4);
+  --pg-badge-success-bg: rgba(40, 167, 69, 0.16);
+  --pg-badge-success-color: #7ee787;
+  --pg-badge-success-border: rgba(40, 167, 69, 0.4);
+  --pg-badge-warning-bg: rgba(255, 193, 7, 0.14);
+  --pg-badge-warning-color: #ffd666;
+  --pg-badge-warning-border: rgba(255, 193, 7, 0.35);
+  --pg-badge-danger-bg: rgba(220, 53, 69, 0.16);
+  --pg-badge-danger-color: #fca5a5;
+  --pg-badge-danger-border: rgba(220, 53, 69, 0.4);
+  --pg-badge-muted-bg: rgba(139, 164, 190, 0.14);
+  --pg-badge-muted-color: #8ba4be;
+  --pg-badge-muted-border: rgba(139, 164, 190, 0.35);
+
+  /* --- Elevation & Geometry --- */
+  --pg-shadow-card: 0 4px 12px rgba(0, 17, 34, 0.4);
+  --pg-shadow-card-hover: 0 6px 16px rgba(0, 10, 28, 0.55);
+  --pg-shadow-bar: 0 -4px 16px rgba(0, 10, 25, 0.6);
+  --pg-shadow-fab: 0 4px 16px rgba(0, 10, 25, 0.8);
+  --pg-radius-card: 8px;
+  --pg-radius-panel: 6px;
+  --pg-radius-sm: 4px;
+
+  /* --- Bootstrap 5 semantic variable bridge --- */
+  --bs-font-sans-serif: var(--pg-font-sans);
+  --bs-font-monospace: var(--pg-font-mono);
+  --bs-body-font-family: var(--pg-font-sans);
+  --bs-body-bg: var(--pg-bg-darkest);
+  --bs-body-color: var(--pg-text-primary);
+  --bs-secondary-color: var(--pg-text-secondary);
+  --bs-tertiary-bg: var(--pg-bg-inset);
+  --bs-emphasis-color: var(--pg-text-primary);
+  --bs-border-color: var(--pg-border);
+  --bs-link-color: var(--pg-accent-blue);
+  --bs-link-hover-color: var(--pg-accent-blue-hover);
+  --bs-code-color: var(--pg-accent-code);
+  --bs-card-bg: var(--pg-bg-card);
+  --bs-card-cap-bg: var(--pg-bg-card-header);
+  --bs-card-cap-color: var(--pg-text-primary);
+  --bs-card-border-color: var(--pg-border);
+  --bs-card-color: var(--pg-text-primary);
+  --bs-dropdown-bg: var(--pg-bg-card);
+  --bs-dropdown-color: var(--pg-text-primary);
+  --bs-dropdown-border-color: var(--pg-border);
+  --bs-dropdown-divider-bg: var(--pg-border-subtle);
+  --bs-dropdown-header-color: var(--pg-text-secondary);
+  --bs-dropdown-link-color: var(--pg-text-primary);
+  --bs-dropdown-link-hover-color: var(--pg-text-on-active);
+  --bs-dropdown-link-hover-bg: var(--pg-bg-hover);
+  --bs-dropdown-link-active-color: var(--pg-text-on-active);
+  --bs-dropdown-link-active-bg: var(--pg-bg-active);
+  --bs-modal-bg: var(--pg-bg-card);
+  --bs-modal-color: var(--pg-text-primary);
+  --bs-modal-border-color: var(--pg-border);
+  --bs-modal-header-border-color: var(--pg-border);
+  --bs-modal-footer-border-color: var(--pg-border);
+  --bs-popover-bg: var(--pg-bg-card);
+  --bs-popover-border-color: var(--pg-border);
+  --bs-popover-body-color: var(--pg-text-primary);
+  --bs-popover-header-bg: var(--pg-bg-card-header);
+  --bs-popover-header-color: var(--pg-text-primary);
+  --bs-list-group-bg: var(--pg-bg-card);
+  --bs-list-group-color: var(--pg-text-primary);
+  --bs-list-group-border-color: var(--pg-border-subtle);
+  --bs-list-group-hover-bg: var(--pg-bg-hover);
+  --bs-list-group-action-color: var(--pg-text-primary);
+  --bs-list-group-action-hover-color: var(--pg-text-primary);
+  --bs-list-group-action-hover-bg: var(--pg-bg-hover);
+}
+
+/*
+ * Neutral Charcoal + Violet Accent dark theme.
+ * Activate via <html data-theme="charcoal"> (selectable from the navbar theme menu).
+ */
+:root[data-theme='charcoal'] {
+  color-scheme: dark;
+
+  --pg-font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --pg-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+
+  --pg-bg-darkest: #111318;
+  --pg-bg-card: #1a1d24;
+  --pg-bg-card-header: #222630;
+  --pg-bg-inset: #1f232c;
+  --pg-bg-inset-hover: #272c38;
+  --pg-bg-input-focus: #161920;
+  --pg-bg-hover: #2a303d;
+  --pg-bg-row-hover: #20242e;
+  --pg-bg-item-hover: #232834;
+  --pg-bg-btn-hover: #2f3645;
+  --pg-bg-selected: #2d2647;
+  --pg-bg-active: #6d4aff;
+  --pg-bg-actionbar: rgba(26, 29, 36, 0.96);
+  --pg-bg-overlay: rgba(17, 19, 24, 0.88);
+  --pg-bg-drop-overlay: rgba(26, 29, 36, 0.9);
+  --pg-bg-backdrop: rgba(10, 12, 16, 0.78);
+  --pg-bg-code-dark: #0d0f14;
+
+  --pg-border: #343b4a;
+  --pg-border-subtle: #262b36;
+
+  --pg-text-primary: #e8eaef;
+  --pg-text-secondary: #9aa3b2;
+  --pg-text-dim: #667085;
+  --pg-text-on-active: #ffffff;
+  --pg-text-on-accent: #111318;
+
+  --pg-accent-blue: #a78bfa;
+  --pg-accent-blue-hover: #c4b5fd;
+  --pg-accent-subtitle: #c4b5fd;
+  --pg-accent-code: #d8b4fe;
+  --pg-focus-ring: rgba(167, 139, 250, 0.25);
+  --pg-focus-ring-strong: rgba(167, 139, 250, 0.35);
+  --pg-flash-bg: rgba(167, 139, 250, 0.28);
+
+  --pg-badge-info-bg: rgba(167, 139, 250, 0.14);
+  --pg-badge-info-color: #c4b5fd;
+  --pg-badge-info-border: rgba(167, 139, 250, 0.35);
+
+  --pg-shadow-card: 0 4px 12px rgba(0, 0, 0, 0.35);
+  --pg-shadow-card-hover: 0 6px 16px rgba(0, 0, 0, 0.45);
+  --pg-shadow-bar: 0 -4px 16px rgba(0, 0, 0, 0.5);
+  --pg-shadow-fab: 0 4px 16px rgba(0, 0, 0, 0.65);
+}
+
+/*
+ * Light theme token override.
+ * Activate via <html data-theme="light">, or set <html data-theme="auto"> to follow OS preference.
+ */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --pg-bg-darkest: #f4f6f9;
+  --pg-bg-card: #ffffff;
+  --pg-bg-card-header: #eef2f7;
+  --pg-bg-inset: #f8fafc;
+  --pg-bg-inset-hover: #e8eef6;
+  --pg-bg-input-focus: #ffffff;
+  --pg-bg-hover: #e6effa;
+  --pg-bg-row-hover: #f1f5fb;
+  --pg-bg-item-hover: #eff4fb;
+  --pg-bg-btn-hover: #dce8f8;
+  --pg-bg-selected: #dbeafe;
+  --pg-bg-active: #1d64c8;
+  --pg-bg-actionbar: rgba(255, 255, 255, 0.96);
+  --pg-bg-overlay: rgba(15, 23, 42, 0.78);
+  --pg-bg-drop-overlay: rgba(238, 244, 255, 0.92);
+  --pg-bg-backdrop: rgba(15, 23, 42, 0.45);
+  --pg-bg-code-dark: #f1f5f9;
+
+  --pg-border: #cbd5e1;
+  --pg-border-subtle: #e2e8f0;
+  --pg-border-custom-tag: #ca8a04;
+  --pg-border-danger: #dc2626;
+
+  --pg-text-primary: #0f172a;
+  --pg-text-secondary: #475569;
+  --pg-text-dim: #64748b;
+  --pg-text-on-active: #ffffff;
+  --pg-text-on-accent: #ffffff;
+
+  --pg-accent-blue: #0284c7;
+  --pg-accent-blue-hover: #0369a1;
+  --pg-accent-subtitle: #0369a1;
+  --pg-accent-code: #0f4c81;
+  --pg-accent-green: #16a34a;
+  --pg-semantic-success: #15803d;
+  --pg-semantic-warning: #b45309;
+  --pg-semantic-danger: #dc2626;
+  --pg-semantic-danger-strong: #dc2626;
+  --pg-semantic-danger-bg: #dc2626;
+  --pg-semantic-danger-checked: #dc2626;
+  --pg-semantic-warning-checked: #d97706;
+  --pg-focus-ring: rgba(2, 132, 199, 0.22);
+  --pg-focus-ring-strong: rgba(2, 132, 199, 0.3);
+  --pg-flash-bg: rgba(2, 132, 199, 0.18);
+
+  --pg-badge-info-bg: rgba(2, 132, 199, 0.1);
+  --pg-badge-info-color: #0369a1;
+  --pg-badge-info-border: rgba(2, 132, 199, 0.3);
+  --pg-badge-purple-bg: rgba(126, 34, 206, 0.1);
+  --pg-badge-purple-color: #7e22ce;
+  --pg-badge-purple-border: rgba(126, 34, 206, 0.3);
+  --pg-badge-teal-bg: rgba(15, 118, 110, 0.1);
+  --pg-badge-teal-color: #0f766e;
+  --pg-badge-teal-border: rgba(15, 118, 110, 0.3);
+  --pg-badge-success-bg: rgba(22, 163, 74, 0.1);
+  --pg-badge-success-color: #15803d;
+  --pg-badge-success-border: rgba(22, 163, 74, 0.3);
+  --pg-badge-warning-bg: rgba(217, 119, 6, 0.1);
+  --pg-badge-warning-color: #b45309;
+  --pg-badge-warning-border: rgba(217, 119, 6, 0.3);
+  --pg-badge-danger-bg: rgba(220, 38, 38, 0.1);
+  --pg-badge-danger-color: #b91c1c;
+  --pg-badge-danger-border: rgba(220, 38, 38, 0.3);
+  --pg-badge-muted-bg: rgba(100, 116, 139, 0.1);
+  --pg-badge-muted-color: #475569;
+  --pg-badge-muted-border: rgba(100, 116, 139, 0.3);
+
+  --pg-shadow-card: 0 2px 8px rgba(15, 23, 42, 0.08);
+  --pg-shadow-card-hover: 0 6px 16px rgba(15, 23, 42, 0.12);
+  --pg-shadow-bar: 0 -4px 16px rgba(15, 23, 42, 0.12);
+  --pg-shadow-fab: 0 4px 16px rgba(15, 23, 42, 0.2);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme='auto'] {
+    color-scheme: light;
+
+    --pg-bg-darkest: #f4f6f9;
+    --pg-bg-card: #ffffff;
+    --pg-bg-card-header: #eef2f7;
+    --pg-bg-inset: #f8fafc;
+    --pg-bg-inset-hover: #e8eef6;
+    --pg-bg-input-focus: #ffffff;
+    --pg-bg-hover: #e6effa;
+    --pg-bg-row-hover: #f1f5fb;
+    --pg-bg-item-hover: #eff4fb;
+    --pg-bg-btn-hover: #dce8f8;
+    --pg-bg-selected: #dbeafe;
+    --pg-bg-active: #1d64c8;
+    --pg-bg-actionbar: rgba(255, 255, 255, 0.96);
+    --pg-bg-overlay: rgba(15, 23, 42, 0.78);
+    --pg-bg-drop-overlay: rgba(238, 244, 255, 0.92);
+    --pg-bg-backdrop: rgba(15, 23, 42, 0.45);
+    --pg-bg-code-dark: #f1f5f9;
+
+    --pg-border: #cbd5e1;
+    --pg-border-subtle: #e2e8f0;
+    --pg-border-custom-tag: #ca8a04;
+    --pg-border-danger: #dc2626;
+
+    --pg-text-primary: #0f172a;
+    --pg-text-secondary: #475569;
+    --pg-text-dim: #64748b;
+    --pg-text-on-active: #ffffff;
+    --pg-text-on-accent: #ffffff;
+
+    --pg-accent-blue: #0284c7;
+    --pg-accent-blue-hover: #0369a1;
+    --pg-accent-subtitle: #0369a1;
+    --pg-accent-code: #0f4c81;
+    --pg-accent-green: #16a34a;
+    --pg-semantic-success: #15803d;
+    --pg-semantic-warning: #b45309;
+    --pg-semantic-danger: #dc2626;
+    --pg-semantic-danger-strong: #dc2626;
+    --pg-semantic-danger-bg: #dc2626;
+    --pg-semantic-danger-checked: #dc2626;
+    --pg-semantic-warning-checked: #d97706;
+    --pg-focus-ring: rgba(2, 132, 199, 0.22);
+    --pg-focus-ring-strong: rgba(2, 132, 199, 0.3);
+    --pg-flash-bg: rgba(2, 132, 199, 0.18);
+
+    --pg-badge-info-bg: rgba(2, 132, 199, 0.1);
+    --pg-badge-info-color: #0369a1;
+    --pg-badge-info-border: rgba(2, 132, 199, 0.3);
+    --pg-badge-purple-bg: rgba(126, 34, 206, 0.1);
+    --pg-badge-purple-color: #7e22ce;
+    --pg-badge-purple-border: rgba(126, 34, 206, 0.3);
+    --pg-badge-teal-bg: rgba(15, 118, 110, 0.1);
+    --pg-badge-teal-color: #0f766e;
+    --pg-badge-teal-border: rgba(15, 118, 110, 0.3);
+    --pg-badge-success-bg: rgba(22, 163, 74, 0.1);
+    --pg-badge-success-color: #15803d;
+    --pg-badge-success-border: rgba(22, 163, 74, 0.3);
+    --pg-badge-warning-bg: rgba(217, 119, 6, 0.1);
+    --pg-badge-warning-color: #b45309;
+    --pg-badge-warning-border: rgba(217, 119, 6, 0.3);
+    --pg-badge-danger-bg: rgba(220, 38, 38, 0.1);
+    --pg-badge-danger-color: #b91c1c;
+    --pg-badge-danger-border: rgba(220, 38, 38, 0.3);
+    --pg-badge-muted-bg: rgba(100, 116, 139, 0.1);
+    --pg-badge-muted-color: #475569;
+    --pg-badge-muted-border: rgba(100, 116, 139, 0.3);
+
+    --pg-shadow-card: 0 2px 8px rgba(15, 23, 42, 0.08);
+    --pg-shadow-card-hover: 0 6px 16px rgba(15, 23, 42, 0.12);
+    --pg-shadow-bar: 0 -4px 16px rgba(15, 23, 42, 0.12);
+    --pg-shadow-fab: 0 4px 16px rgba(15, 23, 42, 0.2);
+  }
+}
+
+/* Under light theme, close buttons inside .dm-modal shouldn't stay inverted white */
+:root[data-theme='light'] .dm-modal .btn-close-white {
+  filter: none;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme='auto'] .dm-modal .btn-close-white {
+    filter: none;
+  }
+}

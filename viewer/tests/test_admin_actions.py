@@ -18,14 +18,18 @@ class MockSuperUser:
         return True
 
 class AdminActionsTestCase(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.gallery = WantedGallery.objects.create(title="Test Gallery")
+        cls.user = User.objects.create_superuser('admin', 'admin@test.com', 'password')
+
     def setUp(self):
         self.site = AdminSite()
         self.admin = WantedGalleryAdmin(WantedGallery, self.site)
         self.factory = RequestFactory()
-        self.gallery = WantedGallery.objects.create(title="Test Gallery")
         # Use filter() to get a QuerySet
         self.queryset = WantedGallery.objects.filter(id=self.gallery.id)
-        self.user = User.objects.create_superuser('admin', 'admin@test.com', 'password')
 
     def test_add_wanted_categories(self):
         request = self.factory.post("/", {"extra_field": "Cat1, Cat2"})

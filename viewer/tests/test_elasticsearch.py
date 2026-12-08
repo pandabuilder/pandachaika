@@ -33,18 +33,23 @@ def es_match_available() -> bool:
 
 @unittest.skipUnless(es_match_available(), "Elasticsearch match service is not available")
 class WantedGalleryElasticSearchTest(TestCase):
-    def setUp(self):
+    test_gallery1: Gallery
+    test_gallery4: Gallery
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
         # Tags
         english_tag = Tag.objects.create(scope="language", name="english")
         artist_tag = Tag.objects.create(scope="artist", name="suzunomoku")
         artist2_tag = Tag.objects.create(scope="artist", name="mitsuya")
 
         # Galleries
-        self.test_gallery1 = Gallery.objects.create(title="sample non public gallery 1", gid="344", provider="panda")
-        self.test_gallery2 = Gallery.objects.create(title="sample non public gallery 2", gid="342", provider="test")
+        cls.test_gallery1 = Gallery.objects.create(title="sample non public gallery 1", gid="344", provider="panda")
+        cls.test_gallery2 = Gallery.objects.create(title="sample non public gallery 2", gid="342", provider="test")
 
         # WantedGalleries
-        self.test_wanted_gallery1 = WantedGallery.objects.create(
+        cls.test_wanted_gallery1 = WantedGallery.objects.create(
             title="test wanted gallery",
             book_type="Manga",
             publisher="wanimagazine",
@@ -55,7 +60,7 @@ class WantedGalleryElasticSearchTest(TestCase):
             match_expression='tags.full:"artist:suzunomoku"'
         )
 
-        self.test_wanted_gallery3 = WantedGallery.objects.create(
+        cls.test_wanted_gallery3 = WantedGallery.objects.create(
             title="test wanted gallery 3",
             publisher="wanimagazine",
             reason="wanimagazine",
@@ -66,10 +71,10 @@ class WantedGalleryElasticSearchTest(TestCase):
             match_expression='provider:panda AND tags.full:"artist:suzunomoku"'
         )
 
-        self.test_gallery4 = Gallery.objects.create(
+        cls.test_gallery4 = Gallery.objects.create(
             title="New Release 4", gid="34665", provider="panda", category="Manga", token="4324239"
         )
-        self.test_gallery4.tags.set([english_tag, artist_tag, artist2_tag])
+        cls.test_gallery4.tags.set([english_tag, artist_tag, artist2_tag])
 
     def test_match_gallery(self) -> None:
         settings = Settings(load_from_disk=True)
@@ -245,20 +250,34 @@ class ElasticSearchTimeoutInheritanceTest(SimpleTestCase):
 
         push_mod = import_module("viewer.management.commands.push-to-index")
         fake_gallery = MagicMock()
+        fake_gallery.pk = 1
         fake_gallery.es_repr.return_value = {"_id": "1", "title": "ES Bulk Gallery"}
         fake_gallery._meta.es_index_name = "viewer_gallery"
 
-        mock_qs = MagicMock()
-        mock_qs.select_related.return_value = mock_qs
-        mock_qs.prefetch_related.return_value = mock_qs
-        mock_qs.order_by.return_value = [fake_gallery]
+        class FakeQuerySet:
+            """Just what the keyset pagination of push_model uses."""
+
+            def __init__(self, items: list) -> None:
+                self.items = items
+
+            def count(self) -> int:
+                return len(self.items)
+
+            def filter(self, pk__lt: int) -> "FakeQuerySet":
+                return FakeQuerySet([item for item in self.items if item.pk < pk__lt])
+
+            def __getitem__(self, key: slice) -> list:
+                return self.items[key]
+
         mock_client = MagicMock()
 
         with (
             override_settings(ES_ONLY_INDEX_PUBLIC=False),
             patch("elasticsearch.Elasticsearch", return_value=mock_client),
-            patch("elasticsearch.helpers.bulk") as mock_bulk,
-            patch.object(Gallery.objects, "all", return_value=mock_qs),
+            patch("elasticsearch.helpers.bulk", return_value=(1, 0)) as mock_bulk,
+            patch.object(
+                ElasticsearchIndexService, "get_queryset_for_indexing", return_value=FakeQuerySet([fake_gallery])
+            ),
         ):
             cmd = push_mod.Command()
             cmd.push_db_to_index_model(Gallery, bulk_size=0)

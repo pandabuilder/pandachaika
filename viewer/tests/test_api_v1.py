@@ -45,29 +45,31 @@ class ApiV1TestBase(TestCase):
 
 
 class TaskStatusTests(ApiV1TestBase):
-    def setUp(self) -> None:
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
         now = timezone.now()
-        self.done = TaskQueue.objects.create(
+        cls.done = TaskQueue.objects.create(
             task_type="delete_archive_worker",
             args=[12],
             options={"delete_archive": True, "delete_file": True, "secret_setting": "x"},
-            user=self.owner,
+            user=cls.owner,
             status=TaskQueue.Status.COMPLETED,
             created_at=now - timedelta(minutes=2),
             started_at=now - timedelta(minutes=1),
             finished_at=now,
         )
-        self.failed = TaskQueue.objects.create(
+        cls.failed = TaskQueue.objects.create(
             task_type="web_crawler",
             args=["https://example.com/g/1", "--ignore-global-filters"],
             options={"crawl_batch_stats": {"providers": {"panda": {"db_total": 1}}}},
-            user=self.owner,
+            user=cls.owner,
             status=TaskQueue.Status.FAILED,
             error_message="boom",
             finished_at=now,
         )
-        self.pending = TaskQueue.objects.create(task_type="web_crawler", args=["https://example.com/g/2"], user=self.owner)
-        self.foreign = TaskQueue.objects.create(task_type="web_crawler", args=["https://example.com/g/3"], user=self.other)
+        cls.pending = TaskQueue.objects.create(task_type="web_crawler", args=["https://example.com/g/2"], user=cls.owner)
+        cls.foreign = TaskQueue.objects.create(task_type="web_crawler", args=["https://example.com/g/3"], user=cls.other)
 
     def test_owner_sees_task_with_timestamps_and_result(self):
         response = self.client_for(self.owner).get(V1, {"task": self.done.pk})
@@ -89,6 +91,12 @@ class TaskStatusTests(ApiV1TestBase):
         self.done.save(update_fields=["result"])
         data = self.client_for(self.owner).get(V1, {"task": self.done.pk}).json()
         self.assertEqual(data["result"]["details"], {"total_deleted": 3})
+
+    def test_result_includes_a_one_line_summary(self):
+        self.done.result = {"deleted": 3}
+        self.done.save(update_fields=["result"])
+        data = self.client_for(self.owner).get(V1, {"task": self.done.pk}).json()
+        self.assertEqual(data["result"]["summary"], {"text": "3 archives deleted", "level": "ok"})
 
     def test_batch_has_the_same_keys_as_the_task_batch_status_endpoint(self):
         ids = [self.done.pk, self.pending.pk, 999999]
@@ -697,3 +705,288 @@ class ApiTagFilterAndTimeoutTests(TestCase):
             response = Client().get(V1, {"gsp": ""})
         self.assertEqual(response.status_code, 504)
         self.assertEqual(response.json()["error"]["code"], "query_timeout")
+
+
+class ApiCsrfEnforcementTests(ApiV1TestBase):
+    """Session-authenticated unsafe API requests enforce CSRF; bearer tokens skip CSRF."""
+
+    archive: Archive
+    gallery: Gallery
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        super().setUpTestData()
+        for codename in (
+            "expand_archive",
+            "delete_archive",
+            "mark_delete_gallery",
+            "use_remote_api",
+        ):
+            cls.owner.user_permissions.add(Permission.objects.get(codename=codename))
+        cls.gallery = Gallery.objects.create(gid="91001", provider="panda", title="CSRF Gallery")
+        cls.archive = Archive.objects.create(title="CSRF Archive", user=cls.owner, gallery=cls.gallery, extracted=False)
+
+    def _session_csrf_client(self, user: User | None = None) -> tuple[Client, str]:
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(user or self.owner)
+        # Obtain a valid CSRF cookie via /api/v1/docs/ (which ensures the CSRF cookie).
+        docs_resp = client.get(reverse("viewer:api-v1-docs"))
+        self.assertEqual(docs_resp.status_code, 200)
+        csrf_token = client.cookies["csrftoken"].value
+        return client, csrf_token
+
+    def test_session_unsafe_methods_rejected_without_csrf_across_all_surfaces(self):
+        client, _ = self._session_csrf_client()
+
+        # /api/v1/ POST, PUT, DELETE
+        resp_post = client.post(f"{V1}?extract-archive={self.archive.pk}", data="{}", content_type="application/json")
+        self.assertEqual(resp_post.status_code, 403)
+        self.assertEqual(resp_post.json()["error"]["code"], "csrf_failed")
+
+        resp_put = client.put(
+            f"{V1}?gallery={self.gallery.pk}",
+            data=json.dumps({"status": "deleted"}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp_put.status_code, 403)
+        self.assertEqual(resp_put.json()["error"]["code"], "csrf_failed")
+
+        resp_del = client.delete(f"{V1}?archive={self.archive.pk}")
+        self.assertEqual(resp_del.status_code, 403)
+        self.assertEqual(resp_del.json()["error"]["code"], "csrf_failed")
+
+        # Legacy /api/ and /jsearch/ keep the result key alongside the error envelope
+        for path in ("/api/", "/jsearch/"):
+            resp_legacy = client.post(
+                f"{path}?extract-archive={self.archive.pk}", data="{}", content_type="application/json"
+            )
+            self.assertEqual(resp_legacy.status_code, 403, path)
+            body = resp_legacy.json()
+            self.assertEqual(body["error"]["code"], "csrf_failed")
+            self.assertIn("CSRF Failed", body["result"])
+
+        # /api/v1/remote/
+        resp_remote = client.post(
+            "/api/v1/remote/",
+            data=json.dumps({"operation": "unknown", "args": {}}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp_remote.status_code, 403)
+        self.assertEqual(resp_remote.json()["error"]["code"], "csrf_failed")
+
+        # Legacy /admin-api/ and /jsonapi/ keep message + Deprecation header
+        for path in ("/admin-api/", "/jsonapi/"):
+            resp_legacy_remote = client.post(
+                path,
+                data=json.dumps({"operation": "unknown", "args": {}}),
+                content_type="application/json",
+            )
+            self.assertEqual(resp_legacy_remote.status_code, 403, path)
+            self.assertEqual(resp_legacy_remote["Deprecation"], "true")
+            body = resp_legacy_remote.json()
+            self.assertEqual(body["error"]["code"], "csrf_failed")
+            self.assertIn("CSRF Failed", body["message"])
+
+        # Legacy /r-api/ POST and DELETE keep result/message + Deprecation header
+        resp_rapi_post = client.post(f"/r-api/archive/{self.archive.pk}/extract_archive/")
+        self.assertEqual(resp_rapi_post.status_code, 403)
+        self.assertEqual(resp_rapi_post["Deprecation"], "true")
+        self.assertEqual(resp_rapi_post.json()["error"]["code"], "csrf_failed")
+        self.assertEqual(resp_rapi_post.json()["result"], "error")
+
+        resp_rapi_del = client.delete(f"/r-api/archive/{self.archive.pk}/reduce_archive/")
+        self.assertEqual(resp_rapi_del.status_code, 403)
+        self.assertEqual(resp_rapi_del.json()["error"]["code"], "csrf_failed")
+
+        # /api-logout/ rejects session logout without CSRF and keeps the session active
+        resp_logout = client.post(reverse("viewer:api-logout"))
+        self.assertEqual(resp_logout.status_code, 403)
+        self.assertFalse(resp_logout.json()["success"])
+        self.assertEqual(resp_logout.json()["error"]["code"], "csrf_failed")
+        self.assertEqual(client.get(V1, {"me": ""}).status_code, 200)
+
+    def test_session_unsafe_methods_succeed_with_valid_csrf_header(self):
+        client, csrf_token = self._session_csrf_client()
+        headers = {"HTTP_X_CSRFTOKEN": csrf_token}
+
+        resp_v1 = client.post(
+            f"{V1}?extract-archive={self.archive.pk}",
+            data="{}",
+            content_type="application/json",
+            **headers,
+        )
+        self.assertEqual(resp_v1.status_code, 200)
+
+        resp_put = client.put(
+            f"{V1}?gallery={self.gallery.pk}",
+            data=json.dumps({"status": "deleted"}),
+            content_type="application/json",
+            **headers,
+        )
+        self.assertEqual(resp_put.status_code, 200)
+
+        resp_legacy = client.post(
+            f"/api/?extract-archive={self.archive.pk}",
+            data="{}",
+            content_type="application/json",
+            **headers,
+        )
+        self.assertEqual(resp_legacy.status_code, 200)
+
+        resp_remote = client.post(
+            "/api/v1/remote/",
+            data=json.dumps({"operation": "unknown", "args": {}}),
+            content_type="application/json",
+            **headers,
+        )
+        # Passed CSRF and reached remote dispatch (unknown operation -> 400, not 403)
+        self.assertEqual(resp_remote.status_code, 400)
+
+        resp_admin_api = client.post(
+            "/admin-api/",
+            data=json.dumps({"operation": "unknown", "args": {}}),
+            content_type="application/json",
+            **headers,
+        )
+        self.assertEqual(resp_admin_api.status_code, 400)
+
+        resp_rapi = client.post(f"/r-api/archive/{self.archive.pk}/extract_archive/", **headers)
+        self.assertEqual(resp_rapi.status_code, 200)
+
+        resp_logout = client.post(reverse("viewer:api-logout"), **headers)
+        self.assertEqual(resp_logout.status_code, 200)
+        self.assertTrue(resp_logout.json()["success"])
+        self.assertEqual(client.get(V1, {"me": ""}).status_code, 401)
+
+    def test_session_bad_csrf_token_or_origin_is_rejected(self):
+        client, csrf_token = self._session_csrf_client()
+
+        bad_token = client.post(
+            f"{V1}?extract-archive={self.archive.pk}",
+            data="{}",
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN="invalid-token",
+        )
+        self.assertEqual(bad_token.status_code, 403)
+        self.assertEqual(bad_token.json()["error"]["code"], "csrf_failed")
+
+        bad_origin = client.post(
+            f"{V1}?extract-archive={self.archive.pk}",
+            data="{}",
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_token,
+            HTTP_ORIGIN="https://evil.example",
+        )
+        self.assertEqual(bad_origin.status_code, 403)
+        self.assertEqual(bad_origin.json()["error"]["code"], "csrf_failed")
+
+    def test_session_safe_methods_succeed_without_csrf_token(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.owner)
+
+        self.assertEqual(client.get(V1, {"me": ""}).status_code, 200)
+        self.assertEqual(client.get("/api/", {"me": ""}).status_code, 200)
+        self.assertEqual(client.get("/api/v1/remote/", {"gc": ""}).status_code, 200)
+        self.assertEqual(client.get("/r-api/me/").status_code, 200)
+
+    def test_bearer_token_skips_csrf_across_all_surfaces(self):
+        _, all_secret = UserLongLivedToken.create_for_user(self.owner, "csrf-all", scopes=["read", "write", "remote"])
+        client = Client(enforce_csrf_checks=True)
+
+        resp_v1 = client.post(
+            f"{V1}?extract-archive={self.archive.pk}",
+            data="{}",
+            content_type="application/json",
+            **bearer(all_secret),
+        )
+        self.assertEqual(resp_v1.status_code, 200)
+
+        resp_put = client.put(
+            f"{V1}?gallery={self.gallery.pk}",
+            data=json.dumps({"status": "deleted"}),
+            content_type="application/json",
+            **bearer(all_secret),
+        )
+        self.assertEqual(resp_put.status_code, 200)
+
+        resp_legacy = client.post(
+            f"/api/?extract-archive={self.archive.pk}",
+            data="{}",
+            content_type="application/json",
+            **bearer(all_secret),
+        )
+        self.assertEqual(resp_legacy.status_code, 200)
+
+        resp_remote = client.post(
+            "/api/v1/remote/",
+            data=json.dumps({"operation": "unknown", "args": {}}),
+            content_type="application/json",
+            **bearer(all_secret),
+        )
+        self.assertEqual(resp_remote.status_code, 400)
+
+        resp_admin_api = client.post(
+            "/admin-api/",
+            data=json.dumps({"operation": "unknown", "args": {}}),
+            content_type="application/json",
+            **bearer(all_secret),
+        )
+        self.assertEqual(resp_admin_api.status_code, 400)
+
+        resp_rapi = client.post(f"/r-api/archive/{self.archive.pk}/extract_archive/", **bearer(all_secret))
+        self.assertEqual(resp_rapi.status_code, 200)
+
+    def test_session_plus_valid_bearer_token_skips_csrf(self):
+        """Userscripts / Swagger UI with both a session cookie and a valid Bearer token authenticate via token."""
+        _, remote_secret = UserLongLivedToken.create_for_user(self.owner, "csrf-both", scopes=["write", "remote"])
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.owner)
+
+        resp = client.post(
+            "/api/v1/remote/",
+            data=json.dumps({"operation": "unknown", "args": {}}),
+            content_type="application/json",
+            **bearer(remote_secret),
+        )
+        # Reached remote dispatch (400 unknown op), not blocked by CSRF.
+        self.assertEqual(resp.status_code, 400)
+
+    def test_session_plus_invalid_or_under_scoped_bearer_does_not_bypass_csrf(self):
+        _, read_secret = UserLongLivedToken.create_for_user(self.owner, "csrf-read", scopes=["read"])
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.owner)
+
+        # Invalid bearer on /api/v1/ returns 401 invalid_token (never silently uses session)
+        resp_bad = client.post(
+            f"{V1}?extract-archive={self.archive.pk}",
+            data="{}",
+            content_type="application/json",
+            **bearer("not-a-real-token"),
+        )
+        self.assertEqual(resp_bad.status_code, 401)
+        self.assertEqual(resp_bad.json()["error"]["code"], "invalid_token")
+
+        # Under-scoped bearer on /api/v1/ returns 403 insufficient_scope (never silently uses session)
+        resp_scope = client.post(
+            f"{V1}?extract-archive={self.archive.pk}",
+            data="{}",
+            content_type="application/json",
+            **bearer(read_secret),
+        )
+        self.assertEqual(resp_scope.status_code, 403)
+        self.assertEqual(resp_scope.json()["error"]["code"], "insufficient_scope")
+
+        # Invalid bearer on legacy /api/ treats caller as anonymous (401), never bypasses CSRF via session
+        resp_legacy = client.post(
+            f"/api/?extract-archive={self.archive.pk}",
+            data="{}",
+            content_type="application/json",
+            **bearer("not-a-real-token"),
+        )
+        self.assertEqual(resp_legacy.status_code, 401)
+
+    def test_anonymous_unsafe_request_returns_401_not_csrf_403(self):
+        client = Client(enforce_csrf_checks=True)
+        resp = client.post(f"{V1}?extract-archive={self.archive.pk}", data="{}", content_type="application/json")
+        self.assertEqual(resp.status_code, 401)
+        self.assertEqual(resp.json()["error"]["code"], "not_authenticated")

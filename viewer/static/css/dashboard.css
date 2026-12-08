@@ -1,20 +1,13 @@
 /*
- * Base structure
- */
-
-/*
- * Global add-ons
+ * Sidebar dashboard layout for legacy Elasticsearch search views,
+ * styled via theme-tokens.css (--pg-* tokens).
  */
 
 .sub-header {
   padding-bottom: 10px;
-  border-bottom: 1px solid #eeeeee;
+  border-bottom: 1px solid var(--pg-border);
 }
 
-/*
- * Top navigation
- * Hide default border to remove 1px line.
- */
 .navbar-fixed-top {
   border: 0;
 }
@@ -23,11 +16,7 @@
   width: 70% !important;
 }
 
-/*
- * Sidebar
- */
-
-/* Hide for mobile, show later */
+/* Sidebar */
 .sidebar {
   display: none;
 }
@@ -42,25 +31,25 @@
        quick-search autocomplete render over the sidebar, not under it. */
     z-index: 990;
     display: block;
-    padding: 20px;
+    padding: 16px;
     overflow-x: hidden;
-    overflow-y: auto; /* Scrollable contents if viewport is shorter than content. */
-    background-color: #f5f5f5;
-    border-right: 1px solid #eeeeee;
+    overflow-y: auto;
+    background-color: var(--pg-bg-card);
+    border-right: 1px solid var(--pg-border);
+    color: var(--pg-text-primary);
   }
 }
 
-/* Sidebar navigation */
 .nav-sidebar {
-  margin-right: -21px; /* 20px padding + 1px border */
-  margin-bottom: 20px;
-  margin-left: -20px;
+  margin-right: -17px;
+  margin-bottom: 16px;
+  margin-left: -16px;
 }
 
 .nav-sidebar > li > a,
 .nav-sidebar > li > button.es-facet-btn {
-  padding-right: 20px;
-  padding-left: 20px;
+  padding: 0.35rem 1rem;
+  color: var(--pg-text-primary);
 }
 
 .nav-sidebar > li > button.es-facet-btn {
@@ -72,17 +61,20 @@
   cursor: pointer;
 }
 
+.nav-sidebar > li > a:hover,
+.nav-sidebar > li > button.es-facet-btn:hover {
+  background-color: var(--pg-bg-hover);
+  color: var(--pg-text-on-active);
+}
+
 .nav-sidebar > .nav-item > a.active,
 .nav-sidebar > .nav-item > a.active:hover,
 .nav-sidebar > .nav-item > a.active:focus {
-  color: #ffffff;
-  background-color: #428bca;
+  color: var(--pg-text-on-active);
+  background-color: var(--pg-bg-active);
 }
 
-/*
- * Main content
- */
-
+/* Main content */
 .main {
   padding: 20px;
 }
@@ -98,28 +90,7 @@
   margin-top: 0;
 }
 
-/*
- * Placeholder dashboard ideas
- */
-
-.placeholders {
-  margin-bottom: 30px;
-  text-align: center;
-}
-
-.placeholders h4 {
-  margin-bottom: 0;
-}
-
-.placeholder {
-  margin-bottom: 20px;
-}
-
-.placeholder img {
-  display: inline-block;
-  border-radius: 50%;
-}
-
+/* Autocomplete dropdown */
 .ui-autocomplete {
   position: absolute;
   top: 100%;
@@ -128,43 +99,30 @@
   float: left;
   display: none;
   min-width: 160px;
-  padding: 8px;
+  padding: 6px;
   margin: 2px 0 0;
   list-style: none;
-  background-color: #ffffff;
-  border-color: #cccccc;
-  border-color: rgba(0, 0, 0, 0.2);
-  border-style: solid;
-  border-width: 1px;
-  -webkit-border-radius: 5px;
-  -moz-border-radius: 5px;
-  border-radius: 5px;
-  -webkit-box-shadow: 0 5px 10px rgba(0, 0, 0, 0.2);
-  -moz-box-shadow: 0 5px 10px rgba(0, 0, 0, 0.2);
-  box-shadow: 0 5px 10px rgba(0, 0, 0, 0.2);
-  -webkit-background-clip: padding-box;
-  -moz-background-clip: padding;
+  background-color: var(--pg-bg-card);
+  border: 1px solid var(--pg-border);
+  border-radius: var(--pg-radius-panel);
+  box-shadow: var(--pg-shadow-card);
   background-clip: padding-box;
-  *border-right-width: 2px;
-  *border-bottom-width: 2px;
 }
 
 .ui-autocomplete .ui-menu-item > a.ui-corner-all {
   display: block;
-  padding: 10px;
+  padding: 6px 10px;
   clear: both;
   font-weight: normal;
   line-height: 18px;
-  color: #555555;
+  color: var(--pg-text-primary);
   white-space: nowrap;
+  border-radius: var(--pg-radius-sm);
 }
 
 .ui-autocomplete .ui-menu-item > a.ui-corner-all.ui-state-hover,
 .ui-autocomplete .ui-menu-item > a.ui-corner-all.ui-state-active {
-  color: #ffffff;
+  color: var(--pg-text-on-active);
   text-decoration: none;
-  border-radius: 0;
-  -webkit-border-radius: 0;
-  -moz-border-radius: 0;
-  background: #0088cc none;
+  background: var(--pg-bg-active);
 }

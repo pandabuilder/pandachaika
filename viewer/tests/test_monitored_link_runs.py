@@ -59,13 +59,20 @@ def make_run(link: MonitoredLink, **kwargs) -> MonitoredLinkRun:
 
 class PandaRunRecordingTests(TestCase):
 
+    provider: Provider
+    link: MonitoredLink
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.provider = Provider.objects.create(name="Panda", slug="panda")
+        cls.link = make_link()
+
     def setUp(self):
         # It would close the test transaction's connection.
         close_patch = patch("core.base.parsers.close_old_connections")
         close_patch.start()
         self.addCleanup(close_patch.stop)
-        self.provider = Provider.objects.create(name="Panda", slug="panda")
-        self.link = make_link()
         self.crawler_settings = Settings(load_from_disk=True)
         self.crawler_settings.monitored_link = self.link
         self.parser = Parser(self.crawler_settings)
@@ -199,12 +206,18 @@ class PandaRunRecordingTests(TestCase):
 class PandaFeedRunRecordingTests(TestCase):
     """The feed links are seen links too, also when capturing and processing in a single run."""
 
+    link: MonitoredLink
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.provider = Provider.objects.create(name="Panda", slug="panda")
+        cls.link = make_link(url=panda_constants.rss_url, separate_frequencies=False)
+
     def setUp(self):
         close_patch = patch("core.base.parsers.close_old_connections")
         close_patch.start()
         self.addCleanup(close_patch.stop)
-        self.provider = Provider.objects.create(name="Panda", slug="panda")
-        self.link = make_link(url=panda_constants.rss_url, separate_frequencies=False)
         self.crawler_settings = Settings(load_from_disk=True)
         self.crawler_settings.monitored_link = self.link
         self.parser = Parser(self.crawler_settings)
@@ -294,12 +307,19 @@ def es_page(*gids: int, num_pages: int = 1) -> MagicMock:
 class ChaikaRunRecordingTests(TestCase):
     """Chaika keeps its own seen links for the galleries of the real providers behind it."""
 
+    provider: Provider
+    link: MonitoredLink
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.provider = Provider.objects.create(name="Chaika", slug="chaika")
+        cls.link = make_link(url=ES_URL, separate_frequencies=False)
+
     def setUp(self):
         close_patch = patch("core.base.parsers.close_old_connections")
         close_patch.start()
         self.addCleanup(close_patch.stop)
-        self.provider = Provider.objects.create(name="Chaika", slug="chaika")
-        self.link = make_link(url=ES_URL, separate_frequencies=False)
         self.crawler_settings = Settings(load_from_disk=True)
         self.crawler_settings.monitored_link = self.link
         self.parser = ChaikaParser(self.crawler_settings)
@@ -411,8 +431,14 @@ class ChaikaRunRecordingTests(TestCase):
 
 class MonitoredLinkStatsTests(TestCase):
 
+    link: MonitoredLink
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.link = make_link(stop_page=1)
+
     def setUp(self):
-        self.link = make_link(stop_page=1)
         self.now = django_tz.now()
 
     def report(self) -> dict:
@@ -500,24 +526,28 @@ class MonitoredLinkStatsTests(TestCase):
 
 class MonitoredLinkDetailViewTests(TestCase):
 
-    def setUp(self):
-        self.user = User.objects.create_user(username="ml_viewer", password="password123")
-        self.user.user_permissions.add(Permission.objects.get(codename="view_monitored_links"))
-        self.client = Client()
-        self.client.login(username="ml_viewer", password="password123")
-        self.provider = Provider.objects.create(name="Panda", slug="panda")
-        self.link = make_link(provider=self.provider, stop_page=2)
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="ml_viewer", password="password123")
+        cls.user.user_permissions.add(Permission.objects.get(codename="view_monitored_links"))
+        cls.provider = Provider.objects.create(name="Panda", slug="panda")
+        cls.link = make_link(provider=cls.provider, stop_page=2)
         now = django_tz.now()
-        make_run(self.link, started=now - timedelta(hours=2), pages_crawled=2, links_found=50, links_new=50,
+        make_run(cls.link, started=now - timedelta(hours=2), pages_crawled=2, links_found=50, links_new=50,
                  stop_reason=MonitoredLinkRun.StopReason.STOP_PAGE)
-        make_run(self.link, started=now - timedelta(hours=1), pages_crawled=3, links_found=75, links_new=75,
+        make_run(cls.link, started=now - timedelta(hours=1), pages_crawled=3, links_found=75, links_new=75,
                  stop_reason=MonitoredLinkRun.StopReason.STOP_PAGE)
-        make_run(self.link, kind=MonitoredLinkRun.Kind.PROCESS, pending_loaded=75, links_to_process=75,
+        make_run(cls.link, kind=MonitoredLinkRun.Kind.PROCESS, pending_loaded=75, links_to_process=75,
                  links_evaluated=70, wanted_matches=3, pending_processed=70, pending_retried=5)
         ProcessedLinks.objects.create(
-            provider=self.provider, monitored_link=self.link, source_id="1001", url=gallery_url(1001),
+            provider=cls.provider, monitored_link=cls.link, source_id="1001", url=gallery_url(1001),
             title="Some gallery", status=ProcessedLinks.Status.PENDING,
         )
+
+    def setUp(self):
+        self.client = Client()
+        self.client.force_login(self.user)
 
     def test_detail_page(self):
         res = self.client.get(reverse("viewer:col-monitored-link", args=[self.link.pk]))

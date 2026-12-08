@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 from typing import Any, Self
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -533,6 +534,15 @@ class NotificationSettings(BaseConfigModel):
         ge=1,
         description="Days the sent, failed and cancelled notifications are kept, to be shown on the profile.",
     )
+    operational_cooldown_minutes: float = Field(
+        default=60.0,
+        ge=0,
+        description=(
+            "Operational notifications (failed tasks, provider bans, scheduler errors, new submissions) about the "
+            "same thing are sent to a channel at most once per this many minutes. What happens in between is sent "
+            "together at the end. 0: no cooldown."
+        ),
+    )
     pushover_app_token: str = Field(
         default="",
         description=(
@@ -540,6 +550,37 @@ class NotificationSettings(BaseConfigModel):
             "up a channel with just their user key."
         ),
     )
+    webhook_block_private_addresses: bool = Field(
+        default=False,
+        description=(
+            "Don't let webhook channels reach loopback, private, link-local (cloud metadata such as "
+            "169.254.169.254), shared (CGNAT), multicast or other non-public addresses, except the hosts in "
+            "webhook_allowed_hosts. For instances where users that aren't the operator can create webhooks."
+        ),
+    )
+    webhook_allowed_hosts: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Hosts webhooks may reach even when webhook_block_private_addresses is on: a host name "
+            "(homeassistant.lan), every subdomain of a domain (*.example.lan), an IP address or a CIDR network "
+            "(192.168.1.0/24)."
+        ),
+    )
+
+    @field_validator("webhook_allowed_hosts")
+    @classmethod
+    def validate_webhook_allowed_hosts(cls, value: list[str]) -> list[str]:
+        import ipaddress
+
+        entries = [entry.strip() for entry in value if entry and entry.strip()]
+        for entry in entries:
+            # Same rule as viewer.notifications.webhook_guard.parse_network: what looks like an address must be one.
+            if "/" in entry or entry.replace(".", "").isdigit():
+                try:
+                    ipaddress.ip_network(entry.strip("[]"), strict=False)
+                except ValueError:
+                    raise ValueError("Invalid IP address or network in webhook_allowed_hosts: {}".format(entry))
+        return entries
 
 
 class GalleryDLSettings(BaseConfigModel):
@@ -686,7 +727,17 @@ class ElasticSearchSettings(BaseConfigModel):
     )
     only_index_public: bool = Field(
         default=False,
-        description="Only index public archives, hiding private archives from search results.",
+        description="Only index public archives and galleries. Not needed to hide private items: the search pages, "
+        "the Explorer and the search API only show public items to anonymous users. Only turn it on when something "
+        "else reads the index directly.",
+    )
+    enable_content: bool = Field(
+        default=False,
+        description="Enable the content index (page transcripts, speech bubbles and contextual metrics from manga-extractor) and the Content Search page.",
+    )
+    content_index_name: str = Field(
+        default="viewer_content",
+        description="Elasticsearch index name for archive and page contents (manga-extractor data).",
     )
     timeout: int = Field(
         default=20,
@@ -778,7 +829,10 @@ class UrlSettings(BaseConfigModel):
     )
     behind_proxy: bool = Field(
         default=False,
-        description="Set to true if served behind a reverse proxy (Nginx, Traefik, Caddy) to fix absolute URL generation.",
+        description=(
+            "Set to true if served behind a reverse proxy (Nginx, Traefik, Caddy) to fix absolute URL generation "
+            "and enable X-Accel-Redirect file/image serving."
+        ),
     )
     enable_public_submit: bool = Field(
         default=False,
@@ -796,14 +850,6 @@ class UrlSettings(BaseConfigModel):
         default_factory=lambda: ["images_sha1_similarity", "images_phash_similarity"],
         description="List of mark reason identifiers visible to public viewers when enable_public_marks is true.",
     )
-    new_detail_views_as_default: bool = Field(
-        default=False,
-        description=(
-            "Serve the new archive and gallery detail pages at /archive/<id>/ and /gallery/<id>/; the old ones stay at "
-            "/archive_old/<id>/ and /gallery_old/<id>/. When false, /archive/ and /gallery/ show the old pages and the "
-            "new ones are at /archive_new/<id>/ and /gallery_new/<id>/. Read at startup: changing it needs a restart."
-        ),
-    )
     external_media_server: str = Field(
         default="",
         description="Base URL of an external CDN or media server used for offloading archive downloads.",
@@ -815,6 +861,13 @@ class UrlSettings(BaseConfigModel):
     main_webserver_url: str = Field(
         default="",
         description="Canonical public-facing URL (scheme + domain) used to resolve absolute links in background tasks.",
+    )
+    site_name: str = Field(
+        default="",
+        description=(
+            "Name of this site, shown in notifications and admin report emails to tell instances apart. "
+            "Empty: the host of main_webserver_url."
+        ),
     )
     elasticsearch_as_main_urls: bool = Field(
         default=False,
@@ -836,6 +889,12 @@ class UrlSettings(BaseConfigModel):
         default=False,
         description="Allow all origins to access API endpoints (Access-Control-Allow-Origin: *).",
     )
+
+    def site_label(self) -> str:
+        """The site's name for messages sent outside it: ``site_name``, or the host of ``main_webserver_url``."""
+        if self.site_name.strip():
+            return self.site_name.strip()
+        return urlsplit(self.main_webserver_url or "").netloc
 
 
 class MatchParamsSettings(BaseConfigModel):
@@ -1174,6 +1233,9 @@ DEFAULT_MANGA_EXTRACTOR_IMAGE_FIELDS: list[str] = [
     "char_count",
     "transcript",
     "bubble_transcripts",
+    "bubbles",
+    "width",
+    "height",
     "japanese_metrics.kanji_count",
     "japanese_metrics.hiragana_count",
     "japanese_metrics.katakana_count",
@@ -1536,6 +1598,20 @@ class MangaExtractorSettings(BaseConfigModel):
 # ============================================================================
 
 
+def parse_ssl_verify(value: Any) -> bool | str:
+    """A ssl_verify setting as requests' verify: a boolean, or the path of a CA bundle (empty or null: True)."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return True
+    text = str(value).strip()
+    if text.lower() in ("", "true", "yes", "on", "1"):
+        return True
+    if text.lower() in ("false", "no", "off", "0"):
+        return False
+    return text
+
+
 class BaseProviderGeneralSettings(BaseConfigModel):
     proxy: str = Field(default="", description="HTTP/HTTPS proxy server URL for this provider.")
     ssl_verify: bool | str = Field(
@@ -1544,7 +1620,7 @@ class BaseProviderGeneralSettings(BaseConfigModel):
         "to a CA bundle file, e.g. the system's /etc/ssl/certs/ca-certificates.crt.",
     )
     timeout_timer: int = Field(default=25, description="HTTP request timeout (in seconds).")
-    wait_timer: int = Field(default=6, description="Rate-limit wait timer (in seconds) between requests.")
+    wait_timer: float = Field(default=6.0, description="Rate-limit wait timer (in seconds) between requests.")
     stop_page_number: int | None = Field(default=None, description="Maximum page number to scrape when crawling.")
     stop_on_seen_links: bool = Field(default=False, description="Stop processing when encountering a link seen before.")
     autoupdater_enable: bool = Field(default=False, description="Enable metadata autoupdater for this provider.")
@@ -1558,10 +1634,49 @@ class BaseProviderGeneralSettings(BaseConfigModel):
         default=1, description="Maximum parallel archive downloads for this provider."
     )
 
+    @field_validator("ssl_verify", mode="before")
+    @classmethod
+    def _validate_ssl_verify(cls, v: Any) -> bool | str:
+        return parse_ssl_verify(v)
+
+    @field_validator("proxy", mode="before")
+    @classmethod
+    def _validate_proxy(cls, v: Any) -> str:
+        return str(v) if v else ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _apply_legacy_stop_on_seen_link(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "stop_on_seen_links" not in data and "stop_on_seen_link" in data:
+            new_data = dict(data)
+            new_data["stop_on_seen_links"] = _parse_bool(new_data["stop_on_seen_link"])
+            return new_data
+        return data
+
+    def update_from_dict(self, data: dict[str, Any]) -> None:
+        if not isinstance(data, dict):
+            return
+        normalized = dict(data)
+        if "stop_on_seen_links" not in normalized and "stop_on_seen_link" in normalized:
+            normalized["stop_on_seen_links"] = _parse_bool(normalized.pop("stop_on_seen_link"))
+        if "ssl_verify" in normalized and normalized["ssl_verify"] is None:
+            normalized["ssl_verify"] = True
+        super().update_from_dict(normalized)
+
 
 class GenericLocationsSettings(BaseConfigModel):
     archive_dl_folder: str = Field(default="", description="Provider-specific archive download directory override.")
     torrent_dl_folder: str = Field(default="", description="Provider-specific torrent download directory override.")
+
+
+class BaseProviderConfig(BaseConfigModel):
+    """Base provider configuration for standard providers without custom extra sections."""
+
+    cookies: dict[str, Any] = Field(default_factory=dict, description="Session cookies for provider.")
+    headers: dict[str, Any] = Field(default_factory=dict, description="Custom HTTP headers for provider requests.")
+    proxies: dict[str, Any] = Field(default_factory=dict, description="Custom HTTP/HTTPS proxy mapping for provider.")
+    general: BaseProviderGeneralSettings = Field(default_factory=BaseProviderGeneralSettings)
+    locations: GenericLocationsSettings = Field(default_factory=GenericLocationsSettings)
 
 
 class PandaProviderGeneralSettings(BaseProviderGeneralSettings):
@@ -1570,7 +1685,7 @@ class PandaProviderGeneralSettings(BaseProviderGeneralSettings):
         description="Check cost of H@H and direct archive downloads, proceeding only with the lowest or equal cost.",
     )
     stop_page_number: int | None = Field(
-        default=5,
+        default=None,
         description="Maximum page number to stop crawling at when scanning gallery feeds.",
     )
     stop_on_seen_links: bool = Field(
@@ -1578,18 +1693,7 @@ class PandaProviderGeneralSettings(BaseProviderGeneralSettings):
         description="Stop processing when encountering a link seen before.",
     )
     accepted_rss_categories: list[Any] = Field(
-        default_factory=lambda: [
-            ["Doujinshi"],
-            ["Manga"],
-            ["Artist CG Sets"],
-            ["Game CG Sets"],
-            ["Image Sets"],
-            ["Non-H"],
-            ["Cosplay"],
-            ["Asian Porn"],
-            ["Misc"],
-            ["Private"],
-        ],
+        default_factory=list,
         description="Pre-filter accepted gallery categories reported by upstream RSS.",
     )
     use_ex_for_fjord: bool = Field(
@@ -1625,18 +1729,27 @@ class PandaProviderGeneralSettings(BaseProviderGeneralSettings):
         description="Maximum GP per Megabyte ratio allowable for downloads (null = disabled).",
     )
 
+    @field_validator("accepted_rss_categories", mode="before")
+    @classmethod
+    def _validate_accepted_rss_categories(cls, v: Any) -> list[Any]:
+        if v is None:
+            return []
+        if isinstance(v, (list, tuple)):
+            return list(v)
+        return [v]
+
 
 class PandaProviderLocationsSettings(GenericLocationsSettings):
     hath_dl_folder: str = Field(
-        default="galleries/hath_dls",
+        default="",
         description="Relative subdirectory under media_root where H@H downloads are stored.",
     )
     local_hath_folder: str = Field(
-        default="/home/panda/hh/download",
+        default="",
         description="Local filesystem directory where local H@H client stores completed files.",
     )
     remote_hath_dir: str = Field(
-        default="/hh/download",
+        default="",
         description="Directory on remote FTPS server where H@H downloads are located.",
     )
 
@@ -1659,13 +1772,12 @@ class PandaProviderCookiesSettings(BaseConfigModel):
     uconfig: str = Field(default="", description="ExHentai user configuration cookie ('uconfig').")
 
 
-class PandaProviderConfig(BaseConfigModel):
+class PandaProviderConfig(BaseProviderConfig):
     """Provider configuration for E-Hentai and ExHentai."""
 
     general: PandaProviderGeneralSettings = Field(default_factory=PandaProviderGeneralSettings)
     locations: PandaProviderLocationsSettings = Field(default_factory=PandaProviderLocationsSettings)
     api: PandaProviderApiSettings = Field(default_factory=PandaProviderApiSettings)
-    cookies: PandaProviderCookiesSettings | dict[str, str] = Field(default_factory=PandaProviderCookiesSettings)
 
 
 class FakkuProviderGeneralSettings(BaseProviderGeneralSettings):
@@ -1675,14 +1787,10 @@ class FakkuProviderGeneralSettings(BaseProviderGeneralSettings):
     )
 
 
-class FakkuProviderConfig(BaseConfigModel):
+class FakkuProviderConfig(BaseProviderConfig):
     """Provider configuration for FAKKU."""
 
     general: FakkuProviderGeneralSettings = Field(default_factory=FakkuProviderGeneralSettings)
-    cookies: dict[str, str] = Field(
-        default_factory=dict,
-        description="Session cookies (e.g. 'fakku_sid') for fetching subscriber and controversial galleries.",
-    )
 
 
 class DoujinshiMirrorProviderGeneralSettings(BaseProviderGeneralSettings):
@@ -1690,12 +1798,17 @@ class DoujinshiMirrorProviderGeneralSettings(BaseProviderGeneralSettings):
         default="",
         description="Base URL of the doujinshi-browser server mirroring doujinshi.org. Empty disables the provider.",
     )
-    wait_timer: int = Field(
-        default=1, description="Rate-limit wait timer (in seconds) between requests. The mirror has no limits."
+    wait_timer: float = Field(
+        default=1.0, description="Rate-limit wait timer (in seconds) between requests. The mirror has no limits."
     )
 
+    @field_validator("url", mode="before")
+    @classmethod
+    def _validate_url(cls, v: Any) -> str:
+        return str(v).strip() if v else ""
 
-class DoujinshiMirrorProviderConfig(BaseConfigModel):
+
+class DoujinshiMirrorProviderConfig(BaseProviderConfig):
     """Provider configuration for the doujinshi.org mirror (doujinshi-browser)."""
 
     general: DoujinshiMirrorProviderGeneralSettings = Field(default_factory=DoujinshiMirrorProviderGeneralSettings)
@@ -1705,17 +1818,16 @@ class NhentaiProviderCookiesSettings(BaseConfigModel):
     sessionid: str = Field(default="", description="NHentai sessionid cookie required for torrent downloads.")
 
 
-class NhentaiProviderConfig(BaseConfigModel):
+class NhentaiProviderConfig(BaseProviderConfig):
     """Provider configuration for NHentai."""
-
-    cookies: NhentaiProviderCookiesSettings | dict[str, str] = Field(default_factory=NhentaiProviderCookiesSettings)
-    locations: GenericLocationsSettings = Field(default_factory=GenericLocationsSettings)
 
 
 class ChaikaProviderGeneralSettings(BaseProviderGeneralSettings):
-    url: str = Field(default="https://panda.chaika.moe", description="Base URL for Chaika provider.")
-    metadata_url: str = Field(default="https://panda.chaika.moe", description="Metadata API URL for Chaika.")
-    feed_url: str = Field(default="https://panda.chaika.moe/feed/", description="RSS feed URL for latest additions.")
+    url: str = Field(default="https://panda.chaika.moe/", description="Base URL for Chaika provider.")
+    metadata_url: str = Field(default="https://panda.chaika.moe/", description="Metadata API URL for Chaika.")
+    feed_url: str = Field(
+        default="https://panda.chaika.moe/api/?gsp=", description="RSS/API feed URL for latest additions."
+    )
     metadata_only: bool = Field(
         default=False,
         description="Only create the galleries from the crawled metadata, never pass their archives to the "
@@ -1728,41 +1840,39 @@ class ChaikaProviderGeneralSettings(BaseProviderGeneralSettings):
     )
 
 
-class ChaikaProviderConfig(BaseConfigModel):
+class ChaikaProviderConfig(BaseProviderConfig):
     """Provider configuration for Chaika.moe."""
 
     general: ChaikaProviderGeneralSettings = Field(default_factory=ChaikaProviderGeneralSettings)
-    locations: GenericLocationsSettings = Field(default_factory=GenericLocationsSettings)
 
 
 class MegaProviderGeneralSettings(BaseProviderGeneralSettings):
     megadl_executable_path: str = Field(default="", description="Custom executable path to megatools/megadl binary.")
     megadl_executable_name: str = Field(default="megatools", description="Executable name for Mega downloads.")
-    extra_megadl_arguments: str = Field(
-        default="", description="Pipe-separated ('|') additional arguments for megatools."
+    extra_megadl_arguments: list[str] = Field(
+        default_factory=list, description="Pipe-separated ('|') additional arguments for megatools."
     )
 
+    @field_validator("extra_megadl_arguments", mode="before")
+    @classmethod
+    def _validate_extra_megadl_arguments(cls, v: Any) -> list[str]:
+        if not v:
+            return []
+        if isinstance(v, str):
+            return v.split("|")
+        if isinstance(v, (list, tuple)):
+            return [str(x) for x in v]
+        return [str(v)]
 
-class MegaProviderConfig(BaseConfigModel):
+
+class MegaProviderConfig(BaseProviderConfig):
     """Provider configuration for Mega.nz archives."""
 
     general: MegaProviderGeneralSettings = Field(default_factory=MegaProviderGeneralSettings)
-    locations: GenericLocationsSettings = Field(default_factory=GenericLocationsSettings)
 
 
-class GenericProviderConfig(BaseConfigModel):
+class GenericProviderConfig(BaseProviderConfig):
     """Provider configuration for generic/fallback downloads."""
-
-    locations: GenericLocationsSettings = Field(default_factory=GenericLocationsSettings)
-
-
-class BaseProviderConfig(BaseConfigModel):
-    """Base provider configuration for standard providers without custom extra sections."""
-
-    cookies: dict[str, Any] = Field(default_factory=dict, description="Session cookies for provider.")
-    headers: dict[str, Any] = Field(default_factory=dict, description="Custom HTTP headers for provider requests.")
-    general: BaseProviderGeneralSettings = Field(default_factory=BaseProviderGeneralSettings)
-    locations: GenericLocationsSettings = Field(default_factory=GenericLocationsSettings)
 
 
 class ProvidersConfig(BaseConfigModel):
@@ -2362,9 +2472,30 @@ notifications:
   # Default: 30
   history_days: 30
 
+  # Operational notifications (failed tasks, provider bans, scheduler errors,
+  # new submissions) about the same thing are sent to a channel at most once per
+  # this many minutes. What happens in between is sent together at the end.
+  # 0: no cooldown.
+  # Default: 60.0
+  operational_cooldown_minutes: 60.0
+
   # Pushover application API token used by the Pushover channels that don't
   # set their own, so users only need their user key.
   pushover_app_token: ''
+
+  # Don't let webhook channels reach loopback, private, link-local (cloud
+  # metadata such as 169.254.169.254), shared (CGNAT), multicast or other
+  # non-public addresses, except the hosts in webhook_allowed_hosts. Turn it on
+  # when users other than the operator can create webhooks
+  # (viewer.use_webhook_notifications).
+  # Default: false
+  webhook_block_private_addresses: false
+
+  # Hosts webhooks may reach even when webhook_block_private_addresses is on:
+  # a host name (homeassistant.lan), every subdomain of a domain
+  # (*.example.lan), an IP address or a CIDR network (192.168.1.0/24).
+  # Default: []
+  webhook_allowed_hosts: []
 
 # ------------------------------------------------------------------------------
 # Backlog Search Crawler
@@ -2457,9 +2588,21 @@ elasticsearch:
   # Default: 'viewer_match'
   match_index_name: viewer_match
 
-  # Only index public archives, hiding private archives from search.
+  # Only index public archives and galleries. Not needed to hide private items: the search pages, the Explorer and
+  # the search API only show public items to anonymous users. Only turn it on when something else reads the index
+  # directly.
   # Default: false
   only_index_public: false
+
+  # Enable the content index (page transcripts, speech bubbles and contextual metrics from
+  # manga-extractor) and the Content Search page. Archives are indexed when their contextual
+  # info is extracted; fill it for existing ones with: manage.py push-to-index -rc -pc
+  # Default: false
+  enable_content: false
+
+  # Elasticsearch index name for archive and page contents (manga-extractor data).
+  # Default: 'viewer_content'
+  content_index_name: viewer_content
 
   # Request timeout (in seconds) for Elasticsearch queries.
   # Default: 20
@@ -2791,7 +2934,8 @@ urls:
   # Default: ''
   viewer_main_url: ''
 
-  # Set to true if running behind a reverse proxy (Nginx, Traefik, Caddy) to fix absolute URL generation.
+  # Set to true if running behind a reverse proxy (Nginx, Traefik, Caddy) to fix absolute URL generation
+  # and enable X-Accel-Redirect file/image serving.
   # Default: false
   behind_proxy: false
 
@@ -2813,13 +2957,6 @@ urls:
     - images_sha1_similarity
     - images_phash_similarity
 
-  # Serve the new archive and gallery detail pages at /archive/<id>/ and /gallery/<id>/.
-  # The old ones stay at /archive_old/<id>/ and /gallery_old/<id>/. When false, /archive/ and /gallery/
-  # show the old pages and the new ones are at /archive_new/<id>/ and /gallery_new/<id>/.
-  # Read at startup: changing it needs a restart.
-  # Default: false
-  new_detail_views_as_default: false
-
   # Base URL of an external CDN or media server used to offload heavy archive downloads.
   # Default: ''
   external_media_server: ''
@@ -2831,6 +2968,11 @@ urls:
   # Canonical public-facing URL (scheme + domain) used to construct absolute URLs in background tasks.
   # Default: ''
   main_webserver_url: ''
+
+  # Name of this site, shown in notifications and admin report emails to tell instances apart.
+  # Empty: the host of main_webserver_url.
+  # Default: ''
+  site_name: ''
 
   # Route standard search queries directly to Elasticsearch endpoints.
   # Default: false
@@ -3100,6 +3242,11 @@ manga_extractor:
           - japanese_metrics.katakana_count
           - japanese_metrics.kanji_ratio
           - japanese_metrics.estimated_jlpt_level
+          # Speech bubble boxes (with their text) and the page size they refer to: lets Content Search
+          # point at the matching bubble on the page.
+          - bubbles
+          - width
+          - height
 
         # Prune previously stored 'manga-extractor' fields removed from the above lists on re-extraction.
         # Default: true

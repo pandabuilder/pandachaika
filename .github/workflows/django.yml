@@ -44,19 +44,19 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - name: Install uv
-      uses: astral-sh/setup-uv@v10.4.0
+      uses: astral-sh/setup-uv@v10.4.2
       with:
         python-version: ${{ matrix.python-version }}
     - name: Install Dependencies
-      run: uv sync --group ci
+      run: uv sync --locked --group ci --group dev
     - name: Run Ruff
       run: uv run --no-sync ruff check --exclude=".venv" .
     - name: Run mypy
       run: uv run --no-sync mypy --show-traceback core pandabackup viewer workers
-    - name: Run migrations
-      run: uv run --no-sync manage.py migrate
+    # No `manage.py migrate` here: pytest-django creates and migrates its own
+    # test_<DATABASE_NAME> database.
     - name: Run tests
-      run: uv run --no-sync manage.py test --noinput
+      run: uv run --no-sync pytest --junitxml=test-results/TEST-pytest.xml
     - name: Upload test results
       if: always()
       uses: actions/upload-artifact@v7

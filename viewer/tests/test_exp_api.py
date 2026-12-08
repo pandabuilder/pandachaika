@@ -19,10 +19,10 @@ class ExpApiTests(TestCase):
 
     def setUp(self):
         self.admin_client = Client()
-        self.admin_client.login(username="admin_user", password="password123")
+        self.admin_client.force_login(self.admin_user)
 
         self.regular_client = Client()
-        self.regular_client.login(username="regular_user", password="password123")
+        self.regular_client.force_login(self.regular_user)
 
         self.anon_client = Client()
 
@@ -130,13 +130,39 @@ class ExpApiTests(TestCase):
         self.assertEqual(data["result"], "error")
         self.assertIn("permission", data["message"])
 
-    def test_csrf_exempt_allows_post_without_csrf_token(self):
-        csrf_client = Client(enforce_csrf_checks=True)
-        csrf_client.login(username="admin_user", password="password123")
+    def test_session_post_requires_csrf_token_and_bearer_skips_csrf(self):
+        from viewer.models import UserLongLivedToken
 
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(self.admin_user)
+
+        # Session-authenticated POST without CSRF token is rejected
         with patch.object(Archive, "extract"):
-            response = csrf_client.post(f"/r-api/archive/{self.archive.pk}/extract_archive/")
-            self.assertEqual(response.status_code, 200)
+            rejected = csrf_client.post(f"/r-api/archive/{self.archive.pk}/extract_archive/")
+        self.assertEqual(rejected.status_code, 403)
+        rejected_data = rejected.json()
+        self.assertEqual(rejected_data["error"]["code"], "csrf_failed")
+        self.assertEqual(rejected_data["result"], "error")
+
+        # Session-authenticated POST with valid CSRF token succeeds
+        csrf_client.get("/api/v1/docs/")
+        csrf_token = csrf_client.cookies["csrftoken"].value
+        with patch.object(Archive, "extract"):
+            accepted = csrf_client.post(
+                f"/r-api/archive/{self.archive.pk}/extract_archive/",
+                HTTP_X_CSRFTOKEN=csrf_token,
+            )
+        self.assertEqual(accepted.status_code, 200)
+
+        # Bearer-token POST without CSRF token succeeds
+        _, write_secret = UserLongLivedToken.create_for_user(self.admin_user, "exp-writer", scopes=["write"])
+        token_client = Client(enforce_csrf_checks=True)
+        with patch.object(Archive, "extract"):
+            token_resp = token_client.post(
+                f"/r-api/archive/{self.archive.pk}/extract_archive/",
+                HTTP_AUTHORIZATION=f"Bearer {write_secret}",
+            )
+        self.assertEqual(token_resp.status_code, 200)
 
     def test_read_only_endpoint_rejects_post(self):
         response = self.admin_client.post(f"/r-api/archive/{self.archive.pk}/")
@@ -175,12 +201,13 @@ class ExpApiTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(TaskQueue.objects.filter(task_type="extract_worker").count(), 1)
 
-        # Archive details page shows Extracting... state while queued
+        # Archive details page shows Extracting state while queued
         self.archive.crc32 = "AABBCCDD"
         self.archive.save()
         detail_resp = self.admin_client.get(f"/archive/{self.archive.pk}/")
         self.assertEqual(detail_resp.status_code, 200)
-        self.assertContains(detail_resp, "btn-extracting-archive")
+        self.assertContains(detail_resp, f'data-task-id="{task.pk}"')
+        self.assertContains(detail_resp, "Extracting: queued")
 
         # Once already extracted, calling /extract/ does not enqueue new tasks
         TaskQueue.objects.all().delete()
@@ -259,12 +286,13 @@ class ExpApiTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(TaskQueue.objects.filter(task_type="publish_worker").count(), 1)
 
-        # Archive details page shows Publishing... state while queued
+        # Archive details page shows Publishing state while queued
         self.archive.crc32 = "AABBCCDD"
         self.archive.save()
         detail_resp = self.admin_client.get(f"/archive/{self.archive.pk}/")
         self.assertEqual(detail_resp.status_code, 200)
-        self.assertContains(detail_resp, "btn-publishing-archive")
+        self.assertContains(detail_resp, f'data-task-id="{task.pk}"')
+        self.assertContains(detail_resp, "Publishing: queued")
 
         # Once already public, calling /public/ does not enqueue new tasks
         TaskQueue.objects.all().delete()

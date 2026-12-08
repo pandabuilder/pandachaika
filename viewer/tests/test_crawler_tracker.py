@@ -12,31 +12,35 @@ User = get_user_model()
 
 
 class WebCrawlerTrackerTests(TestCase):
-    def setUp(self):
-        self.client = Client()
-        self.staff = User.objects.create_superuser(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff = User.objects.create_superuser(
             username="crawler_admin",
             email="crawler_admin@example.com",
             password="testpassword",
         )
-        self.collab_a = User.objects.create_user(
+        cls.collab_a = User.objects.create_user(
             username="collab_a",
             email="collab_a@example.com",
             password="testpassword",
         )
-        self.collab_b = User.objects.create_user(
+        cls.collab_b = User.objects.create_user(
             username="collab_b",
             email="collab_b@example.com",
             password="testpassword",
         )
         perm = Permission.objects.get(codename="crawler_adder")
-        self.collab_a.user_permissions.add(perm)
-        self.collab_b.user_permissions.add(perm)
-        self.plain_user = User.objects.create_user(
+        cls.collab_a.user_permissions.add(perm)
+        cls.collab_b.user_permissions.add(perm)
+        cls.plain_user = User.objects.create_user(
             username="plain_user",
             email="plain@example.com",
             password="testpassword",
         )
+
+    def setUp(self):
+        self.client = Client()
 
     def test_web_crawler_ajax_enqueue_single_and_split_batch(self):
         self.client.force_login(self.staff)

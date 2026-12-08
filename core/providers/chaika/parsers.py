@@ -38,6 +38,14 @@ class Parser(BaseParser):
         # gid -> (chaika thumbnail url, original thumbnail url), used by the metadata updater.
         self.pending_thumbnails: dict[str, tuple[str, str | None]] = {}
 
+    @classmethod
+    def accepts_url(cls, url: str, settings: "Settings | None" = None) -> bool:
+        if not any(word in url for word in cls.accepted_urls):
+            return False
+        own_settings = settings.providers.get(cls.name) if settings is not None else None
+        base_url = getattr(own_settings, "url", constants.base_url)
+        return base_url in url
+
     def filter_accepted_urls(self, urls: Iterable[str]) -> list[str]:
         return [x for x in urls if any(word in x for word in self.accepted_urls) and self.own_settings.url in x]
 

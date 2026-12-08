@@ -13,6 +13,7 @@ from . import constants, utilities
 from .settings import OwnSettings
 
 if typing.TYPE_CHECKING:
+    from core.base.setup import Settings
     from viewer.models import WantedGallery
 
 logger = logging.getLogger(__name__)
@@ -52,12 +53,26 @@ class Parser(BaseParser[OwnSettings]):
             return None
         return data
 
-    def is_book_url(self, url: str) -> bool:
+    @classmethod
+    def _base_url_for(cls, settings: "Settings | None") -> str:
+        own_settings = settings.providers.get(cls.name) if settings is not None else None
+        return utilities.base_url(getattr(own_settings, "url", "")) if own_settings else ""
+
+    @classmethod
+    def _is_book_url_for(cls, url: str, base_url: str) -> bool:
         if utilities.book_id_from_url(url) is None:
             return False
         return utilities.is_original_book_url(url) or (
-            utilities.is_mirror_url(url, self.base_url) and utilities.search_api_request(url, self.base_url) is None
+            utilities.is_mirror_url(url, base_url) and utilities.search_api_request(url, base_url) is None
         )
+
+    @classmethod
+    def accepts_url(cls, url: str, settings: "Settings | None" = None) -> bool:
+        base_url = cls._base_url_for(settings)
+        return cls._is_book_url_for(url, base_url) or utilities.search_api_request(url, base_url) is not None
+
+    def is_book_url(self, url: str) -> bool:
+        return self._is_book_url_for(url, self.base_url)
 
     def is_search_url(self, url: str) -> bool:
         return utilities.search_api_request(url, self.base_url) is not None
@@ -218,59 +233,13 @@ class Parser(BaseParser[OwnSettings]):
         fetched = {utilities.book_id_from_gid(x.gid): x for x in self.fetch_books(to_fetch)} if to_fetch else {}
         galleries_data = [found_data.get(x) or fetched.get(x) for x in to_process]
 
-        gallery_data_list = []
-        banned_count = 0
-        unmatched_wanted_count = 0
-        matched_wanted_count = 0
-        errors = 0
-
-        for internal_gallery_data in galleries_data:
-
-            if internal_gallery_data is None or not internal_gallery_data.link:
-                errors += 1
-                continue
-
-            banned_result, banned_reasons = self.general_utils.discard_by_gallery_data(
-                internal_gallery_data.tags, internal_gallery_data.uploader, gallery_data=internal_gallery_data
-            )
-
-            if banned_result:
-                banned_count += 1
-                if self.gallery_callback:
-                    self.gallery_callback(None, internal_gallery_data.link, "banned_data")
-                if not self.settings.silent_processing:
-                    logger.info(
-                        "Skipping gallery link {}, discarded reasons: {}".format(
-                            internal_gallery_data.link, banned_reasons
-                        )
-                    )
-                continue
-
-            if wanted_filters:
-                self.compare_gallery_with_wanted_filters(
-                    internal_gallery_data, internal_gallery_data.link, wanted_filters, gallery_wanted_lists
-                )
-                if wanted_only and not gallery_wanted_lists[internal_gallery_data.gid]:
-                    unmatched_wanted_count += 1
-                    continue
-
-            if len(gallery_wanted_lists.get(internal_gallery_data.gid, [])) > 0:
-                matched_wanted_count += 1
-
-            gallery_data_list.append(internal_gallery_data)
-
-        self.log_metadata_evaluation_summary(
+        self.evaluate_and_dispatch_galleries(
+            galleries_data,
+            gallery_wanted_lists,
             total_evaluated=len(to_process),
-            accepted=len(gallery_data_list),
-            matched_wanted=matched_wanted_count,
-            unmatched_wanted=unmatched_wanted_count,
-            banned=banned_count,
-            errors=errors,
-            wanted_filters=bool(wanted_filters),
+            wanted_filters=wanted_filters,
             wanted_only=wanted_only,
         )
-
-        self.pass_gallery_data_to_downloaders(gallery_data_list, gallery_wanted_lists)
 
 
 API = (Parser,)

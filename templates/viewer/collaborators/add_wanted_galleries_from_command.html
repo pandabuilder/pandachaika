@@ -1,29 +1,42 @@
 {% extends "viewer/base.html" %}
-{% block title %}Add new Wanted Gallery | {{ block.super }}{% endblock %}
+{% load static compress %}
+{% block title %}Add new Wanted Galleries from Command | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
 
-{% load static %}
+{% block extra_head %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+{% endblock %}
 
 {% block content %}
-  {% if messages %}
-    {% for message in messages %}
-      <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
-    {% endfor %}
-  {% endif %}
-  <div class="page-header">
-  <h2>Add new Wanted Galleries from Templated Command</h2>
-  <p class="lead">Add a new Wanted Galleries. It will follow the internal command logic (2 new WantedGalleries, 1 for English, 1 for RAW)</p>
+<div class="container-fluid py-3" style="max-width: 60rem;">
+  {% include "viewer/include/dm_messages.html" %}
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h3 mb-1"><i class="fas fa-terminal text-info me-2"></i>Add Wanted Galleries from Templated Command</h2>
+      <p class="mb-0 small">Creates two Wanted Galleries following the internal command logic (1 for English, 1 for RAW).</p>
+    </div>
+    <a href="{% url 'viewer:wanted-galleries' %}" class="btn btn-outline-secondary btn-sm">
+      <i class="fas fa-arrow-left me-1"></i>Wanted Galleries
+    </a>
   </div>
-    <form action="" method="POST">
+
+  <div class="dm-card">
+    <div class="dm-card-header"><i class="fas fa-sliders-h text-info me-1"></i>Command parameters</div>
+    <form action="" method="POST" class="p-3">
       {% csrf_token %}
-      <div class="page-line">
-        <table class="table">
+      <div class="table-responsive mb-3">
+        <table class="table table-dm table-sm">
           {{ wanted_gallery_command_form }}
         </table>
-        <button type="submit" name="submit-wanted-artist-gallery" value="Submit" class="btn btn-light me-sm-1">Submit</button>
       </div>
+      <button type="submit" name="submit-wanted-artist-gallery" value="Submit" class="btn btn-info btn-sm fw-semibold">
+        <i class="fas fa-check me-1"></i>Submit
+      </button>
     </form>
-
+  </div>
+</div>
 {% endblock %}
 {% block afterJQ %}
   {{ wanted_gallery_command_form.media }}

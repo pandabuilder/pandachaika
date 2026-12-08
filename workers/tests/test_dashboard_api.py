@@ -4,21 +4,24 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import django.utils.timezone as django_tz
-from django.contrib.auth import get_user_model
+from django.contrib.auth.models import User
 from django.test import TestCase
 
 
-User = get_user_model()
-
-
 class WorkersDashboardAPITests(TestCase):
-    def setUp(self):
-        self.staff_user = User.objects.create_superuser(
+    staff_user: User
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff_user = User.objects.create_superuser(
             username="dash_admin", email="dash_admin@example.com", password="password123"
         )
-        self.regular_user = User.objects.create_user(
+        cls.regular_user = User.objects.create_user(
             username="dash_user", email="dash_user@example.com", password="password123"
         )
+
+    def setUp(self):
         from django.test import Client
 
         self.staff_client = Client()
@@ -416,6 +419,35 @@ class WorkersDashboardAPITests(TestCase):
         self.assertFalse(WorkerProcess.objects.filter(pid=99901).exists())
         self.assertFalse(WorkerProcess.objects.filter(pid=99902).exists())
         self.assertTrue(WorkerProcess.objects.filter(pid=99903).exists())
+
+    def test_recent_tasks_show_the_result_summary(self):
+        from django.utils import timezone
+
+        from workers.models import TaskQueue
+
+        now = timezone.now()
+        ok = TaskQueue.objects.create(
+            task_type="reduce_worker",
+            status=TaskQueue.Status.COMPLETED,
+            finished_at=now,
+            result={"reduced": 3, "skipped": 0, "failed": 1},
+        )
+        soft_failed = TaskQueue.objects.create(
+            task_type="send_email_worker",
+            status=TaskQueue.Status.COMPLETED,
+            finished_at=now,
+            result={"attempted": 2, "sent": 0},
+        )
+        data = self.staff_client.get("/stats/workers/?json=1").json()
+        by_id = {t["id"]: t for t in data["recent_tasks"]}
+        self.assertEqual(by_id[ok.pk]["result_summary"], "3 reduced, 1 failed")
+        self.assertEqual(by_id[ok.pk]["result_level"], "partial")
+        self.assertEqual(by_id[soft_failed.pk]["result_level"], "failed")
+
+        html = self.staff_client.get("/stats/workers/")
+        self.assertContains(html, "3 reduced, 1 failed")
+        self.assertContains(html, "task-result-partial")
+        self.assertContains(html, "SOFT FAIL")
 
     def test_stats_workers_json_content_negotiation(self):
         # GET with ?json=1

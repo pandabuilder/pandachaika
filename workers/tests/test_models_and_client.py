@@ -18,8 +18,12 @@ User = get_user_model()
 
 class WorkersModelAndClientTests(TestCase):
 
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="testworkeruser", password="password123")
+
     def setUp(self):
-        self.user = User.objects.create_user(username="testworkeruser", password="password123")
         self.crawler_settings = Settings(load_from_disk=False)
 
     def test_enqueue_task(self):

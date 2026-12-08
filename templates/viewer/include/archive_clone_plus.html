@@ -1,32 +1,37 @@
 {% load viewer_extras %}
-<div class="page-header">
-  <h5>Cloning and reordering archive: {{ archive.title }}</h5>
-</div>
+<p class="small dm-muted mb-3">Cloning and reordering archive: <strong class="text-reset">{{ archive.title }}</strong></p>
 
-<form action="{% url 'viewer:archive-clone-plus' archive.pk %}" method="POST">{% csrf_token %}
+<form action="{% url 'viewer:archive-clone-plus' archive.pk %}" method="POST">
+  {% csrf_token %}
+  <div class="form-check mb-3">
+    <input id="checkbox-f1" class="form-check-input" type="checkbox" name="reorder-by-sha1" value="1"{% if "reorder-by-sha1" in request.POST %} checked{% endif %}>
+    <label class="form-check-label" for="checkbox-f1">Reorder images by SHA1 list</label>
+  </div>
+  <div class="mb-3">
+    <label for="sha1s" class="form-label dm-lbl">SHA1 Values (one per line)</label>
+    <textarea name="sha1s" class="form-control form-control-sm font-monospace" id="sha1s" rows="10">{{ request.POST.sha1s }}</textarea>
+  </div>
+  <div class="mb-3">
+    {% if image_tool.enable %}
+      <div class="form-check">
+        <input id="checkbox-f2" class="form-check-input" type="checkbox" name="run-image-tool" value="1"{% if "run-image-tool" in request.POST %} checked{% endif %}>
+        <label class="form-check-label" for="checkbox-f2">Run image tool on every image in archive ({{ image_tool.name }}: {{ image_tool.description }})</label>
+      </div>
+    {% else %}
+      <div class="small dm-muted"><i class="fas fa-info-circle me-1"></i>Note: Image Tool is not configured and cannot be selected.</div>
+    {% endif %}
+  </div>
+  <div class="mb-3">
     <div class="form-check">
-        <input id="checkbox-f1" class="form-check-input" type="checkbox" name="reorder-by-sha1" value="1" {% if "reorder-by-sha1" in request.POST %}checked{% endif %}><label class="form-check-label" for="checkbox-f1">Reorder Images by SHA1 list</label>
+      <input id="checkbox-f3" class="form-check-input" type="checkbox" name="bin-original" value="1"{% if "bin-original" in request.POST %} checked{% endif %}>
+      <label class="form-check-label" for="checkbox-f3">Bin the original archive after cloning</label>
     </div>
-    <div class="mb-3">
-      <label for="sha1s">SHA1 Values (one per line)</label>
-      <textarea name="sha1s" class="form-control" id="sha1s" rows="10">{{ request.POST.sha1s }}</textarea>
-    </div>
-    <div class="mb-3">
-        {% if image_tool.enable %}
-            <div class="form-check">
-                <input id="checkbox-f2" class="form-check-input" type="checkbox" name="run-image-tool" value="1" {% if "run-image-tool" in request.POST %}checked{% endif %}><label class="form-check-label" for="checkbox-f2">Run the following program on every Image in Archive (name, description): {{ image_tool.name }}, {{ image_tool.description }}</label>
-            </div>
-        {% else %}
-        <div>Note: Image Tool is not setup, can't be selected</div>
-        {% endif %}
-    </div>
-    <div class="mb-3">
-        <div class="form-check">
-            <input id="checkbox-f3" class="form-check-input" type="checkbox" name="bin-original" value="1" {% if "bin-original" in request.POST %}checked{% endif %}><label class="form-check-label" for="checkbox-f3">Bin the original Archive after correctly cloning</label>
-        </div>
-    </div>
-    <div class="mb-3">
-        <input size="10" class="form-control" name="reason" value="" placeholder="Reason" maxlength="200"/>
-    </div>
-    <button type="submit" name="submit" class="btn btn-light">Confirm clone</button>
+  </div>
+  <div class="mb-3">
+    <label for="clone-reason" class="form-label dm-lbl">Reason</label>
+    <input id="clone-reason" size="10" class="form-control form-control-sm" name="reason" value="" placeholder="Optional reason" maxlength="200"/>
+  </div>
+  <button type="submit" name="submit" class="btn btn-info btn-sm fw-semibold">
+    <i class="fas fa-clone me-1"></i>Confirm clone
+  </button>
 </form>

@@ -1,6 +1,7 @@
 import copy
 import logging
 import os
+import shlex
 import shutil
 import subprocess
 import typing
@@ -416,6 +417,22 @@ class BaseGalleryDLDownloader(BaseDownloader):
     def __init__(self, *args: typing.Any, **kwargs: typing.Any) -> None:
         super().__init__(*args, **kwargs)
 
+    def build_arguments(self, directory_path: str, link: str) -> list[str]:
+        arguments = ["--zip", "--dest", directory_path]
+
+        if self.own_settings.proxy:
+            arguments.extend(["--proxy", str(self.own_settings.proxy)])
+
+        if self.settings.gallery_dl.config_file:
+            arguments.extend(["--config", str(self.settings.gallery_dl.config_file)])
+
+        if self.settings.gallery_dl.extra_arguments:
+            arguments.extend(shlex.split(self.settings.gallery_dl.extra_arguments))
+
+        arguments.append("--")
+        arguments.append(link)
+        return arguments
+
     def start_download(self) -> None:
 
         if not self.gallery or not self.gallery.link:
@@ -433,27 +450,23 @@ class BaseGalleryDLDownloader(BaseDownloader):
 
         directory_path = mkdtemp(dir=self.settings.temp_directory_path)
         try:
-            arguments = ["--zip", "--dest", "{}".format(directory_path)]
+            try:
+                arguments = self.build_arguments(directory_path, self.gallery.link)
+            except ValueError as exc:
+                self.return_code = 0
+                logger.error("Invalid gallery_dl.extra_arguments: {}".format(exc))
+                return
 
-            if self.own_settings.proxy:
-                arguments.append("--proxy")
-                arguments.append("{}".format(self.own_settings.proxy))
-
-            if self.settings.gallery_dl.config_file:
-                arguments.append("--config")
-                arguments.append("{}".format(self.settings.gallery_dl.config_file))
-
-            if self.settings.gallery_dl.extra_arguments:
-                arguments.append("{}".format(self.settings.gallery_dl.extra_arguments))
-
-            arguments.append("{}".format(self.gallery.link))
-
-            logger.info("Calling gallery-dl: {}.".format(" ".join([exe_path_to_use, *arguments])))
+            logger.info("Calling gallery-dl: {}.".format(shlex.join([exe_path_to_use, *arguments])))
 
             self.download_event = self.create_download_event(self.gallery.link, self.type, "")
 
             process_result = subprocess.run(
-                [exe_path_to_use, *arguments], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True
+                [exe_path_to_use, *arguments],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                universal_newlines=True,
+                shell=False,
             )
 
             if process_result.returncode != 0:

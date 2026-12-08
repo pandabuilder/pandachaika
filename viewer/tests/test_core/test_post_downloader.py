@@ -1,6 +1,5 @@
 import os
 import ssl
-import tempfile
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
@@ -11,6 +10,7 @@ from core.base.setup import Settings
 from core.downloaders.postdownload import PostDownloader
 from core.workers.download_progress import DownloadProgressChecker
 from viewer.models import Archive, DownloadEvent, Gallery
+from viewer.tests.support import temp_dir
 
 
 
@@ -103,7 +103,7 @@ class PostDownloaderFTPTest(TestCase):
         from core.downloaders.postdownload import FTPSource
 
         source = FTPSource(self.downloader, "hath", "/remote")
-        dest = os.path.join(tempfile.mkdtemp(), "001.jpg")
+        dest = os.path.join(temp_dir(self), "001.jpg")
         with patch.object(
             self.downloader, "write_file_update_progress", side_effect=[ConnectionResetError("reset"), "226"]
         ) as mock_write:
@@ -448,7 +448,7 @@ class PostDownloaderFTPTest(TestCase):
         # Torrent client returns nothing (torrent removed or ID not found)
         mock_client.get_download_progress.return_value = []
         mock_get_torrent_client.return_value = mock_client
-        settings.torrent["download_dir"] = tempfile.mkdtemp()
+        settings.torrent["download_dir"] = temp_dir(self)
 
         checker.force_run_once = True
         # Nothing in the download folder, and the lifespan expired: purged and requeued.

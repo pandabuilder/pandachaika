@@ -2,7 +2,6 @@ import os
 import shutil
 import stat
 import struct
-import tempfile
 import zlib
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
@@ -19,6 +18,7 @@ from core.downloaders.postdownload import PostDownloader, TransferResult
 from core.providers.panda.settings import OwnSettings as PandaSettings
 from core.workers.download_progress import DownloadProgressChecker, TransferReason
 from viewer.models import Archive, DownloadEvent, Gallery
+from viewer.tests.support import temp_dir
 
 
 def _rar4_block(head_type: int, flags: int, body: bytes, data: bytes = b"") -> bytes:
@@ -55,7 +55,7 @@ class DownloadTransferTest(TestCase):
     """DownloadProgressChecker follows torrent/H@H downloads and transfers them when finished."""
 
     def setUp(self):
-        self.temp_dir = tempfile.mkdtemp()
+        self.temp_dir = temp_dir(self)
         self.media_dir = os.path.join(self.temp_dir, "media")
         self.torrent_dir = os.path.join(self.temp_dir, "torrents")
         self.hath_dir = os.path.join(self.temp_dir, "hath")
@@ -82,9 +82,6 @@ class DownloadTransferTest(TestCase):
         media_override = override_settings(MEDIA_ROOT=self.media_dir)
         media_override.enable()
         self.addCleanup(media_override.disable)
-
-    def tearDown(self):
-        shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def create_download(self, method, gid="123", filesize=0, download_id="abc"):
         gallery = Gallery.objects.create(gid=gid, provider="panda", title="Title", filesize=filesize)

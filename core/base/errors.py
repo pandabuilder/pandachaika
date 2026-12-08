@@ -9,3 +9,10 @@ class ProviderBannedError(Exception):
         self.retry_after = max(0.0, float(retry_after))
         self.url = url
         super().__init__(f"Provider {provider!r} is temporarily banning requests, retry in {self.retry_after:.0f}s")
+
+
+class TaskFailedError(Exception):
+    """A task ran and failed for a known reason, which the code raising this has already logged.
+
+    The worker marks the task failed with this message, without logging a traceback for it again.
+    """

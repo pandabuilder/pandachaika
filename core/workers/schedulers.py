@@ -54,11 +54,24 @@ class BaseScheduler(object):
         except Exception:
             pass
 
+    def report_error(self, error: BaseException | str) -> None:
+        """Tell the rest of the app (notifications) that a run of this scheduler failed. Never raises."""
+        if isinstance(error, BaseException):
+            error = "{}: {}".format(type(error).__name__, error)
+        try:
+            from viewer.signals import scheduler_error
+
+            scheduler_error.send(sender=type(self), name=self.thread_name, error=error)
+        except Exception:
+            logger.warning("Could not send the scheduler error signal for %s", self.thread_name, exc_info=True)
+
     def job_container(self) -> None:
         try:
             self.job()
-        except BaseException:
+        except BaseException as e:
             logger.critical(traceback.format_exc())
+            if isinstance(e, Exception):
+                self.report_error("The scheduler stopped: {}: {}".format(type(e).__name__, e))
         finally:
             from django.db import connections
             connections.close_all()

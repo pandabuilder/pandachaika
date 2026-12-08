@@ -1,0 +1,21 @@
+{% extends "viewer/base.html" %}
+{% block title %}Explorer | {{ block.super }}{% endblock %}
+{% block sidebar %}{% endblock %}
+{% load static %}
+{% load django_vite %}
+{% block extra_head %}
+{% if es_enabled %}
+{% vite_asset 'src/main.tsx' app="explorer" %}
+{% endif %}
+{% endblock %}
+
+{% block content %}
+{% if es_enabled %}
+<noscript>You need to enable JavaScript to run this app.</noscript>
+<div id="root" data-indexes="{{ es_indexes|join:' ' }}"></div>
+{% else %}
+<div class="container-fluid py-3">
+  <div class="alert alert-info">Elasticsearch is disabled for this instance, the Explorer is not available.</div>
+</div>
+{% endif %}
+{% endblock %}

@@ -207,13 +207,14 @@ class FolderCrawler(object):
 
         return args
 
-    def start_crawling(self, arg_line: list[str]) -> None:
+    def start_crawling(self, arg_line: list[str]) -> DataDict | None:
+        """Run the folder crawler with command line style arguments. Returns what it did (None on invalid arguments)."""
 
         args = self.get_args(arg_line)
 
         if isinstance(args, ArgumentParserError):
             logger.info(str(args))
-            return
+            return None
 
         files = []
         do_not_replace = False
@@ -222,6 +223,7 @@ class FolderCrawler(object):
         if args.remove_missing_files:
             found_archives = Archive.objects.all()
 
+            removed = 0
             if found_archives:
                 logger.info("Checking {} archives for existence in filesystem".format(found_archives.count()))
                 for archive in found_archives:
@@ -230,20 +232,23 @@ class FolderCrawler(object):
                         continue
                     if not os.path.isfile(archive.zipped.path):
                         Archive.objects.delete_by_filter(pk=archive.pk)
+                        removed += 1
 
-            return
+            return {"mode": "remove_missing_files", "removed": removed}
         elif args.display_missing_files:
 
             found_archives = Archive.objects.all()
 
+            missing = 0
             if found_archives:
                 logger.info("Checking {} archives for existence in filesystem".format(found_archives.count()))
                 for archive in found_archives:
                     if archive.is_cold_stored:
                         continue
                     if not os.path.isfile(archive.zipped.path):
+                        missing += 1
                         logger.info("Filename: {} doesn't exist".format(archive.zipped.path))
-            return
+            return {"mode": "display_missing_files", "missing": missing}
         elif args.rematch_non_matches:
             self.settings.rematch_file_list = ["non-match"]
             self.settings.rematch_file = True
@@ -282,6 +287,8 @@ class FolderCrawler(object):
         elif args.recalc_missing_crc32:
 
             found_archives = Archive.objects.filter(crc32="")
+            recalculated = 0
+            missing = 0
 
             if found_archives:
                 logger.info("Calculating {} archives with missing CRC32".format(found_archives.count()))
@@ -293,16 +300,20 @@ class FolderCrawler(object):
                         )
                         values = {"crc32": crc32}
                         Archive.objects.add_or_update_from_values(values, pk=archive.pk)
+                        recalculated += 1
                     else:
+                        missing += 1
                         logger.info(
                             "Archive {} of {}, path: {} does not exist".format(
                                 (cnt + 1), found_archives.count(), archive.zipped.path
                             )
                         )
-            return
+            return {"mode": "recalc_missing_crc32", "recalculated": recalculated, "missing": missing}
         elif args.all_filenames_to_title:
 
             archives_filename_to_title = Archive.objects.exclude(title="")
+            wrong_names = 0
+            renamed = 0
 
             if archives_filename_to_title:
                 logger.info("Checking {} archives".format(archives_filename_to_title.count()))
@@ -317,13 +328,15 @@ class FolderCrawler(object):
                         os.path.join(self.settings.MEDIA_ROOT, current_path)
                     ):
                         logger.info("Filename should be {} but it's {}".format(current_path, archive.zipped.path))
+                        wrong_names += 1
                         if args.filename_to_title == "rename":
                             os.rename(archive.zipped.path, os.path.join(self.settings.MEDIA_ROOT, current_path))
                             values = {
                                 "zipped": current_path,
                             }
                             Archive.objects.add_or_update_from_values(values, pk=archive.pk)
-            return
+                            renamed += 1
+            return {"mode": "filenames_to_title", "wrong_names": wrong_names, "renamed": renamed}
 
         elif args.rematch_from_internal_gallery_titles or args.display_match_from_internal_gallery_titles:
             apply_matches = bool(args.rematch_from_internal_gallery_titles)
@@ -356,7 +369,7 @@ class FolderCrawler(object):
                 if apply_matches:
                     engine.link_archive(archive, outcome.best)
             logger.info("Local gallery matching ended: {}".format(engine.report.summary()))
-            return
+            return {"mode": "internal_gallery_titles", "applied": apply_matches, **self.report_dict(engine)}
         else:
             for folder in args.folder:
                 p = os.path.normpath(os.path.join(self.settings.MEDIA_ROOT, folder))
@@ -373,6 +386,8 @@ class FolderCrawler(object):
 
         if args.rename_to_title:
             logger.info("Checking {} archives".format(len(files)))
+            wrong_names = 0
+            renamed = 0
             for cnt, filepath in enumerate(files):
 
                 archive_to_rename = Archive.objects.filter(zipped=filepath).first()
@@ -386,6 +401,7 @@ class FolderCrawler(object):
                         os.path.join(self.settings.MEDIA_ROOT, current_path)
                     ):
                         logger.info("Filename should be {} but it's {}".format(current_path, filepath))
+                        wrong_names += 1
                         if args.rename_to_title == "rename":
                             os.rename(
                                 os.path.join(self.settings.MEDIA_ROOT, filepath),
@@ -395,7 +411,8 @@ class FolderCrawler(object):
                                 "zipped": current_path,
                             }
                             Archive.objects.add_or_update_from_values(values, zipped=filepath)
-            return
+                            renamed += 1
+            return {"mode": "rename_to_title", "files": len(files), "wrong_names": wrong_names, "renamed": renamed}
 
         if args.set_reason:
             self.settings.archive_reason = args.set_reason
@@ -404,6 +421,16 @@ class FolderCrawler(object):
             self.settings.archive_source = args.set_source
 
         # The creation of the files list ends here. From here onwards, it's processing them.
+
+        summary: DataDict = {
+            "mode": "match",
+            "files": len(files),
+            "matched": 0,
+            "unmatched": 0,
+            "copied": 0,
+            "corrupt": 0,
+            "already_matched": 0,
+        }
 
         if len(files) == 0:
             logger.info("No file matching needed, skipping matchers")
@@ -440,9 +467,11 @@ class FolderCrawler(object):
                             logger.info("File was already matched before, but rematch is ordered")
                         else:
                             logger.info("File was already matched before, not rematching")
+                            summary["already_matched"] += 1
                             continue
                     else:
                         logger.info("Match already saved, skipping")
+                        summary["already_matched"] += 1
                         continue
                 else:
                     # Test for corrupt files
@@ -490,6 +519,7 @@ class FolderCrawler(object):
                         resulting_archive.fill_other_file_data(other_file_datas)
                         if self.settings.mark_similar_new_archives:
                             resulting_archive.create_marks_for_similar_archives()
+                        summary["corrupt"] += 1
                         continue
 
                     # Look for previous matches
@@ -524,6 +554,7 @@ class FolderCrawler(object):
                             resulting_archive.fill_other_file_data(other_file_datas)
                             if self.settings.mark_similar_new_archives:
                                 resulting_archive.create_marks_for_similar_archives()
+                            summary["copied"] += 1
                             continue
                         else:
                             logger.info("Matching independently and ignoring previous match")
@@ -550,6 +581,7 @@ class FolderCrawler(object):
 
                 logger.info("Time taken to match file {}: {:.2f} seconds.".format(filepath, (end_time - start_time)))
 
+                summary["matched" if match_result else "unmatched"] += 1
                 if not match_result and not do_not_replace:
                     logger.info("Could not match with any matcher, adding as non-match.")
                     filesize, filecount, other_file_datas = get_zip_fileinfo(
@@ -609,5 +641,23 @@ class FolderCrawler(object):
                     logger.info(result_message)
 
             logger.info("Folder crawler matching ({}): {}".format(match_mode, engine.report.summary()))
+            summary["match_mode"] = match_mode.value
+            summary["errors"] = engine.report.errors
+            if engine.report.skipped_providers:
+                summary["skipped_providers"] = dict(engine.report.skipped_providers)
 
         logger.info("Folder crawler done.")
+        return summary
+
+    @staticmethod
+    def report_dict(engine: MatchingEngine) -> DataDict:
+        report = engine.report
+        result: DataDict = {
+            "processed": report.processed,
+            "with_candidates": report.with_candidates,
+            "linked": report.linked,
+            "errors": report.errors,
+        }
+        if report.skipped_providers:
+            result["skipped_providers"] = dict(report.skipped_providers)
+        return result

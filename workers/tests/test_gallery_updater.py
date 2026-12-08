@@ -17,8 +17,12 @@ User = get_user_model()
 
 
 class GalleryMetadataUpdaterTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="updater_user", password="password123")
+
     def setUp(self):
-        self.user = User.objects.create_user(username="updater_user", password="password123")
         self.settings = Settings(load_from_disk=False)
         self.settings.archive_user = self.user
         self.settings.event_action = "UPDATE_METADATA"
@@ -270,8 +274,12 @@ class GalleryMetadataUpdaterTests(TestCase):
 
 
 class GalleryUpdaterWorkerIntegrationTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="worker_updater", password="password123")
+
     def setUp(self):
-        self.user = User.objects.create_user(username="worker_updater", password="password123")
         self.settings = Settings(load_from_disk=False)
         self.runner = WorkerRunner(self.settings, enable_schedulers=False)
 

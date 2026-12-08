@@ -39,6 +39,7 @@ class TimedDatabasePruner(BaseScheduler):
                     logger.info("Scheduled database pruning finished: %s", res)
             except Exception as e:
                 logger.critical("Error during scheduled database pruning: %s", e)
+                self.report_error(e)
             finally:
                 # Always record the run, even when pruning is disabled or failed. Without it the scheduler would
                 # find itself overdue immediately and spin.

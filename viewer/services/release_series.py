@@ -23,7 +23,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.urls import reverse
 from django.utils import timezone
 
@@ -404,13 +404,35 @@ def _languages_ok(languages: set[str], allowed: set[str]) -> bool:
     return not allowed or languages <= allowed
 
 
-def _to_date(value: datetime.datetime | None) -> datetime.date | None:
+def _to_date(value: datetime.datetime | None, tz: datetime.tzinfo | None = None) -> datetime.date | None:
     if value is None:
         return None
-    return timezone.localtime(value).date() if timezone.is_aware(value) else value.date()
+    if timezone.is_aware(value):
+        return value.astimezone(tz or timezone.get_current_timezone()).date()
+    return value.date()
+
+
+def _ilike_pattern(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def _title_q(contains: list[str]) -> Q:
+    q = Q()
+    for text in contains:
+        q |= Q(title__ss=_ilike_pattern(text))
+    return q
+
+
+def _covers_terms(superset: list[str], subset: list[str]) -> bool:
+    """Whether every lowercase term in ``subset`` contains some term in ``superset``."""
+    return bool(superset) and bool(subset) and all(any(sup in sub for sup in superset) for sub in subset)
 
 
 GALLERY_STATUS_LABELS = {value: label for value, label in Gallery.StatusChoices.choices}
+
+GalleryRow = tuple[int, str, datetime.datetime | None, int, str]
+ArchiveRow = tuple[int, str, datetime.datetime | None, bool, bool, int | None]
 
 
 def _series_filters(series: ReleaseSeries) -> tuple[list[str], list[str], list[tuple[str, str]], set[str]]:
@@ -426,68 +448,188 @@ def collect_candidates(series: ReleaseSeries) -> tuple[list[Entry], int]:
 
     :return: the candidates, and how many were skipped because of their language.
     """
-    contains, excludes, tag_specs, allowed = _series_filters(series)
-    if not contains and not tag_specs:
-        raise ConfigError("Set at least a title text or a tag, to find the series' galleries and archives.")
+    return collect_candidates_batch([series])[0]
 
-    title_q = Q()
-    for text in contains:
-        title_q |= Q(title__icontains=text)
-    tag_ids: list[int] | None = None
-    if tag_specs:
-        tag_q = Q()
-        for scope, name in tag_specs:
+
+def collect_candidates_batch(series_list: list[ReleaseSeries]) -> list[tuple[list[Entry], int]]:
+    """Collect candidates for one or more series, sharing tag/language/archive lookups across the batch.
+
+    Raises ``ConfigError`` if any series in ``series_list`` has neither ``title_contains`` nor ``tags``.
+    """
+    if not series_list:
+        return []
+
+    parsed_filters: list[tuple[list[str], list[str], list[tuple[str, str]], set[str]]] = []
+    for series in series_list:
+        contains, excludes, tag_specs, allowed = _series_filters(series)
+        if not contains and not tag_specs:
+            raise ConfigError("Set at least a title text or a tag, to find the series' galleries and archives.")
+        parsed_filters.append((contains, excludes, tag_specs, allowed))
+
+    # 1. Resolve all series filter tags and language:* tags in a single Tag query.
+    need_languages = any(allowed for _, _, _, allowed in parsed_filters)
+    all_tag_specs = {spec for _, _, tag_specs, _ in parsed_filters for spec in tag_specs}
+    lang_tag_names: dict[int, str] = {}
+    tag_ids_by_spec: dict[tuple[str, str], list[int]] = defaultdict(list)
+    if need_languages or all_tag_specs:
+        tag_q = Q(scope="language") if need_languages else Q()
+        for scope, name in all_tag_specs:
             tag_q |= Q(scope=scope, name=name)
-        tag_ids = list(Tag.objects.filter(tag_q).values_list("id", flat=True))
-        if not tag_ids:
-            return [], 0
+        for tid, scope, name in Tag.objects.filter(tag_q).order_by().values_list("id", "scope", "name"):
+            if scope == "language":
+                lang_tag_names[tid] = name.lower()
+            if (scope, name) in all_tag_specs:
+                tag_ids_by_spec[(scope, name)].append(tid)
 
-    galleries = Gallery.objects.filter(title_q)
-    archives = Archive.objects.filter(title_q)
-    if tag_ids is not None:
-        galleries = galleries.filter(tags__in=tag_ids)
-        archives = archives.filter(tags__in=tag_ids)
-    gallery_rows = {
-        row["id"]: row for row in galleries.values("id", "title", "posted", "status", "provider").distinct()
-    }
-    archive_rows = {
-        row["id"]: row
-        for row in archives.values("id", "title", "create_date", "binned", "file_deleted", "gallery_id").distinct()
-    }
+    # 2. Group series by their resolved tag IDs (for tagged series) or fetch via trigram ILIKE (for untagged series).
+    series_tag_ids: list[tuple[int, ...] | None] = []
+    tagged_groups: dict[tuple[int, ...], list[int]] = defaultdict(list)
+    untagged_indices: list[int] = []
+    for idx, (_, _, tag_specs, _) in enumerate(parsed_filters):
+        if tag_specs:
+            ids = tuple(sorted({tid for spec in tag_specs for tid in tag_ids_by_spec.get(spec, ())}))
+            series_tag_ids.append(ids)
+            if ids:
+                tagged_groups[ids].append(idx)
+        else:
+            series_tag_ids.append(None)
+            untagged_indices.append(idx)
 
-    gallery_langs = _language_tags(Gallery.tags.through, "gallery_id", list(gallery_rows))
-    archive_langs = _language_tags(ArchiveTag, "archive_id", list(archive_rows))
+    raw_galleries: dict[int, list[GalleryRow]] = {}
+    raw_archives: dict[int, list[ArchiveRow]] = {}
+    need_python_contains: set[int] = set()
 
-    entries: list[Entry] = []
-    skipped_language = 0
-    for pk, row in gallery_rows.items():
-        title = row["title"] or ""
-        if any(x in title.lower() for x in excludes):
+    gallery_fields = ("id", "title", "posted", "status", "provider")
+    archive_fields = ("id", "title", "create_date", "binned", "file_deleted", "gallery_id")
+    gallery_tag_through: typing.Any = Gallery.tags.through
+
+    for tag_ids, indices in tagged_groups.items():
+        g_exists = Exists(gallery_tag_through.objects.filter(gallery_id=OuterRef("pk"), tag_id__in=tag_ids))
+        a_exists = Exists(ArchiveTag.objects.filter(archive_id=OuterRef("pk"), tag_id__in=tag_ids))
+        g_qs = Gallery.objects.filter(g_exists)
+        a_qs = Archive.objects.filter(a_exists)
+        if len(indices) == 1:
+            contains = parsed_filters[indices[0]][0]
+            if contains:
+                tq = _title_q(contains)
+                g_qs = g_qs.filter(tq)
+                a_qs = a_qs.filter(tq)
+        else:
+            # Shared tag group (e.g. multiple anthology series): fetch the tag set once and filter titles in Python.
+            need_python_contains.update(indices)
+        g_rows = list(g_qs.values_list(*gallery_fields))
+        a_rows = list(a_qs.values_list(*archive_fields))
+        for idx in indices:
+            raw_galleries[idx] = g_rows
+            raw_archives[idx] = a_rows
+
+    # Fetch untagged series via ILIKE (trigram index), reusing already-fetched superset queries when covered.
+    fetched_untagged: list[tuple[list[str], list[GalleryRow], list[ArchiveRow]]] = []
+    untagged_indices.sort(key=lambda i: min(len(t) for t in parsed_filters[i][0]))
+    for idx in untagged_indices:
+        contains = parsed_filters[idx][0]
+        contains_l = [c.lower() for c in contains]
+        reused = next(
+            ((g_rows, a_rows) for sup_terms, g_rows, a_rows in fetched_untagged if _covers_terms(sup_terms, contains_l)),
+            None,
+        )
+        if reused is not None:
+            raw_galleries[idx], raw_archives[idx] = reused
+            need_python_contains.add(idx)
+        else:
+            tq = _title_q(contains)
+            g_rows = list(Gallery.objects.filter(tq).values_list(*gallery_fields))
+            a_rows = list(Archive.objects.filter(tq).values_list(*archive_fields))
+            fetched_untagged.append((contains_l, g_rows, a_rows))
+            raw_galleries[idx] = g_rows
+            raw_archives[idx] = a_rows
+
+    # 3. Apply title_contains (where grouped/reused) and title_excludes BEFORE language and archive-existence lookups.
+    filtered_galleries: list[list[GalleryRow]] = []
+    filtered_archives: list[list[ArchiveRow]] = []
+    lang_gallery_ids: set[int] = set()
+    lang_archive_ids: set[int] = set()
+    known_archived_gallery_ids: set[int] = set()
+
+    for idx, (contains, excludes, tag_specs, allowed) in enumerate(parsed_filters):
+        if tag_specs and not series_tag_ids[idx]:
+            filtered_galleries.append([])
+            filtered_archives.append([])
             continue
-        if not _languages_ok(gallery_langs.get(pk, set()), allowed):
-            skipped_language += 1
-            continue
-        detail = row["provider"] or ""
-        if row["status"] != Gallery.StatusChoices.NORMAL:
-            detail = f"{detail}, {GALLERY_STATUS_LABELS.get(row['status'], row['status'])}".strip(", ")
-        entries.append(Entry("gallery", pk, title, _to_date(row["posted"]), detail))
-    with_archive = _galleries_with_archives([e.pk for e in entries])
-    for entry in entries:
-        entry.has_archive = entry.pk in with_archive
-    for pk, archive_row in archive_rows.items():
-        title = archive_row["title"] or ""
-        if any(x in title.lower() for x in excludes):
-            continue
-        if not _languages_ok(archive_langs.get(pk, set()), allowed):
-            skipped_language += 1
-            continue
-        flags = []
-        if archive_row["binned"]:
-            flags.append("in Recycle Bin")
-        if archive_row["file_deleted"]:
-            flags.append("file deleted")
-        entries.append(Entry("archive", pk, title, _to_date(archive_row["create_date"]), ", ".join(flags)))
-    return entries, skipped_language
+        contains_l = [c.lower() for c in contains] if idx in need_python_contains else []
+        g_keep: list[GalleryRow] = []
+        for g_row in raw_galleries[idx]:
+            title_l = (g_row[1] or "").lower()
+            if contains_l and not any(c in title_l for c in contains_l):
+                continue
+            if excludes and any(x in title_l for x in excludes):
+                continue
+            g_keep.append(g_row)
+            if allowed:
+                lang_gallery_ids.add(g_row[0])
+        a_keep: list[ArchiveRow] = []
+        for a_row in raw_archives[idx]:
+            if a_row[5] is not None:
+                known_archived_gallery_ids.add(a_row[5])
+            title_l = (a_row[1] or "").lower()
+            if contains_l and not any(c in title_l for c in contains_l):
+                continue
+            if excludes and any(x in title_l for x in excludes):
+                continue
+            a_keep.append(a_row)
+            if allowed:
+                lang_archive_ids.add(a_row[0])
+        filtered_galleries.append(g_keep)
+        filtered_archives.append(a_keep)
+
+    # 4. Batch language tag lookups without joining viewer_tag (using the pre-fetched language:* tag IDs).
+    gallery_langs = _language_tags_by_ids(gallery_tag_through, "gallery_id", list(lang_gallery_ids), lang_tag_names)
+    archive_langs = _language_tags_by_ids(ArchiveTag, "archive_id", list(lang_archive_ids), lang_tag_names)
+
+    # 5. Build entries after language filtering, then batch _galleries_with_archives for remaining galleries.
+    tz = timezone.get_current_timezone()
+    per_series_gallery_entries: list[list[Entry]] = []
+    per_series_archive_entries: list[list[Entry]] = []
+    per_series_skipped: list[int] = []
+    unchecked_gallery_ids: set[int] = set()
+
+    for idx, (_, _, _, allowed) in enumerate(parsed_filters):
+        g_entries: list[Entry] = []
+        a_entries: list[Entry] = []
+        skipped_language = 0
+        for pk, raw_title, posted, status, provider in filtered_galleries[idx]:
+            if allowed and not _languages_ok(gallery_langs.get(pk, set()), allowed):
+                skipped_language += 1
+                continue
+            detail = provider or ""
+            if status != Gallery.StatusChoices.NORMAL:
+                detail = f"{detail}, {GALLERY_STATUS_LABELS.get(status, status)}".strip(", ")
+            g_entries.append(Entry("gallery", pk, raw_title or "", _to_date(posted, tz), detail))
+            if pk not in known_archived_gallery_ids:
+                unchecked_gallery_ids.add(pk)
+        for pk, raw_title, create_date, binned, file_deleted, _gallery_id in filtered_archives[idx]:
+            if allowed and not _languages_ok(archive_langs.get(pk, set()), allowed):
+                skipped_language += 1
+                continue
+            flags = []
+            if binned:
+                flags.append("in Recycle Bin")
+            if file_deleted:
+                flags.append("file deleted")
+            a_entries.append(Entry("archive", pk, raw_title or "", _to_date(create_date, tz), ", ".join(flags)))
+        per_series_gallery_entries.append(g_entries)
+        per_series_archive_entries.append(a_entries)
+        per_series_skipped.append(skipped_language)
+
+    with_archive = known_archived_gallery_ids | _galleries_with_archives(list(unchecked_gallery_ids))
+    output: list[tuple[list[Entry], int]] = []
+    for g_entries, a_entries, skipped_language in zip(
+        per_series_gallery_entries, per_series_archive_entries, per_series_skipped
+    ):
+        for entry in g_entries:
+            entry.has_archive = entry.pk in with_archive
+        output.append((g_entries + a_entries, skipped_language))
+    return output
 
 
 def _galleries_with_archives(ids: list[int]) -> set[int]:
@@ -498,13 +640,30 @@ def _galleries_with_archives(ids: list[int]) -> set[int]:
     return with_archive
 
 
-def _language_tags(through: typing.Any, fk: str, ids: list[int]) -> dict[int, set[str]]:
+def _language_tags_by_ids(
+    through: typing.Any, fk: str, ids: list[int], lang_tag_names: dict[int, str]
+) -> dict[int, set[str]]:
     langs: dict[int, set[str]] = defaultdict(set)
+    if not ids or not lang_tag_names:
+        return langs
+    lang_tag_ids = list(lang_tag_names)
     for start in range(0, len(ids), CHUNK):
-        rows = through.objects.filter(**{f"{fk}__in": ids[start : start + CHUNK], "tag__scope": "language"})
-        for owner_id, name in rows.values_list(fk, "tag__name"):
-            langs[owner_id].add(name.lower())
+        rows = (
+            through.objects.filter(**{f"{fk}__in": ids[start : start + CHUNK], "tag_id__in": lang_tag_ids})
+            .order_by()
+        )
+        for owner_id, tag_id in rows.values_list(fk, "tag_id"):
+            langs[owner_id].add(lang_tag_names[tag_id])
     return langs
+
+
+def _language_tags(through: typing.Any, fk: str, ids: list[int]) -> dict[int, set[str]]:
+    if not ids:
+        return defaultdict(set)
+    lang_tag_names = {
+        tid: name.lower() for tid, name in Tag.objects.filter(scope="language").order_by().values_list("id", "name")
+    }
+    return _language_tags_by_ids(through, fk, ids, lang_tag_names)
 
 
 # --- Check ---
@@ -708,17 +867,49 @@ def _number_rows(by_key: dict[Key, Issue], first: int, last: int) -> list[Row]:
 
 def check_series(series: ReleaseSeries, today: datetime.date | None = None) -> SeriesResult:
     """Compare a series' galleries and archives with the issues its schedule expects."""
+    return check_all_series([series], today=today)[0]
+
+
+def check_all_series(
+    series_list: list[ReleaseSeries], today: datetime.date | None = None
+) -> list[SeriesResult]:
+    """Compare multiple series with their schedules, batching candidate lookups across the list."""
     today = today or timezone.localdate()
-    result = SeriesResult(series=series)
-    try:
-        patterns = compile_title_patterns(series)
-        if not patterns:
-            raise ConfigError("Set a title regex to read the issue from the titles.")
-        periods = parse_schedule(series.key_type, series.schedule)
-        entries, result.skipped_language = collect_candidates(series)
-    except ConfigError as e:
-        result.error = str(e)
-        return result
+    results: list[SeriesResult] = [SeriesResult(series=series) for series in series_list]
+    valid: list[tuple[int, ReleaseSeries, list[re.Pattern[str]], list[Period]]] = []
+
+    for idx, series in enumerate(series_list):
+        try:
+            patterns = compile_title_patterns(series)
+            if not patterns:
+                raise ConfigError("Set a title regex to read the issue from the titles.")
+            periods = parse_schedule(series.key_type, series.schedule)
+            contains, _, tag_specs, _ = _series_filters(series)
+            if not contains and not tag_specs:
+                raise ConfigError("Set at least a title text or a tag, to find the series' galleries and archives.")
+        except ConfigError as e:
+            results[idx].error = str(e)
+            continue
+        valid.append((idx, series, patterns, periods))
+
+    if not valid:
+        return results
+
+    batched = collect_candidates_batch([series for _, series, _, _ in valid])
+    for (idx, series, patterns, periods), (entries, skipped_language) in zip(valid, batched):
+        results[idx] = _build_series_result(series, patterns, periods, entries, skipped_language, today)
+    return results
+
+
+def _build_series_result(
+    series: ReleaseSeries,
+    patterns: list[re.Pattern[str]],
+    periods: list[Period],
+    entries: list[Entry],
+    skipped_language: int,
+    today: datetime.date,
+) -> SeriesResult:
+    result = SeriesResult(series=series, skipped_language=skipped_language)
     key_type = series.key_type
     result.candidates = len(entries)
 

@@ -1,190 +1,136 @@
-<div id="search-gallery-form">
-<form action="{{ request.get_full_path }}" method="GET">
-  {% for field in search_form %}
-    <div class="page-line">
-      {{ field.errors }}
-      {{ field }}
-    </div>
-  {% endfor %}
-  <div class="page-line row g-1 align-items-center">
-  {% for field in form_simple %}
-      <div class="col-md-auto">
-      <div class="input-group align-items-center">
-        {{ field.label_tag }}{{ field }}
-      </div>
-      </div>
-  {% endfor %}
-    <div class="col-md-auto">
-      <div class="input-group align-items-center">
-        <label for="sort">Sort</label>
-        <select id="sort" name="sort" class="form-control">
-          <option value="posted" {% if prm.sort == "posted" %} selected{% endif %}>posted date</option>
-          {% if user.is_authenticated %}
-            <option value="create_date" {% if prm.sort == "create_date" %} selected{% endif %}>create date</option>
-            <option value="last_modified" {% if prm.sort == "last_modified" %} selected{% endif %}>last modified</option>
-            <option value="public_date" {% if prm.sort == "public_date" %} selected{% endif %}>public date</option>
-          {% else %}
-            <option value="public_date" {% if prm.sort == "public_date" %} selected{% endif %}>public date</option>
-          {% endif %}
-          <option value="title" {% if prm.sort == "title" %} selected{% endif %}>title</option>
-          <option value="title_jpn" {% if prm.sort == "title_jpn" %} selected{% endif %}>title jpn</option>
-          <option value="rating" {% if prm.sort == "rating" %} selected{% endif %}>rating</option>
-          <option value="filecount" {% if prm.sort == "filecount" %} selected{% endif %}>images</option>
-          <option value="filesize" {% if prm.sort == "filesize" %} selected{% endif %}>size</option>
-          <option value="category" {% if prm.sort == "category" %} selected{% endif %}>category</option>
-        </select>
-      </div>
-  </div>
-  <div class="col-md-auto">
-    <select id="asc_desc" name="asc_desc" class="form-control me-sm-1" title="sort_order" aria-label="sort_order">
-      <option value="asc" {% if request.GET.asc_desc == "asc" %} selected{% endif %}>ascending</option>
-      <option value="desc" {% if request.GET.asc_desc == "desc" %} selected{% endif %}>descending</option>
-    </select>
-  </div>
-  <div class="col-md-auto">
-    <div class="form-check">
-        <input id="checkbox2" class="form-check-input" type="checkbox" name="non_public" value="1" {% if request.GET.non_public == '1' %}checked{% endif %}><label for="checkbox2">Private</label>
-    </div>
-  </div>
-  <div class="col-md-auto">
-    <div class="form-check">
-        <input id="checkbox3" class="form-check-input" type="checkbox" name="public" value="1" {% if request.GET.public == '1' %}checked{% endif %}><label for="checkbox3">Public</label>
-    </div>
-  </div>
-  <div class="col-md-auto">
-    <div class="form-check">
-        <input id="checkbox4" class="form-check-input" type="checkbox" name="groupless" value="1" {% if request.GET.groupless == '1' %}checked{% endif %}><label for="checkbox4">Groupless</label>
-    </div>
-  </div>
-  </div>
-  <div class="page-line g-1 row">
-    <div class="col-md-auto">
-        <button id="toggle-all" class="btn btn-secondary" type="button">Toggle All</button>
-    </div>
-    <div class="col-md-auto">
-        <button type="submit" name="apply" class="btn btn-info">Search</button>
-        <a class="btn btn-light" href="{{ request.path }}?add_multiple=">Clear</a>
-    </div>
-  </div>
-  <input id="add_multiple" name="add_multiple" type="hidden" value="">
-</form>
-<form action="{{ request.get_full_path }}" method="POST">{% csrf_token %}
 {% load viewer_extras %}
-<!-- Next/Prev page links  -->
-{% if search_results.object_list and search_results.paginator.num_pages > 1 %}
-  <div>
-    <nav aria-label="Middle navigation">
-      <ul class="pagination justify-content-center my-0">
-        <li class="page-item{% if search_results.number == 1 %} disabled{% endif %}">
-          <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-            <span aria-hidden="true">&laquo;</span>
-          </a>
-        </li>
-        {% if search_results.has_previous %}
-          <li class="page-item"><a class="page-link" href="?{% url_replace 'page' search_results.previous_page_number %}">Previous</a></li>
-        {% else %}
-          <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
-        {% endif %}
-        <li class="page-item">
-          <div class="mid-item">Page {{ search_results.number }} of {{ search_results.paginator.num_pages }}</div>
-        </li>
-        {% if search_results.has_next %}
-          <li class="page-item"><a class="page-link" href="?{% url_replace 'page' search_results.next_page_number %}">Next</a></li>
-        {% else %}
-          <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
-        {% endif %}
-        <li class="page-item{% if search_results.number == search_results.paginator.num_pages %} disabled{% endif %}">
-          <a class="page-link" href="?{% url_replace 'page' search_results.paginator.num_pages %}" aria-label="Last">
-            <span aria-hidden="true">&raquo;</span>
-          </a>
-        </li>
-      </ul>
-    </nav>
-  </div>
-{% endif %}
-  <table class="table table-bordered table-sm generic-table">
-    <thead>
-    <tr>
-      <th>Select</th><th>Title</th><th>ID</th><th>Source</th><th>Size</th><th>Images</th><th>Category</th><th>Reason</th><th>Added</th><th>Public</th>
-    </tr>
-    </thead>
-    <tbody>
-    {% for gallery in search_results %}
-      <tr>
-        <td class="text-center">
-          <input id="checkbox-{{ gallery.id }}" class="toggle-list form-check-input" type="checkbox" name="sel-{{ gallery.id }}" value="{{ gallery.pk }}"><label for="checkbox-{{ gallery.id }}"></label>
-        </td>
-        <td>
-          {{ gallery.title }}
-        </td>
-        <td>
-          {% if gallery.thumbnail.name %}
-            <a href="{% url 'viewer:gallery' gallery.pk %}" class="img-preview" data-image-url="{{ gallery.thumbnail.url }}" rel="popover">{{ gallery.pk }}</a>
-          {% else %}
-            <a href="{% url 'viewer:gallery' gallery.pk %}">{{ gallery.pk }}</a>
-          {% endif %}
-        </td>
-        <td>
-          {{ gallery.get_link|urlize_all_rel }}
-        </td>
-        <td>
-          {{ gallery.filesize }} ({{ gallery.filesize|filesizeformat }})
-        </td>
-        <td>
-          {{ gallery.filecount }}
-        </td>
-        <td>
-          {{ gallery.category }}
-        </td>
-        <td>
-          {{ gallery.reason }}
-        </td>
-        <td>
-          {{ gallery.create_date|date:"DATETIME_FORMAT" }}
-        </td>
-        <td>
-          {{ gallery.public|yesno }}
-        </td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-<!-- Next/Prev page links  -->
-  {% if search_results.object_list and search_results.paginator.num_pages > 1 %}
-    <div>
-      <nav aria-label="Middle navigation">
-        <ul class="pagination justify-content-center">
-          <li class="page-item{% if search_results.number == 1 %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'page' '1' %}" aria-label="First">
-              <span aria-hidden="true">&laquo;</span>
-            </a>
-          </li>
-          {% if search_results.has_previous %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'page' search_results.previous_page_number %}">Previous</a></li>
-          {% else %}
-            <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
-          {% endif %}
-          <li class="page-item">
-            <div class="mid-item">Page {{ search_results.number }} of {{ search_results.paginator.num_pages }}</div>
-          </li>
-          {% if search_results.has_next %}
-            <li class="page-item"><a class="page-link" href="?{% url_replace 'page' search_results.next_page_number %}">Next</a></li>
-          {% else %}
-            <li class="page-item disabled"><a class="page-link" href="#">Next</a></li>
-          {% endif %}
-          <li class="page-item{% if search_results.number == search_results.paginator.num_pages %} disabled{% endif %}">
-            <a class="page-link" href="?{% url_replace 'page' search_results.paginator.num_pages %}" aria-label="Last">
-              <span aria-hidden="true">&raquo;</span>
-            </a>
-          </li>
-        </ul>
-      </nav>
+<div id="search-gallery-form">
+  <form action="{{ request.get_full_path }}" method="GET" class="dm-card">
+    <div class="dm-card-header"><i class="fas fa-search text-info me-1"></i>Search Galleries to Add</div>
+    <div class="p-3">
+      <div class="row g-2 mb-2">
+        {% for field in search_form %}
+          <div class="col-md-6">
+            {{ field.errors }}
+            {{ field }}
+          </div>
+        {% endfor %}
+      </div>
+      <div class="row g-2 align-items-end mb-2">
+        {% for field in form_simple %}
+          <div class="col-auto">
+            <label class="form-label dm-lbl">{{ field.label }}</label>
+            {{ field }}
+          </div>
+        {% endfor %}
+        <div class="col-auto">
+          <label class="form-label dm-lbl" for="sort">Sort</label>
+          <select id="sort" name="sort" class="form-select form-select-sm">
+            <option value="posted"{% if prm.sort == "posted" %} selected{% endif %}>posted date</option>
+            {% if user.is_authenticated %}
+              <option value="create_date"{% if prm.sort == "create_date" %} selected{% endif %}>create date</option>
+              <option value="last_modified"{% if prm.sort == "last_modified" %} selected{% endif %}>last modified</option>
+              <option value="public_date"{% if prm.sort == "public_date" %} selected{% endif %}>public date</option>
+            {% else %}
+              <option value="public_date"{% if prm.sort == "public_date" %} selected{% endif %}>public date</option>
+            {% endif %}
+            <option value="title"{% if prm.sort == "title" %} selected{% endif %}>title</option>
+            <option value="title_jpn"{% if prm.sort == "title_jpn" %} selected{% endif %}>title jpn</option>
+            <option value="rating"{% if prm.sort == "rating" %} selected{% endif %}>rating</option>
+            <option value="filecount"{% if prm.sort == "filecount" %} selected{% endif %}>images</option>
+            <option value="filesize"{% if prm.sort == "filesize" %} selected{% endif %}>size</option>
+            <option value="category"{% if prm.sort == "category" %} selected{% endif %}>category</option>
+          </select>
+        </div>
+        <div class="col-auto">
+          <label class="form-label dm-lbl" for="asc_desc">Order</label>
+          <select id="asc_desc" name="asc_desc" class="form-select form-select-sm" title="sort_order" aria-label="sort_order">
+            <option value="asc"{% if request.GET.asc_desc == "asc" %} selected{% endif %}>ascending</option>
+            <option value="desc"{% if request.GET.asc_desc == "desc" %} selected{% endif %}>descending</option>
+          </select>
+        </div>
+      </div>
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div class="dm-toggles">
+          <input id="checkbox2" class="btn-check" type="checkbox" name="non_public" value="1"{% if request.GET.non_public == '1' %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="checkbox2">Private</label>
+          <input id="checkbox3" class="btn-check" type="checkbox" name="public" value="1"{% if request.GET.public == '1' %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="checkbox3">Public</label>
+          <input id="checkbox4" class="btn-check" type="checkbox" name="groupless" value="1"{% if request.GET.groupless == '1' %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="checkbox4">Groupless</label>
+        </div>
+        <div class="d-flex gap-2">
+          <button type="submit" name="apply" class="btn btn-info btn-sm"><i class="fas fa-search me-1"></i>Search</button>
+          <a class="btn btn-outline-secondary btn-sm" href="{{ request.path }}?add_multiple=">Clear</a>
+        </div>
+      </div>
+      <input id="add_multiple" name="add_multiple" type="hidden" value="">
     </div>
-  {% endif %}
-<div class="mb-3">
-  <input size="10" class="form-control" name="reason" value="" placeholder="Reason" maxlength="200"/>
-</div>
-<input id="add_multiple" name="add_multiple" type="hidden" value="">
-<button name="add_to_group" class="btn btn-light">Add Multiple to Group</button>
-</form>
+  </form>
+
+  <form action="{{ request.get_full_path }}" method="POST">
+    {% csrf_token %}
+    <div class="dm-card">
+      {% if search_results.object_list and search_results.paginator.num_pages > 1 %}
+        <div class="dm-card-header">
+          {% include "viewer/include/dm_pagination.html" with page_obj=search_results noun="galleries" jump_id="search_top" %}
+        </div>
+      {% endif %}
+      <div class="table-responsive">
+        <table class="table table-dm table-hover table-sm" id="gmg-search-table">
+          <thead>
+            <tr>
+              <th class="dm-check-col"><input id="toggle-all" type="checkbox" class="form-check-input" aria-label="Select all"></th>
+              <th>Title</th>
+              <th>ID</th>
+              <th>Source</th>
+              <th>Size</th>
+              <th>Images</th>
+              <th>Category</th>
+              <th>Reason</th>
+              <th>Added</th>
+              <th>Public</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for gallery in search_results %}
+              <tr>
+                <td class="dm-check-col">
+                  <input id="checkbox-{{ gallery.id }}" class="toggle-list form-check-input" type="checkbox" name="sel-{{ gallery.id }}" value="{{ gallery.pk }}" aria-label="Select gallery {{ gallery.pk }}">
+                </td>
+                <td class="dm-wrap">{{ gallery.title }}</td>
+                <td>
+                  {% if gallery.thumbnail.name %}
+                    <a href="{% url 'viewer:gallery' gallery.pk %}" class="img-preview" data-image-url="{{ gallery.thumbnail.url }}" rel="popover">{{ gallery.pk }}</a>
+                  {% else %}
+                    <a href="{% url 'viewer:gallery' gallery.pk %}">{{ gallery.pk }}</a>
+                  {% endif %}
+                </td>
+                <td class="dm-break-all small">{{ gallery.get_link|urlize_all_rel }}</td>
+                <td class="text-nowrap">{{ gallery.filesize|filesizeformat }} <small class="dm-dim">({{ gallery.filesize }})</small></td>
+                <td>{{ gallery.filecount }}</td>
+                <td>{{ gallery.category }}</td>
+                <td>{{ gallery.reason }}</td>
+                <td class="text-nowrap small">{{ gallery.create_date|date:"DATETIME_FORMAT" }}</td>
+                <td>{{ gallery.public|yesno }}</td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="10" class="dm-empty"><i class="fas fa-inbox"></i>No galleries match the search criteria.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if search_results.object_list and search_results.paginator.num_pages > 1 %}
+        <div class="p-2 px-3 border-top" style="border-color: var(--pg-border-subtle) !important;">
+          {% include "viewer/include/dm_pagination.html" with page_obj=search_results noun="galleries" jump_id="search_bottom" %}
+        </div>
+      {% endif %}
+    </div>
+
+    <div class="dm-actionbar">
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <span class="dm-sel-count" data-dm-sel-count>None selected</span>
+        <input size="10" class="form-control form-control-sm dm-actionbar-extra" style="max-width: 16rem;" name="reason" value="" placeholder="Reason" maxlength="200"/>
+        <input name="add_multiple" type="hidden" value="">
+        <button name="add_to_group" class="btn btn-info btn-sm ms-auto" data-dm-needs-selection disabled>
+          <i class="fas fa-plus me-1"></i>Add Multiple to Group
+        </button>
+      </div>
+    </div>
+  </form>
 </div>

@@ -18,6 +18,7 @@ import urllib3
 from django.utils import timezone
 
 from viewer.notifications.events import NotificationMessage
+from viewer.notifications.webhook_guard import BlockedAddressError, WebhookGuard
 
 if typing.TYPE_CHECKING:
     from core.base.setup import Settings
@@ -37,10 +38,13 @@ class DeliveryError(Exception):
         self.retryable = retryable
 
 
-def post(url: str, timeout: float, **kwargs: typing.Any) -> requests.Response:
+def post(url: str, timeout: float, session: requests.Session | None = None, **kwargs: typing.Any) -> requests.Response:
     headers = {"User-Agent": USER_AGENT, **kwargs.pop("headers", {})}
+    sender = session.post if session is not None else requests.post
     try:
-        return requests.post(url, timeout=timeout, headers=headers, allow_redirects=False, **kwargs)
+        return sender(url, timeout=timeout, headers=headers, allow_redirects=False, **kwargs)
+    except BlockedAddressError as e:
+        raise DeliveryError(str(e), retryable=False) from e
     except requests.RequestException as e:
         raise DeliveryError("Request failed: {}".format(e)) from e
 
@@ -98,7 +102,7 @@ class PushoverChannel(BaseChannel):
         payload: dict[str, typing.Any] = {
             "token": token,
             "user": user_key,
-            "title": message.title[:250],
+            "title": message.display_title[:250],
             "message": (message.message or message.title)[:1024],
         }
         if message.url:
@@ -145,6 +149,7 @@ class WebhookChannel(BaseChannel):
             "title": message.title,
             "message": message.message,
             "url": message.url,
+            "site": {"name": message.site, "url": message.site_url},
             "data": message.data,
         }
 
@@ -162,13 +167,27 @@ class WebhookChannel(BaseChannel):
         if secret:
             signature = hmac.new(str(secret).encode("utf-8"), content, hashlib.sha256).hexdigest()
             headers["X-Panda-Signature"] = "sha256={}".format(signature)
-        if self.config.get("skip_tls_verify"):
-            # Self-signed certificates (local services): the user chose not to verify, so don't warn on every send.
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", urllib3.exceptions.InsecureRequestWarning)
-                response = post(url, self.timeout, data=content, headers=headers, verify=False)
-        else:
-            response = post(url, self.timeout, data=content, headers=headers)
+        guard = WebhookGuard.from_settings(self.settings.notifications)
+        session = None
+        if guard.active:
+            try:
+                guard.check_url(url)
+            except BlockedAddressError as e:
+                raise DeliveryError(str(e), retryable=False) from e
+            except OSError as e:
+                raise DeliveryError("Couldn't resolve {}: {}".format(urlsplit(url).hostname, e)) from e
+            session = guard.session()
+        try:
+            if self.config.get("skip_tls_verify"):
+                # Self-signed certificates (local services): the user chose not to verify, so don't warn on every send.
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", urllib3.exceptions.InsecureRequestWarning)
+                    response = post(url, self.timeout, session=session, data=content, headers=headers, verify=False)
+            else:
+                response = post(url, self.timeout, session=session, data=content, headers=headers)
+        finally:
+            if session is not None:
+                session.close()
         check_response(response, "The webhook")
 
     @classmethod
@@ -203,11 +222,13 @@ class EmailChannel(BaseChannel):
         text = message.message
         if message.url:
             text += "\n\n{}: {}".format(message.url_title or "Link", message.url)
-        try:
-            send_mass_html_mail(
-                ((message.title, text, urlize(linebreaks(text)), self.settings.mail_logging.from_, (address,)),),
-                fail_silently=False,
+        if message.site:
+            text += "\n\n--\nSent by {}{}.".format(
+                message.site, " ({})".format(message.site_url) if message.site_url else ""
             )
+        email = (message.display_title, text, urlize(linebreaks(text)), self.settings.mail_logging.from_, (address,))
+        try:
+            send_mass_html_mail((email,), fail_silently=False)
         except (smtplib.SMTPException, OSError) as e:
             raise DeliveryError("Sending the email failed: {}".format(e)) from e
         except ValueError as e:

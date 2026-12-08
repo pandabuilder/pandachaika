@@ -1189,7 +1189,11 @@ def set_provider_cooldown(
     cooldown_seconds: float,
     url: str = "",
 ) -> float:
-    """Set dynamic cooldown/ban timestamp for provider across database and in-memory rate limiters."""
+    """Set dynamic cooldown/ban timestamp for provider across database and in-memory rate limiters.
+
+    When no ban of the provider was known yet (not one more request hitting the same ban), sends the
+    ``provider_banned`` signal (notifications).
+    """
     now = time.time()
     cooldown_until = now + max(0.0, float(cooldown_seconds))
 
@@ -1197,6 +1201,7 @@ def set_provider_cooldown(
     if "panda" in provider_name:
         targets = list(set([provider_name, "panda", "panda_web"]))
 
+    known_ban = max(PROVIDER_COOLDOWN_UNTIL.get(target, 0.0) for target in targets) > now
     for target in targets:
         PROVIDER_COOLDOWN_UNTIL[target] = max(PROVIDER_COOLDOWN_UNTIL.get(target, 0.0), cooldown_until)
 
@@ -1209,10 +1214,21 @@ def set_provider_cooldown(
                 ProviderRateLimit.objects.get_or_create(name=target)
                 rl_obj = ProviderRateLimit.objects.select_for_update().get(name=target)
                 if hasattr(rl_obj, "cooldown_until"):
-                    rl_obj.cooldown_until = max(getattr(rl_obj, "cooldown_until", 0.0) or 0.0, cooldown_until)
+                    current = getattr(rl_obj, "cooldown_until", 0.0) or 0.0
+                    # Another worker process already found this ban.
+                    known_ban = known_ban or current > now
+                    rl_obj.cooldown_until = max(current, cooldown_until)
                     rl_obj.save(update_fields=["cooldown_until", "updated_at"])
     except Exception as e:
         logger.debug("Could not persist provider cooldown to database: {}".format(e))
+
+    if not known_ban:
+        try:
+            from viewer.signals import provider_banned
+
+            provider_banned.send(sender=None, provider=provider_name, seconds=cooldown_seconds, url=url)
+        except Exception:
+            logger.warning("Could not send the provider banned signal for %s", provider_name, exc_info=True)
 
     return cooldown_until
 

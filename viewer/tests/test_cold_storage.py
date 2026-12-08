@@ -4,8 +4,6 @@ import datetime
 import hashlib
 import io
 import os
-import shutil
-import tempfile
 import typing
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
@@ -15,7 +13,7 @@ import requests
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.test import Client, TestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from pydantic import ValidationError
 
@@ -32,6 +30,7 @@ from core.base.s3 import (
 from viewer.models import Archive, EventLog
 from viewer.services import cold_storage
 from viewer.services.cold_storage import ColdStorageError, ColdStorageService
+from viewer.tests.support import TempMediaMixin, make_runner, temp_dir
 
 AWS_KEY = "AKIAIOSFODNN7EXAMPLE"
 AWS_SECRET = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
@@ -48,7 +47,7 @@ def aws_example_client() -> S3Client:
 # ---------------------------------------------------------------------------- S3 client
 
 
-class TestS3Signing:
+class S3SigningTests(SimpleTestCase):
     """Examples from the AWS Signature Version 4 documentation for S3."""
 
     def test_presigned_url(self) -> None:
@@ -120,16 +119,16 @@ class TestS3Signing:
             S3Client("https://s3.example.com", "b", "k", "s", addressing_style="weird")
 
 
-def test_choose_part_size() -> None:
-    assert choose_part_size(10, 1) == MIN_PART_SIZE
-    assert choose_part_size(10 * 1024**3, 64 * 1024**2) == 64 * 1024**2
-    huge = 64 * 1024**2 * MAX_PARTS * 3
-    assert choose_part_size(huge, 64 * 1024**2) * MAX_PARTS >= huge
+class MultipartHelperTests(SimpleTestCase):
+    def test_choose_part_size(self) -> None:
+        assert choose_part_size(10, 1) == MIN_PART_SIZE
+        assert choose_part_size(10 * 1024**3, 64 * 1024**2) == 64 * 1024**2
+        huge = 64 * 1024**2 * MAX_PARTS * 3
+        assert choose_part_size(huge, 64 * 1024**2) * MAX_PARTS >= huge
 
-
-def test_multipart_etag() -> None:
-    parts = [hashlib.md5(b"a").digest(), hashlib.md5(b"b").digest()]
-    assert multipart_etag(parts) == '"{}-2"'.format(hashlib.md5(b"".join(parts)).hexdigest())
+    def test_multipart_etag(self) -> None:
+        parts = [hashlib.md5(b"a").digest(), hashlib.md5(b"b").digest()]
+        assert multipart_etag(parts) == '"{}-2"'.format(hashlib.md5(b"".join(parts)).hexdigest())
 
 
 class FakeResponse:
@@ -154,15 +153,15 @@ class RecordingSession:
         return self.responses.pop(0)
 
 
-class TestS3Multipart:
-    def _file(self, tmp_path: typing.Any, size: int) -> str:
-        path = os.path.join(str(tmp_path), "upload.bin")
+class S3MultipartTests(SimpleTestCase):
+    def _file(self, size: int) -> str:
+        path = os.path.join(temp_dir(self), "upload.bin")
         with open(path, "wb") as f:
             f.write(os.urandom(size))
         return path
 
-    def test_multipart_upload(self, tmp_path: typing.Any) -> None:
-        path = self._file(tmp_path, MIN_PART_SIZE * 2 + 10)
+    def test_multipart_upload(self) -> None:
+        path = self._file(MIN_PART_SIZE * 2 + 10)
         with open(path, "rb") as f:
             expected_etag = multipart_etag([hashlib.md5(chunk).digest() for chunk in iter(lambda: f.read(MIN_PART_SIZE), b"")])
         session = RecordingSession(
@@ -201,8 +200,8 @@ class TestS3Multipart:
         complete_body = (session.calls[4][3] or b"").decode()
         assert '<PartNumber>3</PartNumber><ETag>"e3"</ETag>' in complete_body
 
-    def test_complete_error_in_200_aborts(self, tmp_path: typing.Any) -> None:
-        path = self._file(tmp_path, MIN_PART_SIZE + 1)
+    def test_complete_error_in_200_aborts(self) -> None:
+        path = self._file(MIN_PART_SIZE + 1)
         session = RecordingSession(
             [
                 FakeResponse(200, b"<InitiateMultipartUploadResult><UploadId>up1</UploadId></InitiateMultipartUploadResult>"),
@@ -238,18 +237,19 @@ class TestS3Multipart:
 # ---------------------------------------------------------------------------- settings
 
 
-def test_settings_validation() -> None:
-    assert ColdStorageSettings(local_prefix="/galleries/cold/").local_prefix == "galleries/cold"
-    with pytest.raises(ValidationError):
-        ColdStorageSettings(local_prefix="../outside")
-    with pytest.raises(ValidationError):
-        ColdStorageSettings(local_prefix="")
-    with pytest.raises(ValidationError):
-        ColdStorageSettings(addressing_style="other")
-    assert not ColdStorageSettings(enable=True, endpoint_url="https://x", bucket="b").is_configured()
-    assert ColdStorageSettings(
-        enable=True, endpoint_url="https://x", bucket="b", access_key_id="k", secret_access_key="s"
-    ).is_configured()
+class ColdStorageSettingsTests(SimpleTestCase):
+    def test_settings_validation(self) -> None:
+        assert ColdStorageSettings(local_prefix="/galleries/cold/").local_prefix == "galleries/cold"
+        with pytest.raises(ValidationError):
+            ColdStorageSettings(local_prefix="../outside")
+        with pytest.raises(ValidationError):
+            ColdStorageSettings(local_prefix="")
+        with pytest.raises(ValidationError):
+            ColdStorageSettings(addressing_style="other")
+        assert not ColdStorageSettings(enable=True, endpoint_url="https://x", bucket="b").is_configured()
+        assert ColdStorageSettings(
+            enable=True, endpoint_url="https://x", bucket="b", access_key_id="k", secret_access_key="s"
+        ).is_configured()
 
 
 # ---------------------------------------------------------------------------- Django side
@@ -292,15 +292,11 @@ class FakeBucket(S3Client):
         self.objects.pop(key, None)
 
 
-class ColdStorageTestMixin:
-    media_root: str
+class ColdStorageTestMixin(TempMediaMixin):
     bucket: FakeBucket
 
     def setUp(self) -> None:
-        super().setUp()  # type: ignore[misc]
-        self.media_root = tempfile.mkdtemp(prefix="cold-storage-test-")
-        self._media_override = override_settings(MEDIA_ROOT=self.media_root)
-        self._media_override.enable()
+        super().setUp()
         conf = settings.CRAWLER_SETTINGS.cold_storage
         self._saved_conf = conf.model_dump()
         for field, value in {
@@ -328,8 +324,6 @@ class ColdStorageTestMixin:
         conf = settings.CRAWLER_SETTINGS.cold_storage
         for field, value in self._saved_conf.items():
             setattr(conf, field, value)
-        self._media_override.disable()
-        shutil.rmtree(self.media_root, ignore_errors=True)
         super().tearDown()  # type: ignore[misc]
 
     def make_archive(self, name: str = "galleries/hath_dls/[Group] Title (C99).zip", content: bytes = b"zipdata" * 100,
@@ -531,9 +525,15 @@ class ColdStorageModelTests(ColdStorageTestMixin, TestCase):
 
 @override_settings(COMPRESS_OFFLINE=False, COMPRESS_ENABLED=False)
 class ColdStorageDownloadTests(ColdStorageTestMixin, TestCase):
+    user: User
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="cold-user", password="password123")
+
     def setUp(self) -> None:
         super().setUp()
-        self.user = User.objects.create_user(username="cold-user", password="password123")
         self.client = Client()
 
     def offloaded(self, **fields: typing.Any) -> Archive:
@@ -544,7 +544,8 @@ class ColdStorageDownloadTests(ColdStorageTestMixin, TestCase):
 
     def test_download_redirects_to_presigned_url(self) -> None:
         archive = self.offloaded()
-        response = self.client.get(reverse("viewer:archive-download", args=[archive.pk]), HTTP_X_FORWARDED_HOST="x")
+        with mock.patch.object(settings.CRAWLER_SETTINGS.urls, "behind_proxy", True):
+            response = self.client.get(reverse("viewer:archive-download", args=[archive.pk]))
         assert response.status_code == 302
         assert response["Cache-Control"] == "private, no-store"
         parts = urlsplit(response["Location"])
@@ -569,26 +570,29 @@ class ColdStorageDownloadTests(ColdStorageTestMixin, TestCase):
         archive = self.offloaded(public=False)
         url = reverse("viewer:archive-download", args=[archive.pk])
         assert self.client.get(url).status_code == 404
-        self.client.login(username="cold-user", password="password123")
+        self.client.force_login(self.user)
         assert self.client.get(url).status_code == 302
 
     def test_local_archive_unchanged(self) -> None:
         archive = self.make_archive()
-        response = self.client.get(reverse("viewer:archive-download", args=[archive.pk]), HTTP_X_FORWARDED_HOST="x")
+        with mock.patch.object(settings.CRAWLER_SETTINGS.urls, "behind_proxy", True):
+            response = self.client.get(reverse("viewer:archive-download", args=[archive.pk]))
         assert response.status_code == 200
         assert response["X-Accel-Redirect"] == "/download/galleries/hath_dls/%5BGroup%5D%20Title%20%28C99%29.zip"
 
     def test_redirect_disabled_uses_x_accel_through_mount(self) -> None:
         archive = self.offloaded()
         settings.CRAWLER_SETTINGS.cold_storage.redirect_downloads = False
-        response = self.client.get(reverse("viewer:archive-download", args=[archive.pk]), HTTP_X_FORWARDED_HOST="x")
+        with mock.patch.object(settings.CRAWLER_SETTINGS.urls, "behind_proxy", True):
+            response = self.client.get(reverse("viewer:archive-download", args=[archive.pk]))
         assert response.status_code == 200
         assert response["X-Accel-Redirect"].startswith("/download/galleries/cold/galleries/hath_dls/")
 
     def test_deleted_file_not_redirected(self) -> None:
         archive = self.offloaded()
         Archive.objects.filter(pk=archive.pk).update(file_deleted=True)
-        response = self.client.get(reverse("viewer:archive-download", args=[archive.pk]), HTTP_X_FORWARDED_HOST="x")
+        with mock.patch.object(settings.CRAWLER_SETTINGS.urls, "behind_proxy", True):
+            response = self.client.get(reverse("viewer:archive-download", args=[archive.pk]))
         assert "Location" not in response
 
 
@@ -803,22 +807,25 @@ class ColdStorageArchiveManagerTests(ColdStorageTestMixin, TestCase):
         assert not self.local.is_cold_stored
 
     def test_runner_dispatches_transfer_tasks(self) -> None:
-        from core.base.setup import Settings
         from workers import client
         from workers.models import TaskQueue
-        from workers.runner import WorkerRunner
 
         client.enqueue(args=[self.local.pk], task_type=cold_storage.OFFLOAD_TASK, user=self.staff)
-        runner = WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False)
+        runner = make_runner()
         claimed = runner.claim_next_job()
         assert claimed is not None
         with (
             mock.patch("django_db_logger.db_log_handler.DatabaseLogHandler.emit"),
-            mock.patch.object(cold_storage, "run_transfer_task") as transfer,
+            mock.patch.object(
+                cold_storage,
+                "run_transfer_task",
+                return_value=cold_storage.TransferResult(self.local.pk, "a.zip", "b.zip", 42),
+            ) as transfer,
         ):
             runner.execute_job(claimed)
         claimed.refresh_from_db()
         assert claimed.status == TaskQueue.Status.COMPLETED
+        assert claimed.result == {"archive_id": self.local.pk, "transferred": 1, "skipped": 0, "size": 42, "message": ""}
         transfer.assert_called_once()
         assert transfer.call_args.args == (self.local.pk,)
         assert transfer.call_args.kwargs["restore"] is False

@@ -9,15 +9,28 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from viewer.models import Archive, Gallery, GallerySubmitEntry, Profile
+from viewer.models import Archive, Gallery, GallerySubmitEntry, NotificationChannel, NotificationDelivery
+from viewer.notifications.events import SUBMISSION_NEW
 from viewer.views.head.submission import ANONYMOUS_MAX_CHECK_URLS
 from workers.models import TaskQueue
 
 
 class PublicUrlSubmitTests(TestCase):
+    admin: User
+    user: User
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin = User.objects.create_superuser("submit_admin", "submit_admin@example.com", "pw")
+        cls.user = User.objects.create_user("submit_user", "submit_user@example.com", "pw")
+
+    def _subscribe_admin(self) -> NotificationChannel:
+        return NotificationChannel.objects.create(
+            user=self.admin, name="Email", kind="email", event_types=[SUBMISSION_NEW]
+        )
+
     def setUp(self):
-        self.admin = User.objects.create_superuser("submit_admin", "submit_admin@example.com", "pw")
-        self.user = User.objects.create_user("submit_user", "submit_user@example.com", "pw")
         self.submit_url = reverse("viewer:url-submit")
         self.check_url = reverse("viewer:url-submit-check")
         self.enable_patch = patch.object(settings.CRAWLER_SETTINGS.urls, "enable_public_submit", True)
@@ -353,8 +366,8 @@ class PublicUrlSubmitTests(TestCase):
         self.assertEqual(data["counts"]["submittable"], 1)
         self.assertEqual(data["counts"]["attention"], 5)
 
-    def test_submit_skips_already_public_archived_urls_and_does_not_enqueue_or_email(self):
-        Profile.objects.update_or_create(user=self.admin, defaults={"notify_new_submissions": True})
+    def test_submit_skips_already_public_archived_urls_and_does_not_enqueue_or_notify(self):
+        self._subscribe_admin()
         gallery = Gallery.objects.create(
             gid="60001",
             token="ddd111",
@@ -379,7 +392,7 @@ class PublicUrlSubmitTests(TestCase):
         )
         self.assertEqual(resp.status_code, 302)
         self.assertEqual(TaskQueue.objects.filter(task_type="web_crawler").count(), 0)
-        self.assertEqual(TaskQueue.objects.filter(task_type="send_email_worker").count(), 0)
+        self.assertFalse(NotificationDelivery.objects.exists())
         self.assertEqual(GallerySubmitEntry.objects.count(), 0)
 
         # Follow redirect and verify feedback card presents gallery and public archive links
@@ -389,7 +402,7 @@ class PublicUrlSubmitTests(TestCase):
         self.assertContains(page, reverse("viewer:archive", args=[archive.pk]))
 
     def test_submit_mixed_batch_only_enqueues_missing_url_and_skips_already_available(self):
-        Profile.objects.update_or_create(user=self.admin, defaults={"notify_new_submissions": True})
+        self._subscribe_admin()
         gallery = Gallery.objects.create(
             gid="60002",
             token="ddd222",
@@ -419,10 +432,16 @@ class PublicUrlSubmitTests(TestCase):
         self.assertEqual(crawler_task.args, ["https://e-hentai.org/g/60003/ddd333/"])
         self.assertEqual(GallerySubmitEntry.objects.count(), 1)
         self.assertEqual(GallerySubmitEntry.objects.first().submit_url, "https://e-hentai.org/g/60003/ddd333/")
-        self.assertEqual(TaskQueue.objects.filter(task_type="send_email_worker").count(), 1)
+        delivery = NotificationDelivery.objects.get(event_type=SUBMISSION_NEW)
+        submission = delivery.context["submissions"][0]
+        self.assertEqual(submission["reason"], "mixed batch")
+        self.assertEqual(
+            submission["urls"], [{"url": "https://e-hentai.org/g/60003/ddd333/", "status": "new", "link": "", "reason": ""}]
+        )
+        self.assertFalse(TaskQueue.objects.filter(task_type="send_email_worker").exists())
 
     def test_anonymous_submit_on_private_or_denied_gallery_does_not_leak_status_in_messages(self):
-        Profile.objects.update_or_create(user=self.admin, defaults={"notify_new_submissions": True})
+        self._subscribe_admin()
         denied_g = Gallery.objects.create(
             gid="70001",
             token="eee111",
@@ -443,11 +462,12 @@ class PublicUrlSubmitTests(TestCase):
         for leaked in ("denied", "deleted", "being reviewed", "Private Denied Secret Title"):
             self.assertNotIn(leaked, body)
 
-        # Admins still receive the GallerySubmitEntry marked already present and full email details
+        # Admins still receive the GallerySubmitEntry marked already present and the full details in the notification
         entry = GallerySubmitEntry.objects.get(gallery=denied_g)
         self.assertEqual(entry.resolved_status, GallerySubmitEntry.RESOLVED_ALREADY_PRESENT)
-        email_task = TaskQueue.objects.filter(task_type="send_email_worker").latest("pk")
-        self.assertIn("denied", email_task.options["messages"][0][1].lower())
+        submission = NotificationDelivery.objects.get(event_type=SUBMISSION_NEW).context["submissions"][0]
+        self.assertEqual(submission["user"], "")
+        self.assertEqual([x["status"] for x in submission["urls"]], ["denied"])
 
     def test_classic_non_js_check_post_respects_public_visibility(self):
         pub_g = Gallery.objects.create(

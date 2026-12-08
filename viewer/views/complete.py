@@ -842,16 +842,7 @@ class GallerySelectAutocomplete(autocomplete.AlightQuerySetView):
         q = self.q
         q_formatted = "%" + q.replace(" ", "%") + "%"
 
-        gallery_id_provider = None
-
-        parsers = crawler_settings.provider_context.get_parsers(crawler_settings)
-
-        for parser in parsers:
-            if parser.id_from_url_implemented():
-                accepted_urls = parser.filter_accepted_urls((q,))
-                if accepted_urls:
-                    gallery_id_provider = parser.id_from_url(accepted_urls[0]), parser.name
-                    break
+        gallery_id_provider = crawler_settings.provider_context.match_first_gallery_url(q, crawler_settings)
 
         if gallery_id_provider:
             q_object = Q(gid=gallery_id_provider[0], provider=gallery_id_provider[1])

@@ -6,6 +6,7 @@ import traceback
 import typing
 
 from core.base.cancellation import TaskCancelledError
+from core.base.errors import TaskFailedError
 
 if typing.TYPE_CHECKING:
     from core.base.setup import Settings
@@ -33,6 +34,26 @@ class ArchiveWorker(object):
                 pass
 
         self.web_queue: queue.Queue = queue.Queue()
+        # Outcome counters of the thread pools (thumbnails_worker / file_info_worker), for the task result.
+        self._pool_lock = threading.Lock()
+        self._pool_processed = 0
+        self._pool_failed = 0
+
+    def _count_pool_item(self, failed: bool) -> None:
+        with self._pool_lock:
+            if failed:
+                self._pool_failed += 1
+            else:
+                self._pool_processed += 1
+
+    def _reset_pool_counters(self) -> None:
+        with self._pool_lock:
+            self._pool_processed = 0
+            self._pool_failed = 0
+
+    def _pool_result(self) -> dict[str, int]:
+        with self._pool_lock:
+            return {"processed": self._pool_processed, "failed": self._pool_failed}
 
     def thumbnails_worker(self) -> None:
 
@@ -44,7 +65,9 @@ class ArchiveWorker(object):
             try:
                 item.generate_thumbnails()
                 self.web_queue.task_done()
+                self._count_pool_item(failed=False)
             except BaseException:
+                self._count_pool_item(failed=True)
                 logger.critical(traceback.format_exc())
 
     def file_info_worker(self) -> None:
@@ -57,7 +80,9 @@ class ArchiveWorker(object):
             try:
                 item.recalc_fileinfo()
                 self.web_queue.task_done()
+                self._count_pool_item(failed=False)
             except BaseException:
+                self._count_pool_item(failed=True)
                 logger.critical(traceback.format_exc())
 
     def generic_archive_method_worker(self) -> None:
@@ -118,6 +143,7 @@ class ArchiveWorker(object):
             effective_user = user or (getattr(self.settings, "archive_user", None) if self.settings else None)
             event_action = (getattr(self.settings, "event_action", None) if self.settings else None) or ""
             reason = (getattr(self.settings, "archive_reason", None) if self.settings else None) or ""
+            totals = {"processed": 0, "skipped": 0, "failed": 0}
 
             if full:
                 for archive in archive_qs:
@@ -126,17 +152,21 @@ class ArchiveWorker(object):
                     try:
                         archive.refresh_from_db()
                         if not archive.zipped or not os.path.exists(archive.zipped.path):
+                            totals["skipped"] += 1
                             continue
                         archive.recalc_fileinfo()
                         try:
                             archive.test_zip_file()
                         except (FileNotFoundError, zipfile.BadZipFile) as e:
                             logger.error("For Archive: %s, %s", archive.get_absolute_url(), str(e))
+                            totals["failed"] += 1
                             continue
-                        archive.generate_image_set(force=False, skip_zip_check=True)
+                        archive.create_missing_images()
                         archive.fix_image_positions()
                         archive.generate_thumbnails(skip_zip_check=True)
+                        totals["processed"] += 1
                     except Exception:
+                        totals["failed"] += 1
                         logger.critical(
                             "Error recalculating full fileinfo for archive #%s:\n%s",
                             getattr(archive, "pk", "?"),
@@ -151,6 +181,7 @@ class ArchiveWorker(object):
                     try:
                         archive.refresh_from_db()
                         archive.recalc_fileinfo()
+                        totals["processed"] += 1
                         if effective_user:
                             event_log(
                                 effective_user,
@@ -160,6 +191,7 @@ class ArchiveWorker(object):
                                 result="success",
                             )
                     except Exception:
+                        totals["failed"] += 1
                         logger.critical(
                             "Error recalculating fileinfo for archive #%s:\n%s",
                             getattr(archive, "pk", "?"),
@@ -170,10 +202,14 @@ class ArchiveWorker(object):
                     try:
                         if archive.zipped and os.path.exists(archive.zipped.path):
                             self.enqueue_archive(archive)
+                            continue
                     except (ValueError, FileNotFoundError):
                         pass
+                    totals["skipped"] += 1
+                self._reset_pool_counters()
                 self.start_info_thread(force_local=True)
-            return None
+                totals.update(self._pool_result())
+            return totals
         else:
             from workers.client import enqueue
             archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
@@ -214,14 +250,18 @@ class ArchiveWorker(object):
                 archive_qs = list(archives)
             else:
                 archive_qs = Archive.objects.all()
+            skipped = 0
             for archive in archive_qs:
                 try:
                     if archive.zipped and os.path.exists(archive.zipped.path):
                         self.enqueue_archive(archive)
+                        continue
                 except (ValueError, FileNotFoundError):
                     pass
+                skipped += 1
+            self._reset_pool_counters()
             self.start_thumbs_thread(force_local=True)
-            return None
+            return {**self._pool_result(), "skipped": skipped}
         else:
             from workers.client import enqueue
             archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
@@ -284,14 +324,14 @@ class ArchiveWorker(object):
         resized: bool = False,
         user: typing.Any = None,
         force_local: bool = False,
-    ) -> None:
-        """Enqueue or run image extraction for one or more archives."""
+    ) -> dict[str, int] | None:
+        """Enqueue or run image extraction for one or more archives. Run locally, returns what it did."""
         if force_local:
             from viewer.models import Archive
             from viewer.utils.actions import event_log
 
             if archives is None:
-                return
+                return None
             archive_qs: typing.Iterable[Archive]
             if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
                 archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
@@ -304,6 +344,7 @@ class ArchiveWorker(object):
             effective_user = user or (getattr(self.settings, "archive_user", None) if self.settings else None)
             action = (getattr(self.settings, "event_action", None) if self.settings else None) or "EXPAND_ARCHIVE"
             reason = (getattr(self.settings, "archive_reason", None) if self.settings else None) or None
+            totals = {"extracted": 0, "skipped": 0, "failed": 0}
 
             for archive in archive_qs:
                 if activity_cb:
@@ -311,10 +352,15 @@ class ArchiveWorker(object):
                 try:
                     archive.refresh_from_db()
                     if archive.extracted:
+                        totals["skipped"] += 1
                         continue
                     if activity_cb:
                         setattr(archive, "_activity_callback", activity_cb)
                     res = archive.extract(resized=resized)
+                    if res or archive.extracted:
+                        totals["extracted"] += 1
+                    else:
+                        totals["failed"] += 1
                     if (res or archive.extracted) and effective_user:
                         event_log(
                             effective_user,
@@ -324,17 +370,19 @@ class ArchiveWorker(object):
                             result="success",
                         )
                 except Exception:
+                    totals["failed"] += 1
                     logger.critical(
                         "Error extracting archive #%s:\n%s",
                         getattr(archive, "pk", "?"),
                         traceback.format_exc(),
                     )
+            return totals
         else:
             from workers.client import enqueue
 
             archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
             if not archive_pks:
-                return
+                return None
             enqueue(
                 args=archive_pks,
                 task_type="extract_worker",
@@ -348,20 +396,21 @@ class ArchiveWorker(object):
                 len(archive_pks),
                 resized,
             )
+            return None
 
     def reduce_archives(
         self,
         archives: typing.Any = None,
         user: typing.Any = None,
         force_local: bool = False,
-    ) -> None:
-        """Enqueue or run reduction (deleting extracted images) for one or more archives."""
+    ) -> dict[str, int] | None:
+        """Enqueue or run reduction (deleting extracted images) for one or more archives. Run locally, returns what it did."""
         if force_local:
             from viewer.models import Archive
             from viewer.utils.actions import event_log
 
             if archives is None:
-                return
+                return None
             archive_qs: typing.Iterable[Archive]
             if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
                 archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
@@ -374,6 +423,7 @@ class ArchiveWorker(object):
             effective_user = user or (getattr(self.settings, "archive_user", None) if self.settings else None)
             action = (getattr(self.settings, "event_action", None) if self.settings else None) or "REDUCE_ARCHIVE"
             reason = (getattr(self.settings, "archive_reason", None) if self.settings else None) or None
+            totals = {"reduced": 0, "skipped": 0, "failed": 0}
 
             for archive in archive_qs:
                 if activity_cb:
@@ -381,8 +431,10 @@ class ArchiveWorker(object):
                 try:
                     archive.refresh_from_db()
                     if not archive.extracted:
+                        totals["skipped"] += 1
                         continue
                     archive.reduce()
+                    totals["reduced"] += 1
                     if effective_user:
                         event_log(
                             effective_user,
@@ -392,17 +444,19 @@ class ArchiveWorker(object):
                             result="success",
                         )
                 except Exception:
+                    totals["failed"] += 1
                     logger.critical(
                         "Error reducing archive #%s:\n%s",
                         getattr(archive, "pk", "?"),
                         traceback.format_exc(),
                     )
+            return totals
         else:
             from workers.client import enqueue
 
             archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
             if not archive_pks:
-                return
+                return None
             enqueue(
                 args=archive_pks,
                 task_type="reduce_worker",
@@ -412,19 +466,20 @@ class ArchiveWorker(object):
                 event_action="REDUCE_ARCHIVE",
             )
             logger.info("Enqueued reduce_worker task to worker process (archive count: %d)", len(archive_pks))
+            return None
 
     def calculate_images_sha1(
         self,
         archives: typing.Any = None,
         user: typing.Any = None,
         force_local: bool = False,
-    ) -> None:
-        """Enqueue or run images SHA1 calculation for one or more archives."""
+    ) -> dict[str, int] | None:
+        """Enqueue or run images SHA1 calculation for one or more archives. Run locally, returns what it did."""
         if force_local:
             from viewer.models import Archive
 
             if archives is None:
-                return
+                return None
             archive_qs: typing.Iterable[Archive]
             if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
                 archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
@@ -434,6 +489,7 @@ class ArchiveWorker(object):
                 archive_qs = list(archives)
 
             activity_cb = getattr(self.settings, "activity_callback", None) if self.settings else None
+            totals = {"processed": 0, "failed": 0}
 
             for archive in archive_qs:
                 if activity_cb:
@@ -441,18 +497,21 @@ class ArchiveWorker(object):
                 try:
                     archive.refresh_from_db()
                     archive.calculate_sha1_and_data_for_images()
+                    totals["processed"] += 1
                 except Exception:
+                    totals["failed"] += 1
                     logger.critical(
                         "Error calculating images SHA1 for archive #%s:\n%s",
                         getattr(archive, "pk", "?"),
                         traceback.format_exc(),
                     )
+            return totals
         else:
             from workers.client import enqueue
 
             archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
             if not archive_pks:
-                return
+                return None
             enqueue(
                 args=archive_pks,
                 task_type="calculate_sha1_worker",
@@ -462,6 +521,7 @@ class ArchiveWorker(object):
                 event_action="CALCULATE_IMAGES_SHA1",
             )
             logger.info("Enqueued calculate_sha1_worker task to worker process (archive count: %d)", len(archive_pks))
+            return None
 
     def fill_missing_image_data(
         self,
@@ -547,14 +607,14 @@ class ArchiveWorker(object):
         archives: typing.Any = None,
         user: typing.Any = None,
         force_local: bool = False,
-    ) -> None:
-        """Enqueue or run filetype check and conversion to ZIP."""
+    ) -> dict[str, int] | None:
+        """Enqueue or run filetype check and conversion to ZIP. Run locally, returns what it did."""
         if force_local:
             from viewer.models import Archive
             from viewer.utils.actions import event_log
 
             if archives is None:
-                return
+                return None
             archive_qs: typing.Iterable[Archive]
             if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
                 archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
@@ -566,6 +626,7 @@ class ArchiveWorker(object):
             activity_cb = getattr(self.settings, "activity_callback", None) if self.settings else None
             effective_user = user or (getattr(self.settings, "archive_user", None) if self.settings else None)
             action = (getattr(self.settings, "event_action", None) if self.settings else None) or "CONVERT_TO_ZIP"
+            totals = {"converted": 0, "skipped": 0, "failed": 0}
 
             for archive in archive_qs:
                 if activity_cb:
@@ -575,12 +636,16 @@ class ArchiveWorker(object):
                     extension, result = archive.check_and_convert_to_zip()
                     if result == 2:
                         result_message = "success"
+                        totals["converted"] += 1
                     elif result == 0:
                         result_message = "skipped"
+                        totals["skipped"] += 1
                     elif result == 1:
                         result_message = "failed"
+                        totals["failed"] += 1
                     else:
                         result_message = "unknown"
+                        totals["failed"] += 1
 
                     if effective_user:
                         event_log(
@@ -591,17 +656,19 @@ class ArchiveWorker(object):
                             data=extension,
                         )
                 except Exception:
+                    totals["failed"] += 1
                     logger.critical(
                         "Error converting filetype for archive #%s:\n%s",
                         getattr(archive, "pk", "?"),
                         traceback.format_exc(),
                     )
+            return totals
         else:
             from workers.client import enqueue
 
             archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
             if not archive_pks:
-                return
+                return None
             enqueue(
                 args=archive_pks,
                 task_type="convert_archive_worker",
@@ -611,6 +678,7 @@ class ArchiveWorker(object):
                 event_action="CONVERT_TO_ZIP",
             )
             logger.info("Enqueued convert_archive_worker task to worker process (archive count: %d)", len(archive_pks))
+            return None
 
     def mark_similar_archives(
         self,
@@ -618,13 +686,13 @@ class ArchiveWorker(object):
         use_recycled: bool = False,
         user: typing.Any = None,
         force_local: bool = False,
-    ) -> None:
-        """Enqueue or run marking similar archives."""
+    ) -> dict[str, int] | None:
+        """Enqueue or run marking similar archives. Run locally, returns what it did."""
         if force_local:
             from viewer.models import Archive
 
             if archives is None:
-                return
+                return None
             archive_qs: typing.Iterable[Archive]
             if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
                 archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
@@ -634,6 +702,7 @@ class ArchiveWorker(object):
                 archive_qs = list(archives)
 
             activity_cb = getattr(self.settings, "activity_callback", None) if self.settings else None
+            totals = {"processed": 0, "failed": 0}
 
             for archive in archive_qs:
                 if activity_cb:
@@ -641,18 +710,21 @@ class ArchiveWorker(object):
                 try:
                     archive.refresh_from_db()
                     archive.create_marks_for_similar_archives(use_recycled_archives=use_recycled)
+                    totals["processed"] += 1
                 except Exception:
+                    totals["failed"] += 1
                     logger.critical(
                         "Error marking similar archives for archive #%s:\n%s",
                         getattr(archive, "pk", "?"),
                         traceback.format_exc(),
                     )
+            return totals
         else:
             from workers.client import enqueue
 
             archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
             if not archive_pks:
-                return
+                return None
             enqueue(
                 args=archive_pks,
                 task_type="mark_similar_worker",
@@ -661,6 +733,7 @@ class ArchiveWorker(object):
                 event_action="MARK_SIMILAR",
             )
             logger.info("Enqueued mark_similar_worker task to worker process (archive count: %d)", len(archive_pks))
+            return None
 
     def clone_archive(
         self,
@@ -671,8 +744,8 @@ class ArchiveWorker(object):
         user_reason: str = "",
         user: typing.Any = None,
         force_local: bool = False,
-    ) -> None:
-        """Enqueue or run clone plus operation."""
+    ) -> dict[str, typing.Any] | None:
+        """Enqueue or run clone plus operation. Run locally, returns the new archive (or why there's none)."""
         if force_local:
             from django.db import transaction
             from viewer.models import Archive, ArchiveRecycleEntry
@@ -685,6 +758,7 @@ class ArchiveWorker(object):
 
             if activity_cb:
                 activity_cb()
+            outcome: dict[str, typing.Any] = {"archive_id": archive_id, "new_archive_ids": [], "failed": 0}
             try:
                 with transaction.atomic():
                     archive = Archive.objects.select_for_update().get(pk=archive_id)
@@ -701,6 +775,7 @@ class ArchiveWorker(object):
 
                     if new_archive:
                         result_message = "success"
+                        outcome["new_archive_ids"] = [new_archive.pk]
                         if effective_user:
                             event_log(
                                 effective_user,
@@ -741,6 +816,8 @@ class ArchiveWorker(object):
                                     )
                     else:
                         result_message = "failed"
+                        outcome["failed"] = 1
+                        outcome["error"] = str(error_message or "")
                         if effective_user:
                             event_log(
                                 effective_user,
@@ -750,12 +827,15 @@ class ArchiveWorker(object):
                                 result=result_message,
                                 data=error_message,
                             )
-            except Exception:
+            except Exception as e:
+                # The transaction was rolled back, so any new archive is gone too.
+                outcome.update({"new_archive_ids": [], "failed": 1, "error": f"{type(e).__name__}: {e}"})
                 logger.critical(
                     "Error cloning archive #%s:\n%s",
                     archive_id,
                     traceback.format_exc(),
                 )
+            return outcome
         else:
             from workers.client import enqueue
 
@@ -774,6 +854,7 @@ class ArchiveWorker(object):
                 event_action="CLONE_ARCHIVE",
             )
             logger.info("Enqueued clone_archive_worker task for archive #%s", archive_id)
+            return None
 
     def split_archive(
         self,
@@ -784,8 +865,8 @@ class ArchiveWorker(object):
         user_reason: str = "",
         user: typing.Any = None,
         force_local: bool = False,
-    ) -> None:
-        """Enqueue or run split archive operation."""
+    ) -> dict[str, typing.Any] | None:
+        """Enqueue or run split archive operation. Run locally, returns the new archives (or why there are none)."""
         if force_local:
             from django.db import transaction
             from viewer.models import Archive, ArchiveRecycleEntry
@@ -796,6 +877,7 @@ class ArchiveWorker(object):
 
             if activity_cb:
                 activity_cb()
+            outcome: dict[str, typing.Any] = {"archive_id": archive_id, "new_archive_ids": [], "failed": 0}
             try:
                 with transaction.atomic():
                     archive = Archive.objects.select_for_update().get(pk=archive_id)
@@ -808,6 +890,7 @@ class ArchiveWorker(object):
 
                     if new_archives:
                         result_message = "success"
+                        outcome["new_archive_ids"] = [new_archive.pk for new_archive in new_archives]
                         for new_archive in new_archives:
                             if effective_user:
                                 event_log(
@@ -849,6 +932,8 @@ class ArchiveWorker(object):
                                     )
                     else:
                         result_message = "failed"
+                        outcome["failed"] = 1
+                        outcome["error"] = str(error_message or "")
                         if effective_user:
                             event_log(
                                 effective_user,
@@ -858,12 +943,15 @@ class ArchiveWorker(object):
                                 result=result_message,
                                 data=error_message,
                             )
-            except Exception:
+            except Exception as e:
+                # The transaction was rolled back, so any new archive is gone too.
+                outcome.update({"new_archive_ids": [], "failed": 1, "error": f"{type(e).__name__}: {e}"})
                 logger.critical(
                     "Error splitting archive #%s:\n%s",
                     archive_id,
                     traceback.format_exc(),
                 )
+            return outcome
         else:
             from workers.client import enqueue
 
@@ -882,6 +970,7 @@ class ArchiveWorker(object):
                 event_action="SPLIT_ARCHIVE",
             )
             logger.info("Enqueued split_archive_worker task for archive #%s", archive_id)
+            return None
 
     def generate_matches(
         self,
@@ -1161,6 +1250,7 @@ class ArchiveWorker(object):
                 if reason is not None
                 else (getattr(self.settings, "archive_reason", None) if self.settings else None)
             ) or ""
+            totals = {"published": 0, "already_public": 0, "skipped": 0, "failed": 0}
 
             for archive in archive_qs:
                 if activity_cb:
@@ -1168,11 +1258,13 @@ class ArchiveWorker(object):
                 try:
                     archive.refresh_from_db()
                     if archive.public:
+                        totals["already_public"] += 1
                         if archive.gallery and not archive.gallery.public:
                             archive.gallery.public = True
                             archive.gallery.save()
                         continue
                     if archive.binned:
+                        totals["skipped"] += 1
                         logger.info("Not publishing Archive in the Recycle Bin: %s", archive.get_absolute_url())
                         continue
                     if activity_cb:
@@ -1180,14 +1272,19 @@ class ArchiveWorker(object):
                     try:
                         archive.test_zip_file()
                     except (FileNotFoundError, zipfile.BadZipFile) as e:
+                        totals["failed"] += 1
                         logger.error("For Archive: %s, %s", archive.get_absolute_url(), str(e))
                         continue
                     if activity_cb:
                         activity_cb()
                     if not archive.crc32:
                         archive.recalc_fileinfo()
-                    res = archive.set_public(reason=effective_reason, skip_zip_check=True)
+                    res = archive.set_public(reason=effective_reason)
                     logger.info("Setting public status to public for Archive: %s", archive.get_absolute_url())
+                    if res or archive.public:
+                        totals["published"] += 1
+                    else:
+                        totals["failed"] += 1
                     if (res or archive.public) and effective_user:
                         event_log(
                             effective_user,
@@ -1197,12 +1294,13 @@ class ArchiveWorker(object):
                             result="published",
                         )
                 except Exception:
+                    totals["failed"] += 1
                     logger.critical(
                         "Error publishing archive #%s:\n%s",
                         getattr(archive, "pk", "?"),
                         traceback.format_exc(),
                     )
-            return None
+            return totals
         else:
             from workers.client import enqueue
 
@@ -1235,15 +1333,19 @@ class ArchiveWorker(object):
         user: typing.Any = None,
         force_local: bool = False,
         profile: str | None = None,
-    ) -> None:
-        """Enqueue or run contextual extraction via manga-extractor for one or more archives."""
+    ) -> dict[str, int] | None:
+        """Enqueue or run contextual extraction via manga-extractor for one or more archives.
+
+        Run locally, returns what it did, or raises TaskFailedError if any archive failed.
+        """
         selected_profile = profile or getattr(self.settings, "manga_extractor_profile", None)
         if force_local:
             from viewer.models import Archive
+            from viewer.services.archive_contextual_extractor import ContextualExtractionError
             from viewer.utils.actions import event_log
 
             if archives is None:
-                return
+                return None
             archive_qs: typing.Iterable[Archive]
             if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
                 archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
@@ -1262,11 +1364,16 @@ class ArchiveWorker(object):
                 else (getattr(self.settings, "archive_reason", None) if self.settings else None)
             ) or ""
 
+            failures: list[str] = []
+            extracted = 0
+            unchanged = 0
             for archive in archive_qs:
                 if activity_cb:
                     activity_cb()
                 if callable(is_cancelled_cb) and is_cancelled_cb():
                     break
+                error: str | None = None
+                res = False
                 try:
                     archive.refresh_from_db()
                     if activity_cb:
@@ -1274,20 +1381,40 @@ class ArchiveWorker(object):
                     if is_cancelled_cb:
                         setattr(archive, "_is_cancelled", is_cancelled_cb)
                     res = archive.extract_contextual_info(settings_override=self.settings, profile=selected_profile)
-                    if res and effective_user:
-                        event_log(
-                            effective_user,
-                            action,
-                            reason=effective_reason or None,
-                            content_object=archive,
-                            result="extracted_context",
-                        )
-                except Exception:
+                except TaskCancelledError:
+                    raise
+                except ContextualExtractionError as e:
+                    error = str(e)
+                    logger.error("Contextual extraction failed for archive #%s: %s", archive.pk, error)
+                except Exception as e:
+                    error = f"{type(e).__name__}: {e}"
                     logger.critical(
                         "Error extracting contextual info for archive #%s:\n%s",
                         getattr(archive, "pk", "?"),
                         traceback.format_exc(),
                     )
+                if error is not None:
+                    failures.append(f"archive #{archive.pk}: {error}")
+                elif res:
+                    extracted += 1
+                else:
+                    unchanged += 1
+                if effective_user and (error is not None or res):
+                    event_log(
+                        effective_user,
+                        action,
+                        reason=effective_reason or None,
+                        content_object=archive,
+                        result="failed" if error is not None else "extracted_context",
+                        data=error,
+                    )
+            if failures:
+                raise TaskFailedError(
+                    "Contextual extraction failed for {}".format(failures[0])
+                    if len(failures) == 1
+                    else "Contextual extraction failed for {} archives; {}".format(len(failures), "; ".join(failures))
+                )
+            return {"extracted": extracted, "unchanged": unchanged}
         else:
             from workers.client import enqueue_contextual_extraction
 
@@ -1308,6 +1435,7 @@ class ArchiveWorker(object):
                 "Enqueued %d contextual_extractor_worker task(s) to worker process",
                 len(tasks),
             )
+            return None
 
     def start_info_thread(self, force_local: bool = False) -> None:
         if force_local:

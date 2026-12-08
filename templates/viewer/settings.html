@@ -1,8 +1,11 @@
 {% extends "viewer/base.html" %}
 {% block title %}Settings | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
-{% load static %}
+{% load static compress %}
 {% block extra_head %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
   <style media="screen">
     .settings-wrapper {
       margin-bottom: 2rem;
@@ -10,45 +13,45 @@
     #js-editor-container {
       position: relative;
       height: 650px;
-      border: 1px solid #29527a;
-      border-radius: 4px;
+      border: 1px solid var(--pg-border);
+      border-radius: var(--pg-radius-panel);
       overflow: hidden;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      box-shadow: var(--pg-shadow-card);
     }
     #js-editor-area {
       width: 100%;
       height: 100%;
     }
 
-    /* --- Toolbar Action Buttons (Solid, Non-Transparent) --- */
+    /* --- Toolbar Action Buttons --- */
     .btn-pg {
-      background-color: #29527a !important;
-      border: 1px solid #5a8ab8 !important;
-      color: #e2e8f0 !important;
+      background-color: var(--pg-bg-inset) !important;
+      border: 1px solid var(--pg-border) !important;
+      color: var(--pg-text-primary) !important;
       font-weight: 500;
       transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
     .btn-pg:hover, .btn-pg:focus {
-      background-color: #3b6b9b !important;
-      border-color: #8cb6df !important;
-      color: #ffffff !important;
+      background-color: var(--pg-bg-btn-hover) !important;
+      border-color: var(--pg-accent-blue) !important;
+      color: var(--pg-text-on-active) !important;
     }
     .btn-pg.active {
-      background-color: #1565c0 !important;
-      border-color: #42a5f5 !important;
-      color: #ffffff !important;
-      box-shadow: 0 0 0 0.2rem rgba(66, 165, 245, 0.3);
+      background-color: var(--pg-bg-active) !important;
+      border-color: var(--pg-accent-blue) !important;
+      color: var(--pg-text-on-active) !important;
+      box-shadow: 0 0 0 0.2rem var(--pg-focus-ring);
     }
     .btn-pg-primary {
-      background-color: #0d6efd !important;
-      border: 1px solid #388bfd !important;
-      color: #ffffff !important;
+      background-color: var(--pg-bg-active) !important;
+      border: 1px solid var(--pg-accent-blue) !important;
+      color: var(--pg-text-on-active) !important;
       font-weight: 600;
     }
     .btn-pg-primary:hover, .btn-pg-primary:focus {
-      background-color: #0b5ed7 !important;
-      border-color: #58a6ff !important;
-      color: #ffffff !important;
+      background-color: var(--pg-accent-blue) !important;
+      border-color: var(--pg-accent-blue-hover) !important;
+      color: var(--pg-text-on-accent) !important;
     }
     .btn-toolbar-group {
       display: flex;
@@ -64,87 +67,87 @@
       gap: 0.4rem;
     }
     .badge-status-clean {
-      background-color: #0a2d54;
-      color: #90caf9;
-      border: 1px solid #29527a;
+      background-color: var(--pg-badge-info-bg);
+      color: var(--pg-badge-info-color);
+      border: 1px solid var(--pg-badge-info-border);
     }
     .badge-status-dirty {
-      background-color: #f59e0b;
-      color: #000000;
+      background-color: var(--pg-semantic-warning);
+      color: var(--pg-text-on-accent);
       font-weight: 600;
     }
     .badge-status-checking {
-      background-color: #0288d1;
-      color: #ffffff;
+      background-color: var(--pg-bg-active);
+      color: var(--pg-text-on-active);
     }
     .badge-status-valid {
-      background-color: #2e7d32;
-      color: #ffffff;
+      background-color: var(--pg-accent-green);
+      color: var(--pg-text-on-active);
     }
     .badge-status-invalid {
-      background-color: #c62828;
-      color: #ffffff;
+      background-color: var(--pg-semantic-danger-bg);
+      color: var(--pg-text-on-active);
     }
 
-    /* --- Schema Reference Sidebar (Light Blue on Dark Navy Theme) --- */
+    /* --- Schema Reference Sidebar --- */
     .schema-sidebar-card {
       height: 650px;
       display: flex;
       flex-direction: column;
-      border: 1px solid #29527a;
-      border-radius: 4px;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
-      background-color: #002244;
-      color: #e2e8f0;
+      border: 1px solid var(--pg-border);
+      border-radius: var(--pg-radius-panel);
+      box-shadow: var(--pg-shadow-card);
+      background-color: var(--pg-bg-card);
+      color: var(--pg-text-primary);
     }
     .schema-sidebar-header {
       padding: 0.75rem 1rem;
-      border-bottom: 1px solid #29527a;
-      background-color: #0a2d54;
+      border-bottom: 1px solid var(--pg-border);
+      background-color: var(--pg-bg-card-header);
     }
     .schema-title-text {
-      color: #90caf9;
+      color: var(--pg-accent-code);
       font-weight: 600;
       letter-spacing: 0.5px;
     }
     .schema-search-input {
-      background-color: #001830 !important;
-      border: 1px solid #29527a !important;
-      color: #e2e8f0 !important;
+      background-color: var(--pg-bg-darkest) !important;
+      border: 1px solid var(--pg-border) !important;
+      color: var(--pg-text-primary) !important;
     }
     .schema-search-input:focus {
-      background-color: #002040 !important;
-      border-color: #42a5f5 !important;
-      color: #ffffff !important;
-      box-shadow: 0 0 0 0.2rem rgba(66, 165, 245, 0.25) !important;
+      background-color: var(--pg-bg-input-focus) !important;
+      border-color: var(--pg-accent-blue) !important;
+      color: var(--pg-text-primary) !important;
+      box-shadow: 0 0 0 0.2rem var(--pg-focus-ring) !important;
     }
     .schema-search-input::placeholder {
-      color: #7b9ab8 !important;
+      color: var(--pg-text-dim) !important;
     }
     .schema-search-addon {
-      background-color: #0a2d54;
-      border: 1px solid #29527a;
-      color: #90caf9;
+      background-color: var(--pg-bg-inset);
+      border: 1px solid var(--pg-border);
+      color: var(--pg-accent-code);
     }
     .schema-sidebar-body {
       padding: 0.75rem;
       overflow-y: auto;
       flex: 1 1 auto;
-      background-color: #001e3d;
+      background-color: var(--pg-bg-darkest);
     }
 
     /* --- Property Cards Inside Schema Sidebar --- */
     .schema-prop-card {
       padding: 0.65rem 0.8rem;
       margin-bottom: 0.55rem;
-      border-radius: 4px;
-      background-color: #09284d;
-      border: 1px solid #1c4879;
+      border-radius: var(--pg-radius-sm);
+      background-color: var(--pg-bg-inset);
+      border: 1px solid var(--pg-border-subtle);
       transition: background-color 0.15s ease, border-color 0.15s ease;
     }
     .schema-prop-card:hover {
-      background-color: #123866;
-      border-color: #3b76b2;
+      background-color: var(--pg-bg-hover);
+      border-color: var(--pg-accent-blue);
     }
     .schema-prop-header {
       display: flex;
@@ -153,26 +156,26 @@
       margin-bottom: 0.3rem;
     }
     .schema-prop-path {
-      font-family: SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      font-family: var(--pg-font-mono);
       font-weight: 600;
       font-size: 0.85rem;
-      color: #38bdf8;
+      color: var(--pg-accent-blue);
     }
     .btn-insert-prop {
-      background-color: #1b4b7c !important;
-      border: 1px solid #3d79b5 !important;
-      color: #ffffff !important;
+      background-color: var(--pg-bg-active) !important;
+      border: 1px solid var(--pg-accent-blue) !important;
+      color: var(--pg-text-on-active) !important;
       font-size: 0.75rem;
       padding: 0.1rem 0.45rem;
       border-radius: 3px;
     }
     .btn-insert-prop:hover {
-      background-color: #2566a8 !important;
-      border-color: #64b5f6 !important;
-      color: #ffffff !important;
+      background-color: var(--pg-accent-blue) !important;
+      border-color: var(--pg-accent-blue-hover) !important;
+      color: var(--pg-text-on-accent) !important;
     }
     .schema-prop-desc {
-      color: #b0c6de;
+      color: var(--pg-text-secondary);
       font-size: 0.79rem;
       margin-bottom: 0.4rem;
       line-height: 1.4;
@@ -185,22 +188,22 @@
       font-size: 0.72rem;
     }
     .badge-type {
-      background-color: #143760;
-      color: #7dd3fc;
-      border: 1px solid #255084;
-      font-family: monospace;
+      background-color: var(--pg-badge-info-bg);
+      color: var(--pg-badge-info-color);
+      border: 1px solid var(--pg-badge-info-border);
+      font-family: var(--pg-font-mono);
     }
     .badge-default {
-      background-color: #0e2b4f;
-      color: #bae6fd;
-      border: 1px solid #204675;
-      font-family: monospace;
+      background-color: var(--pg-bg-darkest);
+      color: var(--pg-accent-code);
+      border: 1px solid var(--pg-border-subtle);
+      font-family: var(--pg-font-mono);
     }
     .badge-options {
-      background-color: #194473;
-      color: #e0f2fe;
-      border: 1px solid #2f629c;
-      font-family: monospace;
+      background-color: var(--pg-badge-purple-bg);
+      color: var(--pg-badge-purple-color);
+      border: 1px solid var(--pg-badge-purple-border);
+      font-family: var(--pg-font-mono);
     }
 
     /* --- Error Panel --- */
@@ -208,17 +211,17 @@
       margin-top: 0.75rem;
       max-height: 220px;
       overflow-y: auto;
-      border: 1px solid #c62828;
-      border-radius: 4px;
-      background-color: #1a0006;
+      border: 1px solid var(--pg-badge-danger-border);
+      border-radius: var(--pg-radius-sm);
+      background-color: var(--pg-bg-darkest);
     }
     .error-item {
       cursor: pointer;
       font-size: 0.85rem;
       padding: 0.5rem 0.75rem;
-      border-bottom: 1px solid #4a1015;
-      background-color: #29080b;
-      color: #ff8a80;
+      border-bottom: 1px solid var(--pg-badge-danger-border);
+      background-color: var(--pg-badge-danger-bg);
+      color: var(--pg-badge-danger-color);
       display: flex;
       align-items: flex-start;
       gap: 0.5rem;
@@ -229,32 +232,29 @@
       border-bottom: none;
     }
     .error-item:hover {
-      background-color: #420f14 !important;
-      color: #ffcdd2 !important;
+      background-color: var(--pg-semantic-danger-bg) !important;
+      color: var(--pg-text-on-active) !important;
     }
     .error-item code {
-      color: #ffccbc;
-      background-color: #441116;
+      color: var(--pg-accent-code);
+      background-color: var(--pg-bg-darkest);
       padding: 0.1rem 0.3rem;
       border-radius: 3px;
     }
 
-    /* --- Modals (Dark Navy Theme) --- */
-    .modal-content {
-      background-color: #001a33;
-      color: #e2e8f0;
-      border: 1px solid #29527a;
+    /* --- Modals --- */
+    .settings-modal .modal-content {
+      background-color: var(--pg-bg-card);
+      color: var(--pg-text-primary);
+      border: 1px solid var(--pg-border);
     }
-    .modal-header {
-      background-color: #001122;
-      border-bottom: 1px solid #29527a;
+    .settings-modal .modal-header {
+      background-color: var(--pg-bg-card-header);
+      border-bottom: 1px solid var(--pg-border);
     }
-    .modal-footer {
-      background-color: #001122;
-      border-top: 1px solid #29527a;
-    }
-    .btn-close-white-filter {
-      filter: invert(1) grayscale(100%) brightness(200%);
+    .settings-modal .modal-footer {
+      background-color: var(--pg-bg-inset);
+      border-top: 1px solid var(--pg-border);
     }
     #defaultConfigAce {
       height: 520px;
@@ -273,12 +273,12 @@
     {% endfor %}
   {% endif %}
 
-  <div class="settings-wrapper">
+  <div class="container-fluid py-3 settings-wrapper">
     <!-- Header with title & live status indicators -->
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 pb-2 border-bottom" style="border-color: #29527a !important;">
+    <div class="dm-page-header">
       <div>
-        <h2 class="mb-0 d-inline-block align-middle me-2" style="color: #ffffff;">Settings</h2>
-        <span class="small align-middle" style="color: #90caf9;"><code>settings.yaml</code></span>
+        <h2 class="h3 mb-0 d-inline-block align-middle me-2"><i class="fas fa-sliders-h text-info me-2"></i>Settings</h2>
+        <span class="small align-middle" style="color: var(--pg-accent-code);"><code>settings.yaml</code></span>
       </div>
       <div class="status-badge-container my-1">
         <span id="status-dirty" class="badge badge-status-dirty" style="display: none;">
@@ -313,6 +313,9 @@
         </button>
         <button type="button" class="btn btn-sm btn-pg" data-action="validate" id="btn-validate" title="Validate current content against Pydantic schema">
           <i class="fas fa-stethoscope me-1"></i>Validate now
+        </button>
+        <button type="button" class="btn btn-sm btn-pg" id="btn-preview-ban-filters" data-preview-url="{% url 'viewer:api-ban-filters-preview' %}" title="Dry-run general.banned_tags, banned_uploaders, and banned_search_queries from this YAML against the gallery database">
+          <i class="fas fa-shield-alt me-1"></i>Preview Ban Filters
         </button>
       </div>
 
@@ -366,7 +369,7 @@
               <span class="small text-uppercase schema-title-text">
                 <i class="fas fa-book me-1"></i>Schema Reference
               </span>
-              <span class="badge rounded-pill" id="schema-count-badge" style="background-color: #1a497b; color: #e2e8f0;">0 items</span>
+              <span class="badge rounded-pill" id="schema-count-badge" style="background-color: var(--pg-bg-inset); color: var(--pg-text-primary); border: 1px solid var(--pg-border);">0 items</span>
             </div>
             <div class="input-group input-group-sm">
               <span class="input-group-text schema-search-addon"><i class="fas fa-search"></i></span>
@@ -375,7 +378,7 @@
             </div>
           </div>
           <div class="schema-sidebar-body" id="schema-items-container">
-            <div class="text-center text-muted py-4" style="color: #90caf9 !important;">
+            <div class="text-center dm-muted py-4">
               <div class="spinner-border spinner-border-sm me-1" role="status"></div>
               Loading schema definitions...
             </div>
@@ -386,14 +389,14 @@
   </div>
 
   <!-- Modal: View Default Config Template -->
-  <div class="modal fade" id="defaultConfigModal" tabindex="-1" aria-labelledby="defaultConfigModalLabel" aria-hidden="true">
+  <div class="modal fade dm-modal" id="defaultConfigModal" tabindex="-1" aria-labelledby="defaultConfigModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-dialog-scrollable">
       <div class="modal-content">
         <div class="modal-header">
-          <h5 class="modal-title" id="defaultConfigModalLabel" style="color: #ffffff;">
-            <i class="fas fa-file-code me-2" style="color: #38bdf8;"></i>Default Configuration Template (<code>default.yaml</code>)
+          <h5 class="modal-title" id="defaultConfigModalLabel">
+            <i class="fas fa-file-code text-info me-2"></i>Default Configuration Template (<code>default.yaml</code>)
           </h5>
-          <button type="button" class="btn-close btn-close-white-filter" data-bs-dismiss="modal" aria-label="Close"></button>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="modal-body p-0">
           <div id="defaultConfigAce"></div>
@@ -414,29 +417,145 @@
   </div>
 
   <!-- Modal: Force Save Confirmation -->
-  <div class="modal fade" id="forceSaveModal" tabindex="-1" aria-labelledby="forceSaveModalLabel" aria-hidden="true">
+  <div class="modal fade dm-modal" id="forceSaveModal" tabindex="-1" aria-labelledby="forceSaveModalLabel" aria-hidden="true">
     <div class="modal-dialog">
-      <div class="modal-content" style="border-color: #c62828;">
+      <div class="modal-content" style="border-color: var(--pg-border-danger);">
         <div class="modal-header bg-danger text-white">
           <h5 class="modal-title" id="forceSaveModalLabel">
             <i class="fas fa-exclamation-triangle me-2"></i>Configuration Validation Errors
           </h5>
-          <button type="button" class="btn-close btn-close-white-filter" data-bs-dismiss="modal" aria-label="Close"></button>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
-        <div class="modal-body" style="background-color: #001a33;">
+        <div class="modal-body">
           <p class="mb-2">The configuration contains <strong><span id="force-modal-count">0</span> validation error(s)</strong>:</p>
           <ul id="force-modal-error-list" class="small text-danger mb-3 ps-3"></ul>
-          <div class="alert alert-warning small mb-0" style="background-color: #2b2005; border-color: #664d03; color: #ffecb5;">
+          <div class="alert alert-warning small mb-0">
             <i class="fas fa-exclamation-circle me-1"></i>
             Saving an invalid configuration may cause background workers, crawlers, or the web application to fail on startup.
             Are you sure you want to save anyway?
           </div>
         </div>
-        <div class="modal-footer" style="background-color: #001122;">
+        <div class="modal-footer">
           <button type="button" class="btn btn-sm btn-pg" data-bs-dismiss="modal">Cancel and Fix</button>
           <button type="button" class="btn btn-danger btn-sm" id="btn-confirm-force-save">
             <i class="fas fa-exclamation-circle me-1"></i>Save Anyway (Force)
           </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Dry-Run Preview Global Ban Filters -->
+  <div class="modal fade dm-modal" id="banFiltersPreviewModal" tabindex="-1" aria-labelledby="banFiltersPreviewModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="banFiltersPreviewModalLabel">
+            <i class="fas fa-shield-alt text-info me-2"></i>Global Ban Filters Dry-Run Preview
+          </h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body" id="bf-modal-body" style="background-color: var(--pg-bg-darkest);">
+          <div id="bf-modal-loading" class="text-center py-4" style="color: var(--pg-accent-code);">
+            <div class="spinner-border spinner-border-sm me-2" role="status"></div>
+            Evaluating ban filters from editor YAML against existing galleries...
+          </div>
+          <div id="bf-modal-error" class="alert alert-danger small d-none mb-2"></div>
+          <div id="bf-modal-content" class="d-none">
+            <div id="bf-modal-warnings" class="mb-2"></div>
+            <div class="row g-2 mb-3">
+              <div class="col-6 col-md-3">
+                <div class="dm-stat">
+                  <div class="dm-lbl">Matched galleries</div>
+                  <div class="dm-val text-info" id="bf-modal-count">0</div>
+                  <div class="dm-stat-sub" id="bf-modal-share"></div>
+                </div>
+              </div>
+              <div class="col-6 col-md-3">
+                <div class="dm-stat">
+                  <div class="dm-lbl">With local archives</div>
+                  <div class="dm-val text-warning" id="bf-modal-archives">0</div>
+                  <div class="dm-stat-sub">matched &amp; archived</div>
+                </div>
+              </div>
+              <div class="col-6 col-md-3">
+                <div class="dm-stat">
+                  <div class="dm-lbl">By rule type</div>
+                  <div class="fs-5 fw-bold mt-1" id="bf-modal-types">0 / 0 / 0</div>
+                  <div class="dm-stat-sub">tags / uploaders / queries</div>
+                </div>
+              </div>
+              <div class="col-6 col-md-3">
+                <div class="dm-stat">
+                  <div class="dm-lbl">Delta vs active</div>
+                  <div class="dm-val text-info" id="bf-modal-delta">0</div>
+                  <div class="dm-stat-sub" id="bf-modal-delta-sub"></div>
+                </div>
+              </div>
+            </div>
+
+            <div id="bf-modal-diff" class="p-2 rounded mb-3 small d-none" style="background: var(--pg-bg-inset); border: 1px solid var(--pg-border);"></div>
+
+            <div class="row g-2 mb-3">
+              <div class="col-md-4">
+                <div class="dm-card mb-0 overflow-hidden">
+                  <div class="dm-card-header py-1 px-2 small">Banned tags</div>
+                  <div style="max-height: 12rem; overflow-y: auto;">
+                    <table class="table table-dm table-sm mb-0 small"><tbody id="bf-modal-bd-tags"></tbody></table>
+                  </div>
+                </div>
+              </div>
+              <div class="col-md-4">
+                <div class="dm-card mb-0 overflow-hidden">
+                  <div class="dm-card-header py-1 px-2 small">Banned uploaders</div>
+                  <div style="max-height: 12rem; overflow-y: auto;">
+                    <table class="table table-dm table-sm mb-0 small"><tbody id="bf-modal-bd-uploaders"></tbody></table>
+                  </div>
+                </div>
+              </div>
+              <div class="col-md-4">
+                <div class="dm-card mb-0 overflow-hidden">
+                  <div class="dm-card-header py-1 px-2 small">Banned search queries</div>
+                  <div style="max-height: 12rem; overflow-y: auto;">
+                    <table class="table table-dm table-sm mb-0 small"><tbody id="bf-modal-bd-queries"></tbody></table>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="dm-card mb-0 overflow-hidden">
+              <div class="dm-card-header py-1 px-2 small d-flex justify-content-between">
+                <span>Sample matching galleries</span>
+                <span id="bf-modal-sample-sub" class="dm-muted"></span>
+              </div>
+              <div class="table-responsive">
+                <table class="table table-dm table-hover table-sm mb-0 small">
+                  <thead>
+                    <tr>
+                      <th>Gallery</th>
+                      <th>Provider</th>
+                      <th class="text-end">Pages</th>
+                      <th>Uploader</th>
+                      <th class="text-center">Archives</th>
+                      <th>Ban reason(s)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="bf-modal-samples"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer d-flex justify-content-between">
+          <a href="{% url 'viewer:ban-filters-preview' %}" class="btn btn-sm btn-pg" target="_blank" rel="noopener">
+            <i class="fas fa-external-link-alt me-1"></i>Open Standalone Sandbox
+          </a>
+          <div>
+            <button type="button" class="btn btn-sm btn-pg me-1" id="btn-rerun-ban-preview">
+              <i class="fas fa-sync-alt me-1"></i>Re-run Preview
+            </button>
+            <button type="button" class="btn btn-sm btn-pg" data-bs-dismiss="modal">Close</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1001,8 +1120,11 @@
   }
 
   if (btnLoadDefaultToEditor) {
-    btnLoadDefaultToEditor.addEventListener('click', () => {
-      if (confirm('Are you sure you want to replace current editor contents with the default.yaml template?')) {
+    btnLoadDefaultToEditor.addEventListener('click', async () => {
+      const ok = await PG.confirm('Replace the current editor contents with the default.yaml template?', {
+        title: 'Load default.yaml', confirmText: 'Replace', variant: 'warning',
+      });
+      if (ok) {
         const textToLoad = defaultYamlText || (defaultAceEditor ? defaultAceEditor.getValue() : '');
         editor.setValue(textToLoad, -1);
         markDirty(true);
@@ -1011,6 +1133,147 @@
         if (bsModal) bsModal.hide();
       }
     });
+  }
+
+  // --- Global Ban Filters Dry-Run Preview ---
+  const previewBanBtn = document.getElementById("btn-preview-ban-filters");
+  const rerunBanBtn = document.getElementById("btn-rerun-ban-preview");
+  const banModalEl = document.getElementById("banFiltersPreviewModal");
+  const banModal = banModalEl ? new bootstrap.Modal(banModalEl) : null;
+
+  function renderBanBreakdownRows(tbody, rows, emptyLabel, type) {
+    if (!rows || !rows.length) {
+      tbody.innerHTML = `<tr><td colspan="2" class="text-center text-muted py-2">${escapeHtml(emptyLabel)}</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = rows.map(row => {
+      const badges = [];
+      if (row.is_new) badges.push('<span class="badge bg-info text-dark ms-1">new</span>');
+      if (type === 'tag' && row.exists === false) badges.push('<span class="badge bg-warning text-dark ms-1">not in DB</span>');
+      if (type === 'query' && row.error) badges.push(`<div class="text-danger mt-1">${escapeHtml(row.error)}</div>`);
+      let countHtml;
+      if (type === 'query' && row.evaluated === false) {
+        countHtml = row.error ? '<span class="badge bg-danger">error</span>' : '<span class="text-muted">n/a</span>';
+      } else {
+        countHtml = `<strong>${Number(row.count || 0).toLocaleString()}${row.capped ? '+' : ''}</strong>`;
+      }
+      return `<tr><td><code>${escapeHtml(row.value)}</code>${badges.join('')}</td><td class="text-end">${countHtml}</td></tr>`;
+    }).join('');
+  }
+
+  function runBanFiltersPreview() {
+    if (!previewBanBtn) return;
+    const url = previewBanBtn.getAttribute("data-preview-url");
+    const loadingEl = document.getElementById("bf-modal-loading");
+    const errEl = document.getElementById("bf-modal-error");
+    const contentEl = document.getElementById("bf-modal-content");
+    loadingEl.classList.remove("d-none");
+    errEl.classList.add("d-none");
+    contentEl.classList.add("d-none");
+
+    fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "X-CSRFToken": csrftoken,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        yaml_data: editor.getValue(),
+        compare_with_active: true,
+      }),
+    })
+      .then(res => res.json().then(data => ({ ok: res.ok, data })))
+      .then(({ ok, data }) => {
+        loadingEl.classList.add("d-none");
+        if (!ok || !data.valid) {
+          errEl.textContent = data.error || "Could not evaluate ban filters.";
+          errEl.classList.remove("d-none");
+          return;
+        }
+        const warnEl = document.getElementById("bf-modal-warnings");
+        warnEl.innerHTML = (data.warnings || []).map(w =>
+          `<div class="alert alert-warning py-1 px-2 small mb-1"><i class="fas fa-exclamation-triangle me-1"></i>${escapeHtml(w)}</div>`
+        ).join("");
+
+        document.getElementById("bf-modal-count").textContent = Number(data.count || 0).toLocaleString();
+        document.getElementById("bf-modal-share").textContent =
+          `${data.match_percentage}% of ${Number(data.total_eligible || 0).toLocaleString()} eligible`;
+        document.getElementById("bf-modal-archives").textContent = Number(data.with_archives_count || 0).toLocaleString();
+        const bt = data.by_type || {};
+        document.getElementById("bf-modal-types").textContent =
+          `${Number(bt.tags || 0).toLocaleString()} / ${Number(bt.uploaders || 0).toLocaleString()} / ${Number(bt.search_queries || 0).toLocaleString()}`;
+
+        const diff = data.diff;
+        const deltaEl = document.getElementById("bf-modal-delta");
+        const deltaSub = document.getElementById("bf-modal-delta-sub");
+        const diffBox = document.getElementById("bf-modal-diff");
+        if (diff && diff.has_changes) {
+          deltaEl.textContent = `+${Number(diff.newly_matched_count || 0).toLocaleString()}`;
+          deltaSub.textContent = "newly matched vs active";
+          const parts = [];
+          const fmt = (lbl, added, removed) => {
+            if (!added.length && !removed.length) return;
+            const tags = [
+              ...added.map(x => `<span class="badge bg-success me-1">+ ${escapeHtml(x)}</span>`),
+              ...removed.map(x => `<span class="badge bg-danger me-1">&minus; ${escapeHtml(x)}</span>`),
+            ];
+            parts.push(`<div><strong class="me-1">${escapeHtml(lbl)}:</strong> ${tags.join("")}</div>`);
+          };
+          fmt("banned_tags", diff.added_tags || [], diff.removed_tags || []);
+          fmt("banned_uploaders", diff.added_uploaders || [], diff.removed_uploaders || []);
+          fmt("banned_search_queries", diff.added_search_queries || [], diff.removed_search_queries || []);
+          diffBox.innerHTML = parts.join("");
+          diffBox.classList.remove("d-none");
+        } else {
+          deltaEl.textContent = "0";
+          deltaSub.textContent = "matches active config";
+          diffBox.classList.add("d-none");
+        }
+
+        const bd = data.breakdown || {};
+        renderBanBreakdownRows(document.getElementById("bf-modal-bd-tags"), bd.banned_tags, "None", "tag");
+        renderBanBreakdownRows(document.getElementById("bf-modal-bd-uploaders"), bd.banned_uploaders, "None", "uploader");
+        renderBanBreakdownRows(document.getElementById("bf-modal-bd-queries"), bd.banned_search_queries, "None", "query");
+
+        const sample = data.sample || [];
+        document.getElementById("bf-modal-sample-sub").textContent =
+          sample.length ? `Showing ${sample.length} of ${Number(data.count || 0).toLocaleString()}` : "0 matches";
+        const tbody = document.getElementById("bf-modal-samples");
+        if (!sample.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">No eligible galleries matched these ban filters.</td></tr>';
+        } else {
+          tbody.innerHTML = sample.map(item => {
+            const reasons = (item.reasons || []).map(r => `<span class="badge bg-danger me-1">${escapeHtml(r)}</span>`).join("");
+            const arch = item.archive_count > 0 ? `<span class="badge bg-warning text-dark">${escapeHtml(item.archive_count)}</span>` : '<span class="text-muted">0</span>';
+            return `<tr>
+              <td><a href="${escapeHtml(item.url)}" target="_blank" rel="noopener" class="text-info">${escapeHtml(item.title)}</a></td>
+              <td><span class="badge bg-secondary">${escapeHtml(item.provider)}</span></td>
+              <td class="text-end">${escapeHtml(item.filecount)}</td>
+              <td>${item.uploader ? `<code>${escapeHtml(item.uploader)}</code>` : '<span class="text-muted">&mdash;</span>'}</td>
+              <td class="text-center">${arch}</td>
+              <td>${reasons}</td>
+            </tr>`;
+          }).join("");
+        }
+
+        contentEl.classList.remove("d-none");
+      })
+      .catch(err => {
+        loadingEl.classList.add("d-none");
+        errEl.textContent = String(err);
+        errEl.classList.remove("d-none");
+      });
+  }
+
+  if (previewBanBtn && banModal) {
+    previewBanBtn.addEventListener("click", () => {
+      banModal.show();
+      runBanFiltersPreview();
+    });
+  }
+  if (rerunBanBtn) {
+    rerunBanBtn.addEventListener("click", () => runBanFiltersPreview());
   }
 
   // --- Utility ---

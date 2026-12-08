@@ -1,8 +1,11 @@
 {% extends "viewer/base.html" %}
 {% block title %}{{ page_title }} | {{ block.super }}{% endblock %}
-{% load static %}
+{% load static compress %}
 
 {% block extra_head %}
+{% compress css %}
+  <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+{% endcompress %}
 <script src="{% static 'js/vendor/chart.umd.min.js' %}"></script>
 <script src="{% static 'js/vendor/d3.min.js' %}"></script>
 <style>
@@ -10,29 +13,32 @@
         position: relative;
         height: 400px;
         width: 100%;
-        margin-bottom: 2rem;
+        margin-bottom: 1.5rem;
     }
 
     .viz-card {
-        background: #fff;
-        border-radius: 8px;
-        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-        padding: 20px;
-        margin-bottom: 20px;
-        color: #333;
+        background: var(--pg-bg-card);
+        border: 1px solid var(--pg-border);
+        border-radius: var(--pg-radius-card);
+        box-shadow: var(--pg-shadow-card);
+        padding: 1.25rem;
+        margin-bottom: 1.25rem;
+        color: var(--pg-text-primary);
     }
 
     .viz-card h3 {
-        color: #2c3e50;
-        border-bottom: 2px solid #eee;
-        padding-bottom: 10px;
-        margin-bottom: 20px;
+        display: block;
+        color: var(--pg-text-primary);
+        border-bottom: 1px solid var(--pg-border);
+        padding-bottom: 0.6rem;
+        margin: 0 0 1.25rem;
+        font-size: 1.15rem;
     }
 
     #treemap {
         width: 100%;
         height: 600px;
-        font-family: sans-serif;
+        font-family: var(--pg-font-sans);
         font-size: 12px;
     }
 
@@ -40,6 +46,16 @@
         width: 100%;
         height: 800px;
         overflow: auto;
+    }
+
+    #heatmap svg text,
+    #sunburst svg text {
+        fill: var(--pg-text-primary);
+    }
+
+    #heatmap svg .domain,
+    #heatmap svg .tick line {
+        stroke: var(--pg-border);
     }
 
     #sunburst {
@@ -50,21 +66,26 @@
     }
 
     .heatmap-cell:hover {
-        stroke: #000;
+        stroke: var(--pg-accent-blue);
         stroke-width: 1px;
     }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid">
-    <h1 class="my-4 text-light">Stats & Visualizations</h1>
+<div class="container-fluid py-3">
+    <div class="dm-page-header">
+        <div>
+            <h2 class="h3 mb-1"><i class="fas fa-chart-pie text-info me-2"></i>Stats &amp; Visualizations</h2>
+            <p class="mb-0 small">Interactive upload timelines, tag treemaps, co-occurrence heatmaps, and hierarchy breakdowns.</p>
+        </div>
+    </div>
 
     <!-- Main Search Section -->
-    <div class="row mb-4">
+    <div class="row mb-3">
         <div class="col-12">
-            <div class="card">
-                <div class="card-body" id="mainSearchContainer">
+            <div class="dm-card">
+                <div class="p-3" id="mainSearchContainer">
                     {% include 'viewer/include/gallery_search/main_search.html' with force_show_form=1 hide_submit_options=1 %}
                 </div>
             </div>
@@ -74,11 +95,11 @@
     <div class="row">
         <!-- Filters Column -->
         <div class="col-md-2">
-            <div class="card mb-4">
-                <div class="card-header">
-                    <h5 class="mb-0">Filters</h5>
+            <div class="dm-card">
+                <div class="dm-card-header">
+                    <i class="fas fa-filter text-info me-1"></i>Filters
                 </div>
-                <div class="card-body">
+                <div class="p-3">
                     <form id="filter-gallery-form">
                         {% if gallery_presets %}
                         <div class="mb-3">
@@ -91,7 +112,7 @@
                             </select>
                         </div>
                         {% endif %}
-                        {% include 'viewer/include/gallery_search/advanced_panel.html' with hide_show_options=1 hide_sort_options=1 %}
+                        {% include 'viewer/include/gallery_search/advanced_panel.html' with embedded=1 hide_show_options=1 hide_sort_options=1 %}
                         <div id="filterActionButtons" class="d-grid gap-2 mt-3">
                             <button type="button" class="btn btn-primary" onclick="applyFilters()">Apply
                                 Filters</button>
@@ -106,9 +127,9 @@
         <!-- Visualizations Column -->
         <div class="col-md-10">
             <!-- Control Panel -->
-            <div class="card mb-4">
-                <div class="card-body">
-                    <h5 class="card-title">Select Visualizations</h5>
+            <div class="dm-card">
+                <div class="p-3">
+                    <h5 class="h6 fw-semibold mb-2">Select Visualizations</h5>
                     <div class="form-check form-check-inline">
                         <input class="form-check-input" type="checkbox" id="checkTimeline" value="timeline">
                         <label class="form-check-label" for="checkTimeline">Uploads Over Time</label>
@@ -251,34 +272,6 @@
         document.getElementById('chart_tag_scope').addEventListener('change', function () {
             applyFilters();
         });
-
-        // Adjust layout of advanced panel to fit sidebar
-        const advancedPanel = document.getElementById('advancedFilters');
-        if (advancedPanel) {
-            advancedPanel.classList.remove('col-md-2', 'd-none', 'd-lg-block');
-            advancedPanel.classList.add('col-12');
-            // Remove the card wrapper from the included template as we wrapped it ourselves
-            const innerCard = advancedPanel.querySelector('.card');
-            if (innerCard) {
-                const cardBody = innerCard.querySelector('.card-body');
-                if (cardBody) {
-                    // Remove the original action buttons from the included template
-                    const originalButtons = cardBody.querySelector('.d-grid');
-                    if (originalButtons) {
-                        originalButtons.remove();
-                    }
-
-                    // Move children of card-body to our form
-                    const form = document.getElementById('filter-gallery-form');
-                    // Insert before our own buttons
-                    const buttonsDiv = document.getElementById('filterActionButtons');
-                    while (cardBody.firstChild) {
-                        form.insertBefore(cardBody.firstChild, buttonsDiv);
-                    }
-                }
-                advancedPanel.remove(); // Remove the original structure
-            }
-        }
 
         // Handle Main Search Integration
         const mainSearchContainer = document.getElementById('mainSearchContainer');
@@ -423,6 +416,11 @@
             timelineChartInstance.destroy();
         }
 
+        const themeStyles = getComputedStyle(document.documentElement);
+        const textColor = themeStyles.getPropertyValue('--pg-text-primary').trim() || '#e6edf3';
+        const gridColor = themeStyles.getPropertyValue('--pg-border-subtle').trim() || '#123066';
+        const accentColor = themeStyles.getPropertyValue('--pg-accent-blue').trim() || '#36b0f9';
+
         timelineChartInstance = new Chart(ctx, {
             type: 'bar',
             data: {
@@ -430,8 +428,8 @@
                 datasets: [{
                     label: 'Uploads',
                     data: data.map(d => d.count),
-                    backgroundColor: 'rgba(54, 162, 235, 0.6)',
-                    borderColor: 'rgba(54, 162, 235, 1)',
+                    backgroundColor: 'rgba(54, 176, 249, 0.55)',
+                    borderColor: accentColor,
                     borderWidth: 1
                 }]
             },
@@ -441,18 +439,18 @@
                 plugins: {
                     legend: {
                         labels: {
-                            color: '#333'
+                            color: textColor
                         }
                     }
                 },
                 scales: {
                     y: {
                         beginAtZero: true,
-                        ticks: { color: '#333' },
-                        grid: { color: '#eee' }
+                        ticks: { color: textColor },
+                        grid: { color: gridColor }
                     },
                     x: {
-                        ticks: { color: '#333' },
+                        ticks: { color: textColor },
                         grid: { display: false }
                     }
                 }
@@ -557,16 +555,16 @@
             .append("div")
             .style("opacity", 0)
             .attr("class", "tooltip")
-            .style("background-color", "white")
-            .style("border", "solid")
-            .style("border-width", "2px")
-            .style("border-radius", "5px")
-            .style("padding", "5px")
+            .style("background-color", "var(--pg-bg-card)")
+            .style("color", "var(--pg-text-primary)")
+            .style("border", "1px solid var(--pg-border)")
+            .style("border-radius", "6px")
+            .style("padding", "6px 8px")
             .style("position", "absolute");
 
         const mouseover = function (event, d) {
             tooltip.style("opacity", 1);
-            d3.select(this).style("stroke", "black").style("opacity", 1);
+            d3.select(this).style("stroke", "var(--pg-accent-blue)").style("opacity", 1);
         }
         const mousemove = function (event, d) {
             tooltip

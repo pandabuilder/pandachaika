@@ -1,0 +1,488 @@
+{% extends "viewer/base.html" %}
+{% load static viewer_extras %}
+{% block title %}Content Search | {{ block.super }}{% endblock %}
+{% block sidebar %}{% endblock %}
+
+{% block extra_head %}
+  {% load compress %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+  <style>
+    .cs-search .form-control-lg { font-size: 1.05rem; }
+    .cs-filters { border-top: 1px solid var(--pg-border-subtle); }
+    .cs-range { display: flex; align-items: center; gap: .25rem; }
+    .cs-range input { width: 5.5rem; }
+    .cs-range-label { min-width: 8.5rem; font-size: .8rem; color: var(--pg-text-secondary); }
+    .cs-group { margin-bottom: 1rem; }
+    .cs-group-head { display: flex; gap: .75rem; align-items: flex-start; padding: .75rem 1rem; border-bottom: 1px solid var(--pg-border-subtle); }
+    .cs-group-cover { width: 56px; height: 80px; object-fit: cover; border-radius: 4px; flex: 0 0 auto; background: var(--pg-bg-inset); }
+    .cs-group-title { font-weight: 600; color: var(--pg-text-primary); text-decoration: none; }
+    .cs-group-title:hover { color: var(--pg-accent-blue); }
+    .cs-hits { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: .75rem; padding: .75rem 1rem 1rem; }
+    .cs-hit { display: flex; flex-direction: column; background: var(--pg-bg-inset); border: 1px solid var(--pg-border-subtle); border-radius: 6px; overflow: hidden; }
+    .cs-page { position: relative; display: block; background: var(--pg-bg-darkest); cursor: zoom-in; border: 0; padding: 0; width: 100%; }
+    .cs-page img { display: block; width: 100%; height: auto; min-height: 120px; }
+    .cs-box { position: absolute; border: 1px solid rgba(125, 211, 252, .45); border-radius: 3px; pointer-events: none; }
+    .cs-box.is-match { border: 2px solid #facc15; background: rgba(250, 204, 21, .22); box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
+    .cs-page-badge { position: absolute; top: .35rem; left: .35rem; background: rgba(0,0,0,.75); color: #fff; font-size: .75rem; padding: .05rem .4rem; border-radius: 3px; }
+    .cs-hit-body { padding: .5rem .6rem; font-size: .8rem; display: flex; flex-direction: column; gap: .35rem; flex: 1; }
+    .cs-snippet { color: var(--pg-text-secondary); line-height: 1.35; word-break: break-word; }
+    .cs-snippet div + div { margin-top: .15rem; }
+    .cs-snippet mark, .cs-modal-bubbles mark { background: #facc15; color: #111; padding: 0 1px; border-radius: 2px; }
+    .cs-metrics { display: flex; flex-wrap: wrap; gap: .25rem; }
+    .cs-metric { font-size: .7rem; padding: .05rem .35rem; border-radius: 3px; background: var(--pg-bg-card-header); color: var(--pg-text-secondary); white-space: nowrap; }
+    .cs-summary { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .35rem; }
+    .cs-facets { display: flex; flex-wrap: wrap; gap: 1rem; padding: .6rem 1rem; }
+    .cs-facet-title { font-size: .75rem; color: var(--pg-text-dim); margin-right: .35rem; }
+    .cs-facet { font-size: .75rem; text-decoration: none; padding: .1rem .45rem; border-radius: 999px; border: 1px solid var(--pg-border); color: var(--pg-text-secondary); margin-right: .25rem; }
+    .cs-facet.active { border-color: var(--pg-accent-blue); color: var(--pg-accent-blue); }
+    #cs-modal .modal-content { background: var(--pg-bg-card); color: var(--pg-text-primary); border: 1px solid var(--pg-border); }
+    #cs-modal .modal-header { background: var(--pg-bg-card-header); border-bottom-color: var(--pg-border-subtle); }
+    #cs-modal .modal-body { background: var(--pg-bg-darkest); }
+    .cs-modal-bubble { color: var(--pg-text-secondary); }
+    .cs-modal-stage { position: relative; display: inline-block; max-width: 100%; }
+    .cs-modal-stage img { display: block; max-width: 100%; max-height: 82vh; }
+    .cs-modal-bubbles { max-height: 82vh; overflow-y: auto; font-size: .85rem; }
+    .cs-modal-bubble { padding: .35rem .5rem; border-left: 3px solid transparent; border-radius: 3px; cursor: default; }
+    .cs-modal-bubble.is-match { border-left-color: #facc15; background: rgba(250, 204, 21, .08); }
+    .cs-modal-bubble.is-hover, .cs-box.is-hover { outline: 2px solid var(--pg-accent-blue); }
+    .cs-modal-stage .cs-box { pointer-events: auto; }
+    .cs-help code { font-size: .75rem; }
+  </style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3" style="max-width: 1600px;">
+  {% include "viewer/include/dm_messages.html" %}
+
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h3 mb-1"><i class="fas fa-comment-dots text-info me-2"></i>Content Search</h2>
+      <p class="mb-0 small">
+        Search the dialogue transcribed from archive pages and filter by what was detected on them (color, panels, speech bubbles, reading level). Results point to the matching pages and speech bubbles.
+      </p>
+    </div>
+    <a href="{% url 'viewer:content-search' %}" class="btn btn-outline-secondary btn-sm"><i class="fas fa-undo me-1"></i>Reset</a>
+  </div>
+
+  {% if not enabled %}
+    <div class="dm-card">
+      <div class="dm-empty">
+        <i class="fas fa-plug"></i>
+        Content Search needs Elasticsearch and the content index: set <code>elasticsearch.enable_content: true</code> (or <code>ELASTICSEARCH_ENABLE_CONTENT=true</code>), restart, then build the index with <code>manage.py push-to-index -rc -pc</code>.
+      </div>
+    </div>
+  {% else %}
+
+  <form method="get" action="{% url 'viewer:content-search' %}" class="dm-card cs-search mb-3">
+    {% if query.archive %}<input type="hidden" name="archive" value="{{ query.archive }}">{% endif %}
+    <div class="p-3">
+      {% if query.archive %}
+        <div class="alert alert-info py-2 small d-flex flex-wrap align-items-center gap-2 mb-3">
+          <i class="fas fa-archive"></i>
+          Searching inside
+          {% if archive_scope %}<a href="{% url 'viewer:archive' query.archive %}" class="fw-semibold">{{ archive_scope.best_title }}</a>{% else %}archive {{ query.archive }}{% endif %}
+          <a href="{{ clear_archive_url }}" class="btn btn-outline-secondary btn-sm py-0 ms-auto"><i class="fas fa-times me-1"></i>Search all archives</a>
+        </div>
+      {% endif %}
+      <div class="row g-2 align-items-end">
+        <div class="col-lg-6">
+          <label for="cs-q" class="dm-lbl">Text</label>
+          <input type="search" class="form-control form-control-lg" id="cs-q" name="q" value="{{ query.q }}" placeholder="Words or a phrase from the dialogue…" autocomplete="off" autofocus>
+        </div>
+        <div class="col-6 col-lg-2">
+          <label for="cs-match" class="dm-lbl">Matching</label>
+          <select id="cs-match" name="match" class="form-select">
+            <option value="smart"{% if query.match == 'smart' %} selected{% endif %}>Partial words</option>
+            <option value="syntax"{% if query.match == 'syntax' %} selected{% endif %}>Whole words + syntax</option>
+          </select>
+        </div>
+        <div class="col-6 col-lg-2">
+          <label for="cs-sort" class="dm-lbl">Sort</label>
+          <select id="cs-sort" name="sort" class="form-select">
+            {% for key, label in sorts %}
+              <option value="{{ key }}"{% if query.sort == key %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-lg-2 d-flex gap-2">
+          <div class="btn-group flex-grow-1" role="group" aria-label="Results view">
+            <input type="radio" class="btn-check" name="view" id="cs-view-pages" value="pages" autocomplete="off"{% if query.view == 'pages' %} checked{% endif %}>
+            <label class="btn btn-outline-info" for="cs-view-pages" title="Matching pages, grouped by archive"><i class="fas fa-th"></i> Pages</label>
+            <input type="radio" class="btn-check" name="view" id="cs-view-archives" value="archives" autocomplete="off"{% if query.view == 'archives' %} checked{% endif %}>
+            <label class="btn btn-outline-info" for="cs-view-archives" title="One row per archive, with its summary metrics"><i class="fas fa-list"></i> Archives</label>
+          </div>
+          <button type="submit" class="btn btn-info fw-semibold"><i class="fas fa-search"></i></button>
+        </div>
+      </div>
+      <div class="d-flex flex-wrap gap-2 mt-2">
+        <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#cs-page-filters" aria-expanded="{{ page_filters_active|yesno:'true,false' }}">
+          <i class="fas fa-file-image me-1"></i>Page filters{% if page_filters_active %} <span class="badge bg-info">on</span>{% endif %}
+        </button>
+        <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#cs-archive-filters" aria-expanded="{{ archive_filters_active|yesno:'true,false' }}">
+          <i class="fas fa-archive me-1"></i>Archive filters{% if archive_filters_active %} <span class="badge bg-info">on</span>{% endif %}
+        </button>
+        <button class="btn btn-link btn-sm dm-muted text-decoration-none" type="button" data-bs-toggle="collapse" data-bs-target="#cs-help">
+          <i class="fas fa-question-circle me-1"></i>Search tips
+        </button>
+      </div>
+      <div class="collapse cs-help small dm-muted mt-2" id="cs-help">
+        <ul class="mb-0">
+          <li><strong>Partial words</strong> finds each word on the page as one piece, also inside longer words, which helps with OCR that joined words ("control" finds "SELFCONTROL") and with Japanese. Exact phrases rank first.</li>
+          <li><strong>Whole words + syntax</strong>: <code>"exact phrase"</code>, <code>-exclude</code>, <code>either | or</code>, <code>prefix*</code>. All other words are required.</li>
+          <li>Leave the text empty to browse with filters only: for example pages with no text, full color spreads, or archives with the longest reading time.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="collapse cs-filters{% if page_filters_active %} show{% endif %}" id="cs-page-filters">
+      <div class="p-3 row g-3">
+        <div class="col-lg-4">
+          <div class="dm-lbl mb-1">Color</div>
+          <div class="dm-toggles">
+            {% for key, label in color_types %}
+              <input id="cs-color-{{ key }}" class="btn-check" type="checkbox" name="color" value="{{ key }}" autocomplete="off"{% if key in query.colors %} checked{% endif %}>
+              <label class="btn btn-outline-secondary" for="cs-color-{{ key }}">{{ label }}</label>
+            {% endfor %}
+          </div>
+          <div class="dm-lbl mt-2 mb-1">Panel layout</div>
+          <div class="dm-toggles">
+            {% for key, label in panel_layouts %}
+              <input id="cs-layout-{{ key }}" class="btn-check" type="checkbox" name="layout" value="{{ key }}" autocomplete="off"{% if key in query.layouts %} checked{% endif %}>
+              <label class="btn btn-outline-secondary" for="cs-layout-{{ key }}">{{ label }}</label>
+            {% endfor %}
+          </div>
+          <div class="dm-lbl mt-2 mb-1">Estimated JLPT level (Japanese)</div>
+          <div class="dm-toggles">
+            {% for key, label in jlpt_levels %}
+              <input id="cs-jlpt-{{ key }}" class="btn-check" type="checkbox" name="jlpt" value="{{ key }}" autocomplete="off"{% for level in query.jlpt %}{% if level|stringformat:'s' == key %} checked{% endif %}{% endfor %}>
+              <label class="btn btn-outline-secondary" for="cs-jlpt-{{ key }}">{{ label }}</label>
+            {% endfor %}
+          </div>
+          <div class="row g-2 mt-1">
+            <div class="col-6">
+              <label class="dm-lbl" for="cs-spread">Spread</label>
+              <select id="cs-spread" name="spread" class="form-select form-select-sm">
+                <option value="">Any</option>
+                <option value="1"{% if query.spread == '1' %} selected{% endif %}>Two-page spreads</option>
+                <option value="0"{% if query.spread == '0' %} selected{% endif %}>Single pages</option>
+              </select>
+            </div>
+            <div class="col-6">
+              <label class="dm-lbl" for="cs-text">Text</label>
+              <select id="cs-text" name="text" class="form-select form-select-sm">
+                <option value="">Any</option>
+                <option value="1"{% if query.text == '1' %} selected{% endif %}>With text</option>
+                <option value="0"{% if query.text == '0' %} selected{% endif %}>No text</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="col-lg-8">
+          <div class="dm-lbl mb-1">Page metrics (min / max)</div>
+          <div class="row g-2">
+            {% for range, bounds in page_ranges %}
+              <div class="col-md-6 cs-range">
+                <span class="cs-range-label">{{ range.label }}</span>
+                <input type="number" step="{{ range.step }}" min="0" class="form-control form-control-sm" name="{{ range.param }}_min" value="{% if bounds.0 is not None %}{{ bounds.0 }}{% endif %}" placeholder="min" aria-label="{{ range.label }} minimum">
+                <input type="number" step="{{ range.step }}" min="0" class="form-control form-control-sm" name="{{ range.param }}_max" value="{% if bounds.1 is not None %}{{ bounds.1 }}{% endif %}" placeholder="max" aria-label="{{ range.label }} maximum">
+              </div>
+            {% endfor %}
+          </div>
+          <div class="small dm-muted mt-2">Densities and the kanji ratio go from 0 to 1. Dialogue density is the share of the page covered by speech bubbles.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="collapse cs-filters{% if archive_filters_active %} show{% endif %}" id="cs-archive-filters">
+      <div class="p-3">
+        <div class="dm-lbl mb-1">Archive summary (min / max)</div>
+        <div class="row g-2">
+          {% for range, bounds in archive_ranges %}
+            <div class="col-md-6 col-xl-4 cs-range">
+              <span class="cs-range-label">{{ range.label }}</span>
+              <input type="number" step="{{ range.step }}" min="0" class="form-control form-control-sm" name="{{ range.param }}_min" value="{% if bounds.0 is not None %}{{ bounds.0 }}{% endif %}" placeholder="min" aria-label="{{ range.label }} minimum">
+              <input type="number" step="{{ range.step }}" min="0" class="form-control form-control-sm" name="{{ range.param }}_max" value="{% if bounds.1 is not None %}{{ bounds.1 }}{% endif %}" placeholder="max" aria-label="{{ range.label }} maximum">
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </form>
+
+  {% if error %}
+    <div class="alert alert-danger py-2" role="alert"><i class="fas fa-exclamation-triangle me-1"></i>{{ error }}</div>
+  {% endif %}
+  {% if unavailable %}
+    <div class="alert alert-warning py-2" role="status"><i class="fas fa-exclamation-triangle me-1"></i>{{ unavailable }}</div>
+  {% endif %}
+
+  {% if result %}
+    {% if result.error %}
+      <div class="alert alert-warning py-2" role="alert"><i class="fas fa-exclamation-triangle me-1"></i>{{ result.error }}</div>
+    {% else %}
+      <div class="dm-card mb-3">
+        <div class="dm-card-header d-flex flex-wrap align-items-center gap-2">
+          <span><i class="fas fa-poll-h text-info me-1"></i>Results</span>
+          {% if result.total_pages is not None %}
+            <span class="badge bg-success">{{ result.total_pages }} page{{ result.total_pages|pluralize }}</span>
+          {% endif %}
+          {% if not query.archive %}
+            <span class="badge bg-secondary">{{ result.total_archives }} archive{{ result.total_archives|pluralize }}</span>
+          {% endif %}
+          <span class="small dm-muted">{{ result.took_ms }} ms</span>
+        </div>
+        {% if facets %}
+          <div class="cs-facets">
+            {% for facet in facets %}
+              <div>
+                <span class="cs-facet-title">{{ facet.title }}</span>
+                {% for entry in facet.entries %}
+                  <a class="cs-facet{% if entry.active %} active{% endif %}" href="{{ entry.url }}">{{ entry.label }} <span class="dm-muted">{{ entry.count }}</span></a>
+                {% endfor %}
+              </div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </div>
+
+      {% if query.archive and query.view == 'pages' %}
+        {% if result.page_hits %}
+          <div class="dm-card">
+            <div class="cs-hits">
+              {% for hit in result.page_hits %}
+                {% include "viewer/include/content_search_hit.html" %}
+              {% endfor %}
+            </div>
+          </div>
+        {% else %}
+          <div class="dm-card"><div class="dm-empty"><i class="fas fa-search"></i>No page of this archive matches.</div></div>
+        {% endif %}
+      {% elif query.view == 'archives' %}
+        {% if result.groups %}
+          <div class="dm-card">
+            <div class="table-responsive">
+              <table class="table table-dm table-hover table-sm mb-0 align-middle">
+                <thead>
+                  <tr>
+                    <th style="width: 56px;"></th>
+                    <th>Archive</th>
+                    {% if query.has_page_criteria %}<th class="text-end">Matching pages</th>{% endif %}
+                    <th class="text-end">Pages</th>
+                    <th class="text-end">Words</th>
+                    <th class="text-end">Characters</th>
+                    <th class="text-end">Reading time</th>
+                    <th class="text-end">Color pages</th>
+                    <th class="text-end">Spreads</th>
+                    <th class="text-end">Bubbles / page</th>
+                    <th class="text-end">Links</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for group in result.groups %}
+                    <tr>
+                      <td>{% if group.archive and group.archive.thumbnail %}<img class="dm-thumb" src="{{ group.archive.thumbnail.url }}" alt="" loading="lazy">{% endif %}</td>
+                      <td>
+                        {% if group.archive %}
+                          <a href="{% url 'viewer:archive' group.archive_id %}">{{ group.archive.best_title }}</a>
+                          {% if not group.archive.public %}<span class="badge bg-secondary ms-1">Private</span>{% endif %}
+                        {% else %}
+                          <span class="dm-muted">Archive {{ group.archive_id }} (deleted)</span>
+                        {% endif %}
+                      </td>
+                      {% if query.has_page_criteria %}<td class="text-end">{{ group.match_count }}</td>{% endif %}
+                      <td class="text-end">{{ group.summary.total_pages|default_if_none:"—" }}</td>
+                      <td class="text-end">{{ group.summary.total_words|default_if_none:"—" }}</td>
+                      <td class="text-end">{{ group.summary.total_characters|default_if_none:"—" }}</td>
+                      <td class="text-end">{% if group.summary.estimated_reading_time_minutes is not None %}{{ group.summary.estimated_reading_time_minutes|floatformat:1 }} min{% else %}—{% endif %}</td>
+                      <td class="text-end">{{ group.summary.color_pages_count|default_if_none:"—" }}</td>
+                      <td class="text-end">{{ group.summary.spread_pages_count|default_if_none:"—" }}</td>
+                      <td class="text-end">{% if group.summary.average_bubbles_per_page is not None %}{{ group.summary.average_bubbles_per_page|floatformat:1 }}{% else %}—{% endif %}</td>
+                      <td class="text-end">
+                        <div class="d-inline-flex gap-1">
+                          <a href="{{ group.search_url }}" class="btn btn-outline-info btn-sm py-0" title="Matching pages of this archive"><i class="fas fa-search"></i></a>
+                          <a href="{{ group.data_url }}" class="btn btn-outline-secondary btn-sm py-0" title="Image data list"><i class="fas fa-table"></i></a>
+                        </div>
+                      </td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        {% else %}
+          <div class="dm-card"><div class="dm-empty"><i class="fas fa-search"></i>No archive matches.</div></div>
+        {% endif %}
+      {% else %}
+        {% for group in result.groups %}
+          <div class="dm-card cs-group">
+            <div class="cs-group-head">
+              {% if group.archive and group.archive.thumbnail %}
+                <a href="{% url 'viewer:archive' group.archive_id %}"><img class="cs-group-cover" src="{{ group.archive.thumbnail.url }}" alt="" loading="lazy"></a>
+              {% endif %}
+              <div class="flex-grow-1 min-w-0">
+                {% if group.archive %}
+                  <a class="cs-group-title" href="{% url 'viewer:archive' group.archive_id %}">{{ group.archive.best_title }}</a>
+                  {% if not group.archive.public %}<span class="badge bg-secondary ms-1">Private</span>{% endif %}
+                {% else %}
+                  <span class="dm-muted">Archive {{ group.archive_id }} (deleted)</span>
+                {% endif %}
+                <div class="cs-summary">
+                  <span class="badge bg-success">{{ group.match_count }} matching page{{ group.match_count|pluralize }}</span>
+                  {% if group.summary.total_pages is not None %}<span class="cs-metric">{{ group.summary.total_pages }} pages</span>{% endif %}
+                  {% if group.summary.total_words is not None %}<span class="cs-metric">{{ group.summary.total_words }} words</span>{% endif %}
+                  {% if group.summary.estimated_reading_time_minutes is not None %}<span class="cs-metric">{{ group.summary.estimated_reading_time_minutes|floatformat:1 }} min read</span>{% endif %}
+                  {% if group.summary.color_pages_count %}<span class="cs-metric">{{ group.summary.color_pages_count }} color pages</span>{% endif %}
+                </div>
+              </div>
+              <div class="d-flex flex-wrap gap-1 justify-content-end">
+                {% if group.match_count > group.hits|length %}
+                  <a href="{{ group.search_url }}" class="btn btn-outline-info btn-sm"><i class="fas fa-search me-1"></i>All {{ group.match_count }} pages</a>
+                {% else %}
+                  <a href="{{ group.search_url }}" class="btn btn-outline-info btn-sm" title="Search inside this archive"><i class="fas fa-search"></i></a>
+                {% endif %}
+                <a href="{{ group.data_url }}" class="btn btn-outline-secondary btn-sm" title="Image data list"><i class="fas fa-table"></i></a>
+              </div>
+            </div>
+            <div class="cs-hits">
+              {% for hit in group.hits %}
+                {% include "viewer/include/content_search_hit.html" %}
+              {% endfor %}
+            </div>
+          </div>
+        {% empty %}
+          <div class="dm-card"><div class="dm-empty"><i class="fas fa-search"></i>No page matches.</div></div>
+        {% endfor %}
+      {% endif %}
+
+      {% if result.num_pages > 1 %}
+        <nav class="d-flex justify-content-center align-items-center gap-2 my-3" aria-label="Results pages">
+          {% if result.page > 1 %}
+            <a class="btn btn-outline-secondary btn-sm" href="?{% url_replace 'page' 1 %}">First</a>
+            <a class="btn btn-outline-secondary btn-sm" href="?{% url_replace 'page' result.page|add:'-1' %}"><i class="fas fa-chevron-left"></i></a>
+          {% endif %}
+          <span class="small dm-muted">Page {{ result.page }} of {{ result.num_pages }}</span>
+          {% if result.page < result.num_pages %}
+            <a class="btn btn-outline-secondary btn-sm" href="?{% url_replace 'page' result.page|add:'1' %}"><i class="fas fa-chevron-right"></i></a>
+          {% endif %}
+        </nav>
+      {% endif %}
+    {% endif %}
+  {% elif not error and not unavailable %}
+    <div class="dm-card">
+      <div class="dm-empty">
+        <i class="fas fa-comment-dots"></i>
+        {% if index_stats %}
+          {{ index_stats.pages_with_text }} pages with text ({{ index_stats.pages }} pages in all) from {{ index_stats.archives }} archives can be searched.
+          Archives are added when their contextual info is extracted.
+        {% elif index_stats is None %}
+          The content index doesn't exist yet: build it with <code>manage.py push-to-index -rc -pc</code>.
+        {% else %}
+          Nothing is indexed yet: extract the contextual info of some archives first (Manage archives, or the archive page).
+        {% endif %}
+      </div>
+    </div>
+  {% endif %}
+
+  <div class="modal fade" id="cs-modal" tabindex="-1" aria-hidden="true" aria-labelledby="cs-modal-title">
+    <div class="modal-dialog modal-xl modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-header py-2">
+          <h5 class="modal-title h6" id="cs-modal-title"></h5>
+          <div class="ms-auto d-flex gap-2 align-items-center">
+            <div class="form-check form-switch small mb-0">
+              <input class="form-check-input" type="checkbox" id="cs-modal-all" checked>
+              <label class="form-check-label" for="cs-modal-all">All bubbles</label>
+            </div>
+            <a id="cs-modal-open" class="btn btn-outline-info btn-sm" target="_blank" rel="noopener"><i class="fas fa-external-link-alt me-1"></i>Image</a>
+            <a id="cs-modal-data" class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener"><i class="fas fa-table me-1"></i>Image data</a>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+        </div>
+        <div class="modal-body">
+          <div class="row g-3">
+            <div class="col-lg-8 text-center">
+              <div class="cs-modal-stage" id="cs-modal-stage"><img id="cs-modal-img" alt=""></div>
+            </div>
+            <div class="col-lg-4">
+              <div class="dm-lbl mb-1">Speech bubbles</div>
+              <div class="cs-modal-bubbles" id="cs-modal-bubbles"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block afterJQ %}
+  <script>
+    (function () {
+      const modalEl = document.getElementById('cs-modal');
+      if (!modalEl) return;
+      const stage = document.getElementById('cs-modal-stage');
+      const img = document.getElementById('cs-modal-img');
+      const list = document.getElementById('cs-modal-bubbles');
+      const showAll = document.getElementById('cs-modal-all');
+      let current = null;
+
+      function render() {
+        stage.querySelectorAll('.cs-box').forEach(function (el) { el.remove(); });
+        list.innerHTML = '';
+        if (!current) return;
+        const bubbles = JSON.parse(current.dataset.bubbles || '[]');
+        if (!bubbles.length) {
+          list.innerHTML = '<div class="dm-muted small">No speech bubble positions are stored for this page (extracted before they were saved).</div>';
+        }
+        bubbles.forEach(function (b) {
+          const visible = b.matched || showAll.checked;
+          let box = null;
+          if (b.left !== undefined && visible) {
+            box = document.createElement('div');
+            box.className = 'cs-box' + (b.matched ? ' is-match' : '');
+            box.style.left = b.left + '%';
+            box.style.top = b.top + '%';
+            box.style.width = b.width + '%';
+            box.style.height = b.height + '%';
+            box.title = b.text;
+            stage.appendChild(box);
+          }
+          const row = document.createElement('div');
+          row.className = 'cs-modal-bubble' + (b.matched ? ' is-match' : '');
+          const num = document.createElement('span');
+          num.className = 'dm-muted me-1';
+          num.textContent = b.index + '.';
+          row.appendChild(num);
+          const text = document.createElement('span');
+          // Escaped and highlighted on the server.
+          text.innerHTML = b.html || '—';
+          row.appendChild(text);
+          if (box) {
+            row.addEventListener('mouseenter', function () { box.classList.add('is-hover'); row.classList.add('is-hover'); });
+            row.addEventListener('mouseleave', function () { box.classList.remove('is-hover'); row.classList.remove('is-hover'); });
+            box.addEventListener('mouseenter', function () { box.classList.add('is-hover'); row.classList.add('is-hover'); row.scrollIntoView({block: 'nearest'}); });
+            box.addEventListener('mouseleave', function () { box.classList.remove('is-hover'); row.classList.remove('is-hover'); });
+          }
+          if (b.matched || showAll.checked || b.left === undefined) list.appendChild(row);
+        });
+      }
+
+      document.querySelectorAll('[data-cs-open]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          current = btn.closest('.cs-hit');
+          document.getElementById('cs-modal-title').textContent = current.dataset.title;
+          document.getElementById('cs-modal-open').href = current.dataset.viewUrl;
+          document.getElementById('cs-modal-data').href = current.dataset.dataUrl;
+          img.src = current.dataset.viewUrl;
+          render();
+          bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        });
+      });
+      showAll.addEventListener('change', render);
+      modalEl.addEventListener('hidden.bs.modal', function () { img.removeAttribute('src'); current = null; });
+    })();
+  </script>
+{% endblock %}

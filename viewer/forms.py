@@ -1390,6 +1390,7 @@ class UserTokenCreateForm(forms.Form):
 
 
 class ProfileChangeForm(forms.ModelForm):
+    """The profile options of the account form. Notifications are set up on the notifications page instead."""
 
     def __init__(self, *args, **kwargs):
         super(ProfileChangeForm, self).__init__(*args, **kwargs)
@@ -1397,10 +1398,7 @@ class ProfileChangeForm(forms.ModelForm):
 
     class Meta:
         model = Profile
-        fields = ["notify_new_submissions"]
-        widgets = {
-            "notify_new_submissions": forms.widgets.CheckboxInput(attrs={"class": "form-check-input"}),
-        }
+        fields: list[str] = []
 
 
 class AdminReportSubscriptionForm(forms.ModelForm):

@@ -2,18 +2,20 @@ import datetime
 import hashlib
 import hmac
 import json
+import socket
 import typing
 from unittest import mock
 
 import requests
 from django.contrib.auth.models import Permission, User
 from django.core import mail
-from django.test import Client, TestCase
+from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from core.base.setup import Settings
 from viewer.models import (
+    Archive,
     ArchiveManageEntry,
     DownloadEvent,
     Gallery,
@@ -23,7 +25,9 @@ from viewer.models import (
 )
 from viewer.notifications import dispatch
 from viewer.notifications.events import TEST, WANTED_GALLERY_FOUND
+from viewer.notifications.webhook_guard import BlockedAddressError, WebhookGuard
 from viewer.signals import wanted_gallery_found
+from viewer.views import notifications as notifications_views
 from viewer.tests.factories import ArchiveFactory, GalleryFactory, UserFactory
 
 Status = NotificationDelivery.Status
@@ -47,20 +51,23 @@ def response(status_code: int, payload: dict | None = None) -> mock.Mock:
 
 
 class NotificationTestMixin:
-    def make_settings(self) -> Settings:
+    @staticmethod
+    def make_settings() -> Settings:
         crawler_settings = Settings(load_from_disk=False)
         crawler_settings.urls.main_webserver_url = "https://panda.example/"
         crawler_settings.notifications.enable = True
         return crawler_settings
 
-    def make_user(self, username: str = "notified", wanted: bool = True) -> User:
+    @staticmethod
+    def make_user(username: str = "notified", wanted: bool = True) -> User:
         user = typing.cast(User, UserFactory(username=username))
         if wanted:
             grant(user, "wanted_gallery_found")
         # Clear the permission cache.
         return User.objects.get(pk=user.pk)
 
-    def make_channel(self, user: User, kind: str = "pushover", **kwargs) -> NotificationChannel:
+    @staticmethod
+    def make_channel(user: User, kind: str = "pushover", **kwargs) -> NotificationChannel:
         config = kwargs.pop("config", None)
         if config is None:
             config = {"pushover": {"user_key": "ukey1234", "token": "apptoken"}, "webhook": {"url": "https://hooks.example/x"}}.get(kind, {})
@@ -75,13 +82,22 @@ class NotificationTestMixin:
 
 
 class QueueTests(NotificationTestMixin, TestCase):
+    user: User
+    channel: NotificationChannel
+    gallery: Gallery
+    archive: Archive
+    wanted: WantedGallery
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = cls.make_user()
+        cls.channel = cls.make_channel(cls.user)
+        cls.gallery = GalleryFactory()
+        cls.archive = ArchiveFactory(gallery=cls.gallery, crc32="")
+        cls.wanted = make_wanted(notify_when_found=True)
+
     def setUp(self):
         self.cs = self.make_settings()
-        self.user = self.make_user()
-        self.channel = self.make_channel(self.user)
-        self.gallery = GalleryFactory()
-        self.archive = ArchiveFactory(gallery=self.gallery, crc32="")
-        self.wanted = make_wanted(notify_when_found=True)
 
     def test_queues_one_waiting_delivery_per_archive_and_merges_wanted_galleries(self):
         other_wanted = make_wanted(notify_when_found=True)
@@ -125,13 +141,20 @@ class QueueTests(NotificationTestMixin, TestCase):
 
 
 class ReleaseWaitingTests(NotificationTestMixin, TestCase):
+    channel: NotificationChannel
+    archive: Archive
+    delivery: NotificationDelivery
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.channel = cls.make_channel(cls.make_user())
+        cls.archive = ArchiveFactory(crc32="")
+        cls.delivery = dispatch.queue_wanted_gallery_found(
+            cls.archive.gallery, cls.archive, [make_wanted()], cls.make_settings()
+        )[0]
+
     def setUp(self):
         self.cs = self.make_settings()
-        self.channel = self.make_channel(self.make_user())
-        self.archive = ArchiveFactory(crc32="")
-        self.delivery = dispatch.queue_wanted_gallery_found(
-            self.archive.gallery, self.archive, [make_wanted()], self.cs
-        )[0]
 
     def run_release(self, now=None) -> dispatch.DispatchResult:
         result = dispatch.DispatchResult()
@@ -178,14 +201,24 @@ class ReleaseWaitingTests(NotificationTestMixin, TestCase):
         self.assertEqual(self.delivery.status, Status.CANCELLED)
 
 
-class SendTests(NotificationTestMixin, TestCase):
+class SendMixin(NotificationTestMixin):
+    user: User
+    gallery: Gallery
+    archive: Archive
+    wanted: WantedGallery
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()  # type: ignore[misc]
+        cls.user = cls.make_user()
+        cls.gallery = GalleryFactory(title="Some gallery")
+        cls.archive = ArchiveFactory(gallery=cls.gallery, title="Some archive", crc32="ABCD1234", filesize=2048, filecount=10)
+        ArchiveManageEntry.objects.create(archive=cls.archive, mark_reason="wrong_file", mark_priority=4.3)
+        cls.wanted = make_wanted(title="Wanted one", reason="collection")
+
     def setUp(self):
+        super().setUp()  # type: ignore[misc]
         self.cs = self.make_settings()
-        self.user = self.make_user()
-        self.gallery = GalleryFactory(title="Some gallery")
-        self.archive = ArchiveFactory(gallery=self.gallery, title="Some archive", crc32="ABCD1234", filesize=2048, filecount=10)
-        ArchiveManageEntry.objects.create(archive=self.archive, mark_reason="wrong_file", mark_priority=4.3)
-        self.wanted = make_wanted(title="Wanted one", reason="collection")
 
     def queue(self, channel: NotificationChannel) -> NotificationDelivery:
         delivery = dispatch.queue_wanted_gallery_found(self.gallery, self.archive, [self.wanted], self.cs)[0]
@@ -195,6 +228,8 @@ class SendTests(NotificationTestMixin, TestCase):
     def process(self) -> dispatch.DispatchResult:
         return dispatch.process_notifications(self.cs)
 
+
+class SendTests(SendMixin, TestCase):
     @mock.patch("viewer.notifications.channels.requests.post")
     def test_pushover_sends_the_archive_message(self, post):
         post.return_value = response(200, {"status": 1})
@@ -206,17 +241,24 @@ class SendTests(NotificationTestMixin, TestCase):
         self.assertEqual(result.sent, 1)
         delivery.refresh_from_db()
         self.assertEqual(delivery.status, Status.SENT)
-        self.assertEqual(delivery.title, "Wanted gallery found")
+        self.assertEqual(delivery.title, "Wanted found: Some archive")
         data = post.call_args.kwargs["data"]
+        # The site it's sent from: the host of main_webserver_url, without a site_name.
+        self.assertEqual(data["title"], "[panda.example] Wanted found: Some archive")
         self.assertEqual(post.call_args.kwargs["timeout"], self.cs.notifications.request_timeout)
         self.assertEqual(data["user"], "ukey1234")
         self.assertEqual(data["token"], "apptoken")
         self.assertEqual(data["device"], "phone")
         self.assertEqual(data["url"], "https://panda.example/archive/{}/".format(self.archive.pk))
-        self.assertIn("Title: Some archive", data["message"])
-        self.assertIn("CRC32 ABCD1234", data["message"])
-        self.assertIn("(Wanted one, collection)", data["message"])
-        self.assertIn("Marks: wrong_file", data["message"])
+        lines = data["message"].splitlines()
+        # Why it was found first, then what it is, then where to see it.
+        self.assertEqual(lines[0], "Wanted: Wanted one (collection)")
+        self.assertIn("10 pages · 2.0\xa0KB", lines[1])
+        self.assertIn("Marks: wrong_file", lines)
+        self.assertIn("Gallery: https://panda.example/gallery/{}/".format(self.gallery.pk), lines)
+        self.assertTrue(lines[-1].startswith("Tags: ") or lines[-1].startswith("Source: "), lines)
+        # The archive is the link of the message, not repeated in it.
+        self.assertNotIn("/archive/", data["message"])
         channel.refresh_from_db()
         self.assertIsNotNone(channel.last_sent_at)
 
@@ -291,6 +333,7 @@ class SendTests(NotificationTestMixin, TestCase):
         self.assertEqual(headers["X-Panda-Event"], WANTED_GALLERY_FOUND)
         payload = json.loads(body)
         self.assertEqual(payload["delivery_id"], delivery.pk)
+        self.assertEqual(payload["site"], {"name": "panda.example", "url": "https://panda.example/"})
         self.assertEqual(payload["data"]["archive"]["crc32"], "ABCD1234")
         self.assertEqual(payload["data"]["archive"]["marks"][0]["reason"], "wrong_file")
         self.assertEqual(payload["data"]["gallery"]["id"], self.gallery.pk)
@@ -318,8 +361,27 @@ class SendTests(NotificationTestMixin, TestCase):
         self.assertEqual(self.process().sent, 1)
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [self.user.email])
-        self.assertEqual(mail.outbox[0].subject, "Wanted gallery found")
-        self.assertIn("Some archive", mail.outbox[0].body)
+        self.assertEqual(mail.outbox[0].subject, "[panda.example] Wanted found: Some archive")
+        self.assertIn("Wanted: Wanted one (collection)", mail.outbox[0].body)
+        self.assertIn("Open archive: https://panda.example/archive/{}/".format(self.archive.pk), mail.outbox[0].body)
+        self.assertIn("Sent by panda.example (https://panda.example/).", mail.outbox[0].body)
+
+    def test_site_name_setting(self):
+        self.cs.mail_logging.enable = True
+        self.cs.urls.site_name = "Panda backup"
+        self.queue(self.make_channel(self.user, kind="email"))
+
+        self.assertEqual(self.process().sent, 1)
+        self.assertEqual(mail.outbox[0].subject, "[Panda backup] Wanted found: Some archive")
+
+    def test_no_site_without_name_or_url(self):
+        self.cs.mail_logging.enable = True
+        self.cs.urls.main_webserver_url = ""
+        self.queue(self.make_channel(self.user, kind="email"))
+
+        self.assertEqual(self.process().sent, 1)
+        self.assertEqual(mail.outbox[0].subject, "Wanted found: Some archive")
+        self.assertNotIn("Sent by", mail.outbox[0].body)
 
     def test_email_channel_fails_without_mail_settings(self):
         self.cs.mail_logging.enable = False
@@ -344,12 +406,14 @@ class SendTests(NotificationTestMixin, TestCase):
 
 
 class NotificationViewsTests(NotificationTestMixin, TestCase):
+    user: User
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = cls.make_user()
+
     def setUp(self):
-        self.user = self.make_user()
-        self.user.set_password("password123")
-        self.user.save()
-        self.client = Client()
-        self.client.login(username=self.user.username, password="password123")
+        self.client.force_login(self.user)
 
     def test_page_lists_channels_and_kinds(self):
         self.make_channel(self.user, name="My phone")
@@ -421,10 +485,8 @@ class NotificationViewsTests(NotificationTestMixin, TestCase):
 
     def test_events_the_user_cant_receive_are_not_saved(self):
         user = self.make_user("no_perm_user", wanted=False)
-        user.set_password("password123")
-        user.save()
         client = Client()
-        client.login(username=user.username, password="password123")
+        client.force_login(user)
         client.post(
             reverse("viewer:notification-channel-new", args=["email"]),
             {"name": "Mail", "enabled": "on", "event_types": [WANTED_GALLERY_FOUND]},
@@ -459,4 +521,166 @@ class NotificationViewsTests(NotificationTestMixin, TestCase):
         self.client.post(reverse("viewer:notification-channel-action", args=[channel.pk, "test"]))
         dispatch.process_notifications(self.make_settings())
         self.assertEqual(NotificationDelivery.objects.get().status, Status.SENT)
-        self.assertEqual(post.call_args.kwargs["data"]["title"], "Test notification")
+        self.assertEqual(post.call_args.kwargs["data"]["title"], "[panda.example] Test notification")
+
+
+def addrinfo(*addresses: str) -> list[tuple]:
+    return [(socket.AF_INET6 if ":" in address else socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443)) for address in addresses]
+
+
+class WebhookGuardTests(SimpleTestCase):
+    def test_inactive_guard_checks_nothing(self):
+        guard = WebhookGuard(False)
+        with mock.patch("socket.getaddrinfo") as getaddrinfo:
+            guard.check_url("http://127.0.0.1/hook")
+        getaddrinfo.assert_not_called()
+
+    def test_blocks_non_public_addresses(self):
+        guard = WebhookGuard(True)
+        for address in (
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.10",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "224.0.0.1",
+            "::1",
+            "fc00::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254",
+        ):
+            with self.subTest(address=address), self.assertRaises(BlockedAddressError):
+                host = "[{}]".format(address) if ":" in address else address
+                guard.check_url("http://{}/hook".format(host))
+
+    def test_allows_public_addresses(self):
+        guard = WebhookGuard(True)
+        guard.check_url("https://1.1.1.1/hook")
+        guard.check_url("https://[2606:4700:4700::1111]/hook")
+
+    @mock.patch("socket.getaddrinfo")
+    def test_host_names_are_resolved_and_every_address_is_checked(self, getaddrinfo):
+        guard = WebhookGuard(True)
+        getaddrinfo.return_value = addrinfo("93.184.216.34")
+        guard.check_url("https://hooks.example/x")
+        getaddrinfo.return_value = addrinfo("93.184.216.34", "10.0.0.5")
+        with self.assertRaisesMessage(BlockedAddressError, "hooks.example resolves to 10.0.0.5"):
+            guard.check_url("https://hooks.example/x")
+
+    @mock.patch("socket.getaddrinfo", return_value=addrinfo("192.168.1.10"))
+    def test_allowed_hosts(self, getaddrinfo):
+        guard = WebhookGuard(True, ["HomeAssistant.lan", "*.home.lan", "10.0.0.0/8", "fd00::1"])
+        guard.check_url("https://homeassistant.lan:8123/api/webhook/x")
+        guard.check_url("https://ntfy.home.lan/x")
+        guard.check_url("http://10.20.30.40/x")
+        guard.check_url("http://[fd00::1]/x")
+        getaddrinfo.assert_not_called()
+        with self.assertRaises(BlockedAddressError):
+            guard.check_url("https://home.lan/x")
+        with self.assertRaises(BlockedAddressError):
+            guard.check_url("https://other.lan/x")
+        # An allowed network also covers names that resolve into it.
+        getaddrinfo.return_value = addrinfo("10.0.0.5")
+        guard.check_url("https://nas.lan/x")
+
+    def test_invalid_allowed_networks_are_rejected_by_the_settings(self):
+        crawler_settings = Settings(load_from_disk=False)
+        with self.assertRaises(ValueError):
+            crawler_settings.notifications.webhook_allowed_hosts = ["10.0.0.0/33"]
+        crawler_settings.notifications.webhook_allowed_hosts = [" ha.lan ", "", "192.168.1.0/24"]
+        self.assertEqual(crawler_settings.notifications.webhook_allowed_hosts, ["ha.lan", "192.168.1.0/24"])
+
+    def test_session_checks_the_address_it_connects_to(self):
+        # What a rebound name would lead to: the connection itself is checked, not only the earlier lookup.
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            url = "http://127.0.0.1:{}/hook".format(server.getsockname()[1])
+            with WebhookGuard(True).session() as session, self.assertRaises(BlockedAddressError):
+                session.post(url, timeout=2)
+            with WebhookGuard(True, ["127.0.0.1"]).session() as session, self.assertRaises(requests.ReadTimeout):
+                session.post(url, timeout=0.5)
+
+
+class WebhookGuardSendTests(SendMixin, TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        grant(cls.user, "use_webhook_notifications")
+        cls.user = User.objects.get(pk=cls.user.pk)
+
+    def setUp(self):
+        super().setUp()
+        self.cs.notifications.webhook_block_private_addresses = True
+
+    @mock.patch("viewer.notifications.channels.requests.post")
+    def test_private_webhook_fails_without_retry(self, post):
+        channel = self.make_channel(self.user, kind="webhook", config={"url": "http://169.254.169.254/latest/meta-data/"})
+        delivery = self.queue(channel)
+
+        self.process()
+
+        post.assert_not_called()
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, Status.FAILED)
+        self.assertIn("169.254.169.254 is a private or local address", delivery.last_error)
+
+    @mock.patch("socket.getaddrinfo", return_value=addrinfo("93.184.216.34"))
+    @mock.patch("viewer.notifications.channels.requests.Session.post")
+    def test_public_webhook_is_sent_through_the_guarded_session(self, session_post, getaddrinfo):
+        session_post.return_value = response(204)
+        channel = self.make_channel(self.user, kind="webhook")
+        self.queue(channel)
+
+        self.assertEqual(self.process().sent, 1)
+        self.assertEqual(session_post.call_args.args[0], "https://hooks.example/x")
+
+    def test_connection_to_a_private_address_is_blocked(self):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            url = "http://127.0.0.1:{}/hook".format(server.getsockname()[1])
+            channel = self.make_channel(self.user, kind="webhook", config={"url": url})
+            delivery = self.queue(channel)
+            # As if the name resolved to a public address for the check, and to 127.0.0.1 for the request.
+            with mock.patch.object(WebhookGuard, "check_url"):
+                self.process()
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, Status.FAILED)
+        self.assertIn("127.0.0.1 is a private or local address", delivery.last_error)
+
+
+class WebhookGuardFormTests(NotificationTestMixin, TestCase):
+    user: User
+
+    @classmethod
+    def setUpTestData(cls):
+        user = cls.make_user()
+        grant(user, "use_webhook_notifications")
+        cls.user = User.objects.get(pk=user.pk)
+
+    def setUp(self):
+        self.client.force_login(self.user)
+        notification_settings = notifications_views.crawler_settings.notifications
+        for name, value in (("webhook_block_private_addresses", True), ("webhook_allowed_hosts", ["ha.lan"])):
+            patcher = mock.patch.object(notification_settings, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.url = reverse("viewer:notification-channel-new", args=["webhook"])
+        self.data = {"name": "Hook", "enabled": "on", "event_types": [WANTED_GALLERY_FOUND]}
+
+    def test_private_url_is_refused(self):
+        response = self.client.post(self.url, {**self.data, "webhook_url": "http://127.0.0.1:8000/hook"})
+        self.assertContains(response, "127.0.0.1 is a private or local address")
+        self.assertFalse(NotificationChannel.objects.exists())
+
+    def test_allowed_host_is_saved(self):
+        self.client.post(self.url, {**self.data, "webhook_url": "https://ha.lan/hook"})
+        self.assertEqual(NotificationChannel.objects.get().config, {"url": "https://ha.lan/hook"})
+
+    @mock.patch("socket.getaddrinfo", side_effect=socket.gaierror("no such host"))
+    def test_unresolvable_url_is_saved(self, getaddrinfo):
+        self.client.post(self.url, {**self.data, "webhook_url": "https://hooks.example/x"})
+        self.assertTrue(NotificationChannel.objects.exists())
+
+    def test_form_says_private_addresses_are_refused(self):
+        self.assertContains(self.client.get(self.url), "doesn&#x27;t send webhooks to private or local addresses")

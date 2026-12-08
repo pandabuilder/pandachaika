@@ -51,22 +51,22 @@ class ArchiveSingleOperationsBackgroundTests(TestCase):
 
     def setUp(self):
         self.staff_client = Client()
-        self.staff_client.login(username="staff_user", password="password123")
+        self.staff_client.force_login(self.staff_user)
 
         self.expand_client = Client()
-        self.expand_client.login(username="expand_user", password="password123")
+        self.expand_client.force_login(self.expand_user)
 
         self.tools_client = Client()
-        self.tools_client.login(username="tools_user", password="password123")
+        self.tools_client.force_login(self.tools_user)
 
         self.publish_client = Client()
-        self.publish_client.login(username="publish_user", password="password123")
+        self.publish_client.force_login(self.publish_user)
 
         self.similar_client = Client()
-        self.similar_client.login(username="similar_user", password="password123")
+        self.similar_client.force_login(self.similar_user)
 
         self.regular_client = Client()
-        self.regular_client.login(username="regular_user", password="password123")
+        self.regular_client.force_login(self.regular_user)
 
     def test_reduce_permission_required(self):
         resp = self.regular_client.post(reverse("viewer:archive-reduce", args=[self.archive.pk]), follow=True)
@@ -293,10 +293,11 @@ class ArchiveSingleOperationsBackgroundTests(TestCase):
         self.assertIn("btn-reduce-archive", resp.content.decode("utf-8"))
 
         # Enqueue reduction task
-        client.enqueue([self.archive.pk], task_type="reduce_worker")
+        task = client.enqueue([self.archive.pk], task_type="reduce_worker")
         resp = self.expand_client.get(reverse("viewer:archive", args=[self.archive.pk]))
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(resp.context["is_reducing"])
         content = resp.content.decode("utf-8")
-        self.assertIn("btn-reducing-archive", content)
-        self.assertIn("Reducing...", content)
+        self.assertNotIn("btn-reduce-archive", content)
+        self.assertIn(f'data-task-id="{task.pk}"', content)
+        self.assertIn("Reducing: queued", content)

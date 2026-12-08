@@ -34,7 +34,6 @@ class Profile(models.Model):
 
     user = models.OneToOneField(User, on_delete=models.CASCADE)
     bio = models.TextField(max_length=500, blank=True, default="")
-    notify_new_submissions = models.BooleanField(default=False, blank=True)
     notify_new_private_archive = models.BooleanField(default=False, blank=True)
 
 

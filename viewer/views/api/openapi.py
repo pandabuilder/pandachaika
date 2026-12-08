@@ -24,7 +24,7 @@ STATIC_DOCUMENT_SERVERS = [{"url": "https://panda.chaika.moe", "description": "P
 ERROR_RESPONSES = {
     "400": ("BadRequest", "The request is malformed: unknown command, invalid JSON, missing or invalid parameter."),
     "401": ("Unauthorized", "Authentication is required, or the bearer token is invalid or expired."),
-    "403": ("Forbidden", "The user lacks the permission, or the token lacks the scope, this command needs."),
+    "403": ("Forbidden", "The user lacks the permission, the token lacks the scope, or CSRF validation failed."),
     "404": ("NotFound", "The object does not exist, or is not visible to the caller."),
 }
 
@@ -48,6 +48,7 @@ SCHEMAS: dict[str, Any] = {
                             "not_authenticated",
                             "invalid_token",
                             "insufficient_scope",
+                            "csrf_failed",
                             "forbidden",
                             "not_found",
                             "method_not_allowed",
@@ -89,8 +90,10 @@ SCHEMAS: dict[str, Any] = {
             "result": {
                 "type": ["object", "null"],
                 "description": "Null while the task is active. outcome, targets (the task's arguments), the "
-                "deletion options for delete tasks, crawl_stats for crawler tasks and details (what the worker "
-                "recorded on completion, for the task types that record something).",
+                "deletion options for delete tasks, crawl_stats for crawler tasks, details (what the worker "
+                "recorded on completion, for the task types that record something) and summary ({text, level}: "
+                "details in one line, level ok, partial or failed; failed flags a task that completed without doing "
+                "its job, e.g. every link failed).",
             },
             "poll_delay_ms": {"type": "integer", "description": "Suggested wait before polling again (0 when done)."},
             "worker_running": {"type": "boolean"},
@@ -144,7 +147,9 @@ wins. `GET /api/v1/` without parameters returns links to this document.
 **Authentication.** Anonymous requests can read public data. Send `Authorization: Bearer <token>` (create tokens
 on your profile page) or use a session login. Tokens have scopes: `read` for GET, `write` for POST/PUT/DELETE,
 `remote` for `/api/v1/remote/`. On `/api/v1/`, a bad or expired token is an error (401) rather than an anonymous
-request. Write commands also need the Django permission listed on each operation.
+request. Session-authenticated unsafe requests (`POST`, `PUT`, `DELETE`) require a valid Django CSRF token
+(`X-CSRFToken` header); bearer token requests are exempt from CSRF. Write commands also need the Django permission
+listed on each operation.
 
 **Errors.** Errors use one envelope, `{"error": {"code": "...", "message": "..."}}`, with a matching HTTP status.
 

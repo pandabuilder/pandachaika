@@ -3,7 +3,9 @@ import json
 from unittest import mock
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -127,11 +129,15 @@ class ScheduleTests(SimpleTestCase):
 
 
 class CheckSeriesTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.anthology = Tag.objects.create(scope="other", name="anthology")
+        cls.japanese = Tag.objects.create(scope="language", name="japanese")
+        cls.english = Tag.objects.create(scope="language", name="english")
+        cls.translated = Tag.objects.create(scope="language", name="translated")
+
     def setUp(self):
-        self.anthology = Tag.objects.create(scope="other", name="anthology")
-        self.japanese = Tag.objects.create(scope="language", name="japanese")
-        self.english = Tag.objects.create(scope="language", name="english")
-        self.translated = Tag.objects.create(scope="language", name="translated")
         self.today = datetime.date(2026, 11, 22)
 
     def gallery(self, title, posted=None, tags=None):
@@ -528,10 +534,11 @@ class CheckSeriesTests(TestCase):
 
 
 class ReleaseSeriesViewTests(TestCase):
-    def setUp(self):
-        self.admin = User.objects.create_superuser(username="rs_admin", password="password", email="rs@example.com")
-        self.client.force_login(self.admin)
-        self.series = ReleaseSeries.objects.create(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin = User.objects.create_superuser(username="rs_admin", password="password", email="rs@example.com")
+        cls.series = ReleaseSeries.objects.create(
             name="COMIC Test",
             key_type=KT.YEAR_MONTH,
             title_contains="COMIC Test",
@@ -540,6 +547,9 @@ class ReleaseSeriesViewTests(TestCase):
         )
         for month in (1, 3):
             GalleryFactory.create(title=f"COMIC Test 2026-{month:02d}")
+
+    def setUp(self):
+        self.client.force_login(self.admin)
 
     def test_staff_only(self):
         self.client.logout()
@@ -671,24 +681,28 @@ class ReleaseSeriesViewTests(TestCase):
 
 
 class ReleaseSeriesArchiveGroupTests(TestCase):
-    def setUp(self):
-        self.admin = User.objects.create_superuser(username="rsg_admin", password="password", email="rsg@example.com")
-        self.client.force_login(self.admin)
-        self.series = ReleaseSeries.objects.create(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin = User.objects.create_superuser(username="rsg_admin", password="password", email="rsg@example.com")
+        cls.series = ReleaseSeries.objects.create(
             name="COMIC Test",
             key_type=KT.YEAR_MONTH,
             title_contains="COMIC Test",
             title_regex=rs.default_title_regex("COMIC Test", KT.YEAR_MONTH),
             schedule="2026-01 monthly",
         )
-        self.url = reverse("viewer:release-series-archive-group", args=(self.series.pk,))
         # Out of issue order on purpose; 2026-02 only through its gallery, 2026-04 in the Recycle Bin.
-        self.a3 = ArchiveFactory.create(title="COMIC Test 2026-03", gallery=None)
-        self.a1 = ArchiveFactory.create(title="COMIC Test 2026-01", gallery=None)
-        self.a2 = ArchiveFactory.create(title="renamed", gallery=GalleryFactory.create(title="COMIC Test 2026-02"))
-        self.a4 = ArchiveFactory.create(title="COMIC Test 2026-04", gallery=None, binned=True)
+        cls.a3 = ArchiveFactory.create(title="COMIC Test 2026-03", gallery=None)
+        cls.a1 = ArchiveFactory.create(title="COMIC Test 2026-01", gallery=None)
+        cls.a2 = ArchiveFactory.create(title="renamed", gallery=GalleryFactory.create(title="COMIC Test 2026-02"))
+        cls.a4 = ArchiveFactory.create(title="COMIC Test 2026-04", gallery=None, binned=True)
         ArchiveFactory.create(title="[Artist] Story (COMIC Test 2026-05)", gallery=None)  # unparsed: left out
-        self.other = ArchiveFactory.create(title="Something else", gallery=None)
+        cls.other = ArchiveFactory.create(title="Something else", gallery=None)
+
+    def setUp(self):
+        self.client.force_login(self.admin)
+        self.url = reverse("viewer:release-series-archive-group", args=(self.series.pk,))
 
     def group_with(self, *archives):
         group = ArchiveGroup.objects.create(title="Existing")
@@ -779,3 +793,103 @@ class ReleaseSeriesArchiveGroupTests(TestCase):
         response = self.client.get(reverse("viewer:release-series-detail", args=(self.series.pk,)))
         self.assertContains(response, 'id="rs-group-body"')
         self.assertContains(response, self.url)
+
+
+class ReleaseSeriesBatchTests(TestCase):
+    def test_check_all_series_matches_single_and_shares_queries(self):
+        anthology = Tag.objects.create(scope="", name="anthology")
+        english = Tag.objects.create(scope="language", name="english")
+        japanese = Tag.objects.create(scope="language", name="japanese")
+        today = datetime.date(2026, 6, 1)
+
+        s_anth_a = ReleaseSeries.objects.create(
+            name="Mag Alpha",
+            key_type=KT.YEAR_MONTH,
+            title_contains="Mag Alpha",
+            title_excludes="Special",
+            title_regex=rs.default_title_regex("Mag Alpha", KT.YEAR_MONTH),
+            tags="anthology",
+            allowed_languages="japanese",
+            schedule="2026-01 monthly",
+        )
+        s_anth_b = ReleaseSeries.objects.create(
+            name="Mag Beta",
+            key_type=KT.YEAR_MONTH,
+            title_contains="Mag Beta",
+            title_regex=rs.default_title_regex("Mag Beta", KT.YEAR_MONTH),
+            tags="anthology",
+            allowed_languages="japanese",
+            schedule="2026-01 monthly",
+        )
+        s_untagged = ReleaseSeries.objects.create(
+            name="Mag Gamma",
+            key_type=KT.YEAR_MONTH,
+            title_contains="Mag Gamma",
+            title_regex=rs.default_title_regex("Mag Gamma", KT.YEAR_MONTH),
+            allowed_languages="japanese",
+            schedule="2026-01 monthly",
+        )
+        s_subset = ReleaseSeries.objects.create(
+            name="Mag Gamma Vol",
+            key_type=KT.NUMBER,
+            title_contains="Mag Gamma Vol",
+            title_regex=rs.default_title_regex("Mag Gamma", KT.NUMBER),
+            allowed_languages="japanese",
+            schedule="#1 all",
+        )
+        s_broken = ReleaseSeries.objects.create(
+            name="Broken",
+            key_type=KT.YEAR_MONTH,
+            title_contains="",
+            title_regex="",
+        )
+
+        g_a1 = GalleryFactory.create(title="Mag Alpha 2026-01", posted=aware(datetime.date(2025, 12, 10)))
+        g_a1.tags.add(anthology, japanese)
+        a_a1 = ArchiveFactory.create(title="Mag Alpha 2026-01", gallery=g_a1)
+        ArchiveTag.objects.create(archive=a_a1, tag=anthology)
+
+        g_a_en = GalleryFactory.create(title="Mag Alpha 2026-02", posted=aware(datetime.date(2026, 1, 10)))
+        g_a_en.tags.add(anthology, english)
+
+        g_a_excl = GalleryFactory.create(title="Mag Alpha 2026-03 Special", posted=aware(datetime.date(2026, 2, 10)))
+        g_a_excl.tags.add(anthology)
+
+        g_b1 = GalleryFactory.create(title="Mag Beta 2026-01", posted=aware(datetime.date(2025, 12, 10)))
+        g_b1.tags.add(anthology)
+        # Archive with a different title still counts as has_archive for g_b1.
+        ArchiveFactory.create(title="Unrelated archive title", gallery=g_b1)
+
+        GalleryFactory.create(title="Mag Gamma 2026-01", posted=aware(datetime.date(2025, 12, 10)))
+        GalleryFactory.create(title="Mag Gamma Vol.1", posted=aware(datetime.date(2025, 12, 10)))
+
+        series_list = list(ReleaseSeries.objects.prefetch_related("dismissals"))
+        with CaptureQueriesContext(connection) as batched_ctx:
+            batched = rs.check_all_series(series_list, today=today)
+        singles = [rs.check_series(s, today=today) for s in series_list]
+
+        for b, s in zip(batched, singles):
+            self.assertEqual(b.as_dict(include_entries=True), s.as_dict(include_entries=True))
+
+        by_name = {r.series.name: r for r in batched}
+        self.assertTrue(by_name["Broken"].error)
+        self.assertEqual(by_name["Mag Alpha"].skipped_language, 1)
+        self.assertEqual([i.label for i in by_name["Mag Beta"].archived], ["2026-01"])
+        self.assertEqual([i.label for i in by_name["Mag Gamma Vol"].present], ["#1"])
+        # Shared anthology group (2 q) + single untagged superset covering subset (2 q) + 1 tag q + 2 lang q + 1 has_archive q = 8 queries.
+        self.assertLessEqual(len(batched_ctx), 10)
+        self.assertNotIn("UPPER(", "".join(q["sql"] for q in batched_ctx))
+
+    def test_title_contains_escapes_like_wildcards(self):
+        series = ReleaseSeries.objects.create(
+            name="100% Special_Mag",
+            key_type=KT.YEAR_MONTH,
+            title_contains="100% Special_Mag",
+            title_regex=rs.default_title_regex("100% Special_Mag", KT.YEAR_MONTH),
+            schedule="2026-01 monthly",
+        )
+        GalleryFactory.create(title="100% Special_Mag 2026-01", posted=aware(datetime.date(2025, 12, 10)))
+        GalleryFactory.create(title="100X SpecialXMag 2026-02", posted=aware(datetime.date(2026, 1, 10)))
+
+        result = rs.check_series(series, today=datetime.date(2026, 2, 1))
+        self.assertEqual([i.label for i in result.present], ["2026-01"])

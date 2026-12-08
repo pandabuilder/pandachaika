@@ -570,19 +570,12 @@ def manage_archives(request: HttpRequest) -> HttpResponse:
 
     results = results.select_related("gallery", "user")
 
-    if "gallery-in-queue" in get:
-        results = results.annotate(
-            num_galleries_in_submit=Count(
-                "gallery__gallerysubmitentry"
-            )
-        ).filter(num_galleries_in_submit__gt=0)
-
     if json_request:
         results = results.prefetch_related("tags", *archive_manage_json_prefetches())
         if can_view_recycled:
             results = results.select_related("recycle_entry", "recycle_entry__user")
     else:
-        results = results.annotate(gallery_has_newer_version=gallery_has_newer_version())
+        results = results.defer("gallery__comment", "gallery__provider_metadata")
 
     if actual_user.has_perm("viewer.view_marks"):
         results = results.prefetch_related(
@@ -618,6 +611,21 @@ def manage_archives(request: HttpRequest) -> HttpResponse:
             ensure_ascii=False,
         )
         return HttpResponse(response, content_type="application/json; charset=utf-8")
+
+    # Compute gallery_has_newer_version only for the current page's archives, never inside Paginator.count.
+    page_archives = list(results_page.object_list)
+    page_with_gallery_pks = [a.pk for a in page_archives if a.gallery_id is not None]
+    if page_with_gallery_pks:
+        outdated_pks = set(
+            Archive.objects.filter(pk__in=page_with_gallery_pks)
+            .filter(gallery_has_newer_version())
+            .values_list("pk", flat=True)
+        )
+    else:
+        outdated_pks = set()
+    for archive in page_archives:
+        setattr(archive, "gallery_has_newer_version", archive.pk in outdated_pks)
+    results_page.object_list = page_archives
 
     if "clear" in get:
         form = ArchiveSearchForm()

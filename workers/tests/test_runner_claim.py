@@ -8,6 +8,7 @@ from django.test import TestCase
 from core.base.setup import Settings
 from core.workers.webqueue import WebQueue
 from viewer.models import Archive, Gallery
+from viewer.tests.support import mute_db_log_handler
 from workers import client
 from workers.models import TaskQueue
 from workers.runner import WorkerRunner
@@ -19,13 +20,13 @@ User = get_user_model()
 
 class WorkerRunnerClaimTests(TestCase):
 
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="testrunneruser", password="password123")
+
     def setUp(self):
-        # Job threads log through DatabaseLogHandler on their own autocommit DB connection, so the
-        # StatusLog rows would be committed outside the test transaction and leak into later tests.
-        emit_patcher = patch("django_db_logger.db_log_handler.DatabaseLogHandler.emit")
-        emit_patcher.start()
-        self.addCleanup(emit_patcher.stop)
-        self.user = User.objects.create_user(username="testrunneruser", password="password123")
+        mute_db_log_handler(self)
         self.settings = Settings(load_from_disk=False)
         self.runner = WorkerRunner(self.settings, enable_schedulers=False)
 

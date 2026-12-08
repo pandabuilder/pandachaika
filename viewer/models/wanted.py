@@ -1,6 +1,6 @@
 import logging
 import typing
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import date, datetime
 
 from django.contrib.postgres.indexes import GinIndex
@@ -198,138 +198,9 @@ class WantedGallery(models.Model):
             FoundGallery.objects.get_or_create(wanted_gallery=self, gallery=matched_gallery)
 
     def get_matching_galleries(self, provider_filter: str = "") -> list["Gallery"]:
-        from viewer.models.gallery import Gallery
+        from viewer.services.wanted_matching import WantedMatchingService
 
-        matching_galleries: list["Gallery"] = []
-
-        galleries = Gallery.objects.eligible_for_use().filter(~Q(foundgallery__wanted_gallery=self))
-
-        if provider_filter:
-            galleries = galleries.filter(provider=provider_filter)
-
-        has_wanted_tags = bool(self.wanted_tags.all())
-        has_unwanted_tags = bool(self.unwanted_tags.all())
-        wanted_providers_count = self.wanted_providers.count()
-        unwanted_providers_count = self.unwanted_providers.count()
-        categories_count = self.categories.count()
-
-        if self.search_title or self.unwanted_title:
-            q_objects_search_title = Q()
-            q_objects_unwanted_title = Q()
-            if self.search_title:
-                if self.regexp_search_title:
-                    if self.regexp_search_title_icase:
-                        q_objects_search_title.add(Q(title__iregex=self.search_title), Q.OR)
-                        q_objects_search_title.add(Q(title_jpn__iregex=self.search_title), Q.OR)
-                    else:
-                        q_objects_search_title.add(Q(title__regex=self.search_title), Q.OR)
-                        q_objects_search_title.add(Q(title_jpn__regex=self.search_title), Q.OR)
-                else:
-                    q_formatted = "%" + self.search_title.replace(" ", "%") + "%"
-                    q_objects_search_title.add(
-                        Q(Q(title__ss=q_formatted), ~Q(title__exact=""), Q(title__isnull=False)), Q.OR
-                    )
-                    q_objects_search_title.add(
-                        Q(Q(title_jpn__ss=q_formatted), ~Q(title_jpn__exact=""), Q(title_jpn__isnull=False)), Q.OR
-                    )
-
-            if self.unwanted_title:
-                if self.regexp_unwanted_title:
-                    if self.regexp_unwanted_title_icase:
-                        q_objects_unwanted_title.add(~Q(title__iregex=self.unwanted_title), Q.AND)
-                        q_objects_unwanted_title.add(~Q(title_jpn__iregex=self.unwanted_title), Q.AND)
-                    else:
-                        q_objects_unwanted_title.add(~Q(title__regex=self.unwanted_title), Q.AND)
-                        q_objects_unwanted_title.add(~Q(title_jpn__regex=self.unwanted_title), Q.AND)
-                else:
-                    q_formatted = "%" + self.unwanted_title.replace(" ", "%") + "%"
-                    q_objects_unwanted_title.add(~Q(title__ss=q_formatted), Q.AND)
-                    q_objects_unwanted_title.add(~Q(title_jpn__ss=q_formatted), Q.AND)
-
-            galleries = galleries.filter(q_objects_search_title).filter(q_objects_unwanted_title)
-
-        if self.wait_for_time:
-            galleries = galleries.filter(Q(posted__isnull=True) | Q(posted__lte=django_tz.now() - self.wait_for_time))
-
-        # if has_wanted_tags:
-        #     galleries = galleries.filter(tags__in=self.wanted_tags.all())
-        #
-        # if has_unwanted_tags:
-        #     galleries = galleries.filter(~Q(tags__in=self.unwanted_tags.all()))
-        #
-        if self.category:
-            galleries = galleries.filter(category__iexact=self.category)
-
-        if self.wanted_page_count_upper:
-            galleries = galleries.filter(filecount__lte=self.wanted_page_count_upper)
-
-        if self.wanted_page_count_lower:
-            galleries = galleries.filter(filecount__gte=self.wanted_page_count_lower)
-
-        # Disabled because wanted_providers superseeds provider
-        # if self.provider:
-        #     galleries = galleries.filter(provider__iexact=self.provider)
-        if categories_count:
-            galleries = galleries.filter(category__in=self.categories.all().values_list("name", flat=True))
-
-        if wanted_providers_count:
-            galleries = galleries.filter(provider__in=[x.slug for x in self.wanted_providers.all()])
-
-        if unwanted_providers_count:
-            galleries = galleries.exclude(provider__in=[x.slug for x in self.unwanted_providers.all()])
-
-        if has_wanted_tags:
-            for wanted_tag in self.wanted_tags.all():
-                galleries = galleries.filter(tags__id__exact=wanted_tag.id)
-
-        if has_unwanted_tags:
-            for unwanted_tag in self.unwanted_tags.all():
-                galleries = galleries.exclude(tags__id__exact=unwanted_tag.id)
-
-        for gallery in galleries:
-            accepted = True
-            if has_wanted_tags:
-                if not set(self.wanted_tags_list()).issubset(set(gallery.tag_list())):
-                    accepted = False
-                # Do not accept galleries that have more than 1 tag in the same wanted tag scope.
-                if accepted & self.wanted_tags_exclusive_scope:
-                    accepted_tags = set(self.wanted_tags_list()).intersection(set(gallery.tag_list()))
-                    gallery_tags_scopes = [x.split(":", maxsplit=1)[0] for x in gallery.tag_list() if len(x) > 1]
-                    wanted_gallery_tags_scopes = [x.split(":", maxsplit=1)[0] for x in accepted_tags if len(x) > 1]
-                    scope_count: dict[str, int] = defaultdict(int)
-                    for scope_name in gallery_tags_scopes:
-                        if scope_name in wanted_gallery_tags_scopes:
-                            if self.exclusive_scope_name:
-                                if self.exclusive_scope_name == scope_name:
-                                    scope_count[scope_name] += 1
-                            else:
-                                scope_count[scope_name] += 1
-                    for scope, count in scope_count.items():
-                        if count > 1:
-                            accepted = False
-                # Review based on 'accept if none' scope.
-                if not accepted and self.wanted_tags_accept_if_none_scope:
-                    missing_tags = set(self.wanted_tags_list()).difference(set(gallery.tag_list()))
-                    # If all the missing tags start with the parameter,
-                    # and no other tag is in gallery with this parameter, mark as accepted
-                    scope_formatted = self.wanted_tags_accept_if_none_scope + ":"
-                    if all(x.startswith(scope_formatted) for x in missing_tags) and not any(
-                        x.startswith(scope_formatted) for x in gallery.tag_list()
-                    ):
-                        accepted = True
-            if accepted & has_unwanted_tags:
-                if any(item in gallery.tag_list() for item in self.unwanted_tags_list()):
-                    accepted = False
-
-            if self.match_expression:
-                expression_matched = self.evaluate_match_expression(gallery)
-                if not expression_matched:
-                    accepted = False
-
-            if accepted:
-                matching_galleries.append(gallery)
-
-        return matching_galleries
+        return WantedMatchingService.galleries_matching_wanted(self, provider_filter=provider_filter)
 
     def public_toggle(self) -> None:
 

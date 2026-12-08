@@ -9,3 +9,28 @@ recognised in both), gallery URLs are built from the current setting when shown,
 URL on the original image server (https://img.doujinshi.org/<size>/<bucket>/<id>.jpg), fetched from the current mirror
 (``utilities.resolve_thumbnail_url``).
 """
+
+from core.base.providers import ProviderSpec
+
+
+def get_provider() -> ProviderSpec:
+    from . import constants, utilities, wanted
+    from .matchers import TitleMatcher
+    from .parsers import Parser
+    from .settings import OwnSettings
+
+    return ProviderSpec(
+        slug=constants.provider_name,
+        name=constants.friendly_name,
+        home_page=constants.home_page,
+        description=constants.description,
+        parsers=(Parser,),
+        matchers=(TitleMatcher,),
+        standard_downloaders=("fake", "info"),
+        settings_class=OwnSettings,
+        resolve_url=utilities.resolve_url,
+        resolve_thumbnail_url=utilities.resolve_thumbnail_url,
+        wanted_generator=wanted.wanted_generator,
+        wanted_params=tuple(wanted.WANTED_PARAMS),
+        constants=constants,
+    )

@@ -1,8 +1,6 @@
 import errno
 import os
-import shutil
 import stat
-import tempfile
 from unittest.mock import patch
 
 import paramiko
@@ -19,6 +17,7 @@ from core.downloaders.postdownload import (
     parse_address,
 )
 from core.providers.panda.settings import OwnSettings as PandaSettings
+from viewer.tests.support import temp_dir
 
 
 def sftp_attr(name: str, mode: int, size: int = 0) -> paramiko.SFTPAttributes:
@@ -161,9 +160,7 @@ class SFTPSourceTest(SimpleTestCase):
             source.entries("forbidden")
 
     def test_fetch_reports_progress_and_reconnects(self):
-        temp_dir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, temp_dir, ignore_errors=True)
-        dest = os.path.join(temp_dir, "file.zip")
+        dest = os.path.join(temp_dir(self), "file.zip")
         progress_seen = []
 
         def fake_get(remote, local, callback):

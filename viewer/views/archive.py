@@ -48,6 +48,7 @@ from viewer.views.head import render_error
 from viewer.services.archive_extraction import ArchiveExtractionService
 from viewer.services import cold_storage
 from viewer.services.compare import CompareObjectsService
+from viewer.services.content_index import ContentIndexService
 
 logger = logging.getLogger(__name__)
 crawler_settings = settings.CRAWLER_SETTINGS
@@ -71,13 +72,6 @@ ARCHIVE_PAGE_TASK_TYPES = {
     "convert": "convert_archive_worker",
 }
 
-
-# The /edit/ URLs of the archive page redirect to the matching page without it.
-EDIT_MODE_REDIRECTS = {
-    "archive-edit": "viewer:archive",
-    "archive-new-edit": "viewer:archive-new",
-    "archive-old-edit": "viewer:archive-old",
-}
 
 def can_edit_archive(user: typing.Any) -> bool:
     """Who sees the inline edit form on the archive page. Staff also get the staff-only fields."""
@@ -125,18 +119,12 @@ def _save_archive_edit_form(request: HttpRequest, archive: Archive, edit_form: A
     return True
 
 
-def archive_details(request: HttpRequest, pk: int, mode: str = "view", view_style: str = "old") -> HttpResponse:
-    """Archive details page.
-
-    ``view_style`` ("new" or "old") picks the template. It comes from the URLconf: /archive_new/ and
-    /archive_old/ fix it, /archive/ uses ``urls.new_detail_views_as_default``.
-    """
+def archive_details(request: HttpRequest, pk: int, mode: str = "view") -> HttpResponse:
+    """Archive details page."""
 
     if mode == "edit":
         # The staff edit page was merged into the inline edit form; keep old links working.
-        url_name = request.resolver_match.url_name if request.resolver_match else None
-        target = EDIT_MODE_REDIRECTS.get(url_name or "", "viewer:archive")
-        return redirect(reverse(target, args=[pk]) + "#change-archive-form")
+        return redirect(reverse("viewer:archive", args=[pk]) + "#change-archive-form")
 
     try:
         archive = Archive.objects.select_related("gallery").get(pk=pk)
@@ -327,8 +315,7 @@ def archive_details(request: HttpRequest, pk: int, mode: str = "view", view_styl
         }
     )
 
-    template = "viewer/archive_new.html" if view_style == "new" else "viewer/archive_old.html"
-    return render(request, template, d)
+    return render(request, "viewer/archive.html", d)
 
 
 @login_required
@@ -575,16 +562,16 @@ def archive_download(request: HttpRequest, pk: int) -> HttpResponse:
         raise Http404("Archive does not exist")
     if cold_storage.should_redirect_download(archive):
         return cold_storage_redirect(archive, "original" in request.GET)
-    if "HTTP_X_FORWARDED_HOST" in request.META:
+    if crawler_settings.urls.behind_proxy:
         response = HttpResponse()
         response["Content-Type"] = "application/vnd.comicbook+zip"
         if "original" in request.GET:
             response["Content-Disposition"] = "attachment; filename*=UTF-8''{0}".format(
-                quote(basename(archive.zipped.name))
+                quote(basename(archive.zipped.name), safe="")
             )
         else:
             response["Content-Disposition"] = "attachment; filename*=UTF-8''{0}".format(archive.pretty_name)
-        response["X-Accel-Redirect"] = "/download/{0}".format(quote(archive.zipped.name)).encode("utf-8")
+        response["X-Accel-Redirect"] = "/download/{0}".format(quote(archive.zipped.name))
         return response
     else:
         return HttpResponseRedirect(archive.zipped.url)
@@ -604,8 +591,9 @@ def archive_ext_download(request: HttpRequest, pk: int) -> HttpResponse:
         return cold_storage_redirect(archive, "original" in request.GET)
 
     if "original" in request.GET:
-        filename = quote(basename(archive.zipped.name))
+        filename = quote(basename(archive.zipped.name), safe="")
     else:
+        # Archive.pretty_name is already percent-encoded (quote(..., safe="")).
         filename = archive.pretty_name
 
     redirect_url = "{0}/{1}?filename={2}".format(
@@ -640,7 +628,7 @@ def archive_thumb(request: HttpRequest, pk: int) -> HttpResponse:
     if not has_thumb:
         return HttpResponseRedirect(static("imgs/no_cover.png"))
 
-    if "HTTP_X_FORWARDED_HOST" in request.META:
+    if crawler_settings.urls.behind_proxy:
         response = HttpResponse()
         response["Content-Type"] = "image/jpeg"
         # response["Content-Disposition"] = 'attachment; filename*=UTF-8\'\'{0}'.format(
@@ -747,6 +735,7 @@ def image_data_list(request: HttpRequest, pk: int) -> HttpResponse:
         },
         "per_page": per_page,
         "per_page_options": IMAGE_DATA_PAGE_SIZE_OPTIONS,
+        "content_search_enabled": ContentIndexService.is_enabled(),
     }
 
     return render(request, "viewer/archive_image_data_list.html", d)
@@ -840,7 +829,7 @@ def _serve_image(request: HttpRequest, pk: int, as_attachment: bool = True) -> H
         guessed_type = mimetypes.guess_type(filename)[0]
         content_type: str = guessed_type if guessed_type is not None else "application/octet-stream"
 
-        if "HTTP_X_FORWARDED_HOST" in request.META:
+        if crawler_settings.urls.behind_proxy:
             forwarded_response = HttpResponse()
             forwarded_response["Content-Type"] = content_type
             disposition = content_disposition_header(as_attachment, filename)

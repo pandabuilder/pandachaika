@@ -15,14 +15,18 @@ User = get_user_model()
 
 
 class AdminToolsBackgroundTests(TestCase):
-    def setUp(self):
-        self.client = Client()
-        self.admin_user = User.objects.create_superuser(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin_user = User.objects.create_superuser(
             username="admin_user",
             email="admin@example.com",
             password="testpassword",
         )
-        self.client.login(username="admin_user", password="testpassword")
+
+    def setUp(self):
+        self.client = Client()
+        self.client.force_login(self.admin_user)
         self.settings = Settings(load_from_disk=False)
 
     def test_tools_require_post(self):

@@ -218,7 +218,7 @@
       form.append('group', group.id);
       form.append('mode', mode());
       const removed = p.archives.filter(x => x.state === 'remove').length + (p.othersState === 'remove' ? p.others.length : 0);
-      if (removed && !window.confirm('Remove ' + removed + ' entr' + (removed === 1 ? 'y' : 'ies') + ' from "' + group.title + '"?')) return;
+      if (removed && !(await PG.confirm('Remove ' + removed + ' entr' + (removed === 1 ? 'y' : 'ies') + ' from "' + group.title + '"?'))) return;
     }
     checked.forEach(id => form.append('archive', id));
     applyBtn.disabled = true;

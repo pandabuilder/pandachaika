@@ -30,6 +30,7 @@ from workers.crawl_batch import (
     summarize_provider_stats,
 )
 from workers.models import SchedulerState, TaskQueue, WorkerProcess
+from workers.result_summary import summarize_task
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +68,11 @@ KNOWN_TASK_TYPES: list[tuple[str, str, str]] = [
     ("gallery_batch_worker", "Gallery Batch", "Applies bulk gallery status, deletion, and match-group changes"),
     ("reconcile_downloads_worker", "Reconcile Downloads", "Reconciles archives and downloads against disk and staging"),
     ("media_cleanup_worker", "Media Folder Cleanup", "Removes the empty folders left under the generated media folders"),
+    (
+        "elasticsearch_maintenance",
+        "Elasticsearch Maintenance",
+        "Recreates the Elasticsearch indices and pushes the database to them",
+    ),
     ("update_provider_wanted_worker", "Provider Wanted", "Creates wanted galleries from provider artist/group lists"),
     ("send_email_worker", "Email Delivery", "Sends notification emails asynchronously"),
 ]
@@ -705,6 +711,7 @@ def get_workers_dashboard_snapshot(
         dur = None
         if task.finished_at and task.started_at:
             dur = round((task.finished_at - task.started_at).total_seconds(), 2)
+        result_summary = summarize_task(task)
         recent_tasks.append(
             {
                 "id": task.pk,
@@ -723,6 +730,9 @@ def get_workers_dashboard_snapshot(
                 "error_message": task.error_message,
                 "has_traceback": bool(task.traceback),
                 "traceback": task.traceback,
+                # One line of what the task did (TaskQueue.result) and its level: ok, partial or failed.
+                "result_summary": result_summary.text if result_summary else "",
+                "result_level": result_summary.level if result_summary else "",
                 **_task_batch_fields(task),
             }
         )

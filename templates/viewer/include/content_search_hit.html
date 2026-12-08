@@ -1,0 +1,30 @@
+{% load l10n %}
+<div class="cs-hit" data-title="{{ hit.archive.best_title|default:hit.archive_id }} — page {{ hit.position }}" data-view-url="{{ hit.view_url }}" data-data-url="{{ hit.data_url }}" data-bubbles="{{ hit.bubbles_json }}">
+  <button type="button" class="cs-page" data-cs-open title="Show the page with its speech bubbles">
+    <img src="{{ hit.thumb_url }}" alt="Page {{ hit.position }}" loading="lazy">
+    {% for bubble in hit.bubbles %}{% if bubble.matched and bubble.left is not None %}<span class="cs-box is-match" style="left: {{ bubble.left|unlocalize }}%; top: {{ bubble.top|unlocalize }}%; width: {{ bubble.width|unlocalize }}%; height: {{ bubble.height|unlocalize }}%;"></span>{% endif %}{% endfor %}
+    <span class="cs-page-badge">p. {{ hit.position }}{% if hit.matched_bubbles %} · {{ hit.matched_bubbles }} bubble{{ hit.matched_bubbles|pluralize }}{% endif %}</span>
+  </button>
+  <div class="cs-hit-body">
+    {% if hit.snippet %}
+      <div class="cs-snippet">
+        {% for line in hit.snippet %}<div>{{ line }}</div>{% endfor %}
+        {% if hit.snippet_truncated %}<div class="dm-dim">…</div>{% endif %}
+      </div>
+    {% elif not hit.source.has_text %}
+      <div class="cs-snippet dm-dim fst-italic">No text</div>
+    {% endif %}
+    <div class="cs-metrics mt-auto">
+      {% if hit.source.color_type %}<span class="cs-metric">{{ hit.source.color_type }}</span>{% endif %}
+      {% if hit.source.is_spread %}<span class="cs-metric">spread</span>{% endif %}
+      {% if hit.source.panel_count is not None %}<span class="cs-metric">{{ hit.source.panel_count }} panel{{ hit.source.panel_count|pluralize }}</span>{% endif %}
+      {% if hit.source.bubble_count is not None %}<span class="cs-metric">{{ hit.source.bubble_count }} bubble{{ hit.source.bubble_count|pluralize }}</span>{% endif %}
+      {% if hit.source.word_count is not None %}<span class="cs-metric">{{ hit.source.word_count }} word{{ hit.source.word_count|pluralize }}</span>{% endif %}
+      {% if hit.source.jlpt_label %}<span class="cs-metric">{{ hit.source.jlpt_label }}</span>{% endif %}
+    </div>
+    <div class="d-flex gap-1">
+      <a href="{{ hit.view_url }}" class="btn btn-outline-info btn-sm py-0 flex-grow-1" target="_blank" rel="noopener" title="Open the full page image"><i class="fas fa-image me-1"></i>Page</a>
+      <a href="{{ hit.data_url }}" class="btn btn-outline-secondary btn-sm py-0" target="_blank" rel="noopener" title="This page in the image data list"><i class="fas fa-table"></i></a>
+    </div>
+  </div>
+</div>

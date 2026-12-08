@@ -100,24 +100,23 @@ def _serialize_provider_settings(prov_settings: Any) -> dict[str, Any]:
     if isinstance(prov_settings, dict):
         return {str(k): _to_serializable_value(v) for k, v in prov_settings.items()}
     prov_dict: dict[str, Any] = {}
-    if hasattr(prov_settings, "__slots__"):
-        for k in prov_settings.__slots__:
-            if hasattr(prov_settings, k):
-                if k == "monitored_link":
-                    ml_val = getattr(prov_settings, k)
-                    if ml_val and hasattr(ml_val, "pk"):
-                        prov_dict["monitored_link_id"] = ml_val.pk
-                else:
-                    prov_dict[k] = _to_serializable_value(getattr(prov_settings, k))
+    if hasattr(prov_settings, "attribute_items") and callable(prov_settings.attribute_items):
+        raw_items: Iterable[tuple[str, Any]] = prov_settings.attribute_items()
+    elif hasattr(prov_settings, "__slots__"):
+        raw_items = [(k, getattr(prov_settings, k)) for k in prov_settings.__slots__ if hasattr(prov_settings, k)]
     elif hasattr(prov_settings, "__dict__"):
-        for k, v in vars(prov_settings).items():
-            if k == "monitored_link":
-                if v and hasattr(v, "pk"):
-                    prov_dict["monitored_link_id"] = v.pk
-            elif k == "_proxy":
-                prov_dict["proxy"] = _to_serializable_value(v)
-            else:
-                prov_dict[k] = _to_serializable_value(v)
+        raw_items = vars(prov_settings).items()
+    else:
+        raw_items = ()
+
+    for k, v in raw_items:
+        if k == "monitored_link":
+            if v and hasattr(v, "pk"):
+                prov_dict["monitored_link_id"] = v.pk
+        elif k == "_proxy":
+            prov_dict["proxy"] = _to_serializable_value(v)
+        else:
+            prov_dict[k] = _to_serializable_value(v)
     if "proxy" not in prov_dict and hasattr(prov_settings, "proxy"):
         prov_dict["proxy"] = _to_serializable_value(getattr(prov_settings, "proxy"))
     if hasattr(prov_settings, "proxies") and getattr(prov_settings, "proxies"):
@@ -354,6 +353,8 @@ def deserialize_settings_options(base_settings: Settings | None, options: dict[s
                 if prov_name in new_settings.providers and isinstance(prov_data, dict):
                     prov_obj = new_settings.providers[prov_name]
                     for p_attr, p_val in prov_data.items():
+                        if p_attr in ("config_model", "_prev_values"):
+                            continue
                         if p_attr == "monitored_link_id" and p_val is not None:
                             try:
                                 from viewer.models import MonitoredLink
@@ -368,11 +369,12 @@ def deserialize_settings_options(base_settings: Settings | None, options: dict[s
                         if p_attr in ("proxy", "_proxy") and p_val is not None:
                             prov_obj.proxy = str(p_val)
                             continue
-                        if p_attr == "proxies" and isinstance(p_val, dict) and p_val:
-                            prov_obj.proxies = dict(p_val)
+                        if p_attr == "proxies":
                             continue
                         if hasattr(prov_obj, p_attr):
                             setattr(prov_obj, p_attr, p_val)
+                    if isinstance(prov_data.get("proxies"), dict) and prov_data["proxies"]:
+                        prov_obj.proxies = dict(prov_data["proxies"])
             continue
 
         if k == "how_long_after_already_seen" and isinstance(v, (int, float)):

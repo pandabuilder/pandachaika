@@ -280,16 +280,20 @@ class ParseReportParamsTests(TestCase):
 
 @override_settings(COMPRESS_OFFLINE=False, COMPRESS_ENABLED=False)
 class AdminReportViewTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff = User.objects.create_user(username="staff", password="pw", is_staff=True)
+        cls.user = User.objects.create_user(username="regular", password="pw")
+
     def setUp(self):
         self.client = Client()
-        self.staff = User.objects.create_user(username="staff", password="pw", is_staff=True)
-        self.user = User.objects.create_user(username="regular", password="pw")
 
     def test_anonymous_and_regular_users_are_rejected(self):
         response = self.client.get(reverse("viewer:admin-report"), {"format": "json"})
         self.assertEqual(response.status_code, 403)
 
-        self.client.login(username="regular", password="pw")
+        self.client.force_login(self.user)
         response = self.client.get(reverse("viewer:admin-report"))
         self.assertEqual(response.status_code, 302)
         response = self.client.get(reverse("viewer:admin-report"), {"format": "json"})
@@ -297,7 +301,7 @@ class AdminReportViewTests(TestCase):
 
     def test_staff_sees_the_page(self):
         _log(logging.ERROR, "Something broke")
-        self.client.login(username="staff", password="pw")
+        self.client.force_login(self.staff)
 
         response = self.client.get(reverse("viewer:admin-report"), {"window": "7d", "sections": ["logs", "content"]})
 
@@ -307,7 +311,7 @@ class AdminReportViewTests(TestCase):
         self.assertEqual(response.context["form_values"]["sections"], ["content", "logs"])
 
     def test_invalid_params_show_the_default_report_with_an_error(self):
-        self.client.login(username="staff", password="pw")
+        self.client.force_login(self.staff)
 
         response = self.client.get(reverse("viewer:admin-report"), {"window": "forever"})
 
@@ -316,7 +320,7 @@ class AdminReportViewTests(TestCase):
         self.assertEqual(response.context["form_values"]["window"], "24h")
 
     def test_json_with_session_and_bad_params(self):
-        self.client.login(username="staff", password="pw")
+        self.client.force_login(self.staff)
 
         response = self.client.get(reverse("viewer:admin-report"), {"format": "json", "sections": "logs"})
         self.assertEqual(response.status_code, 200)

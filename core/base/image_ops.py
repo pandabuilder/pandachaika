@@ -1,37 +1,40 @@
 from collections.abc import Callable
 
 from PIL import ExifTags, Image, ImageOps
-import numpy as np
 
 
-def convert(img, target_type_min, target_type_max, target_type):
-    i_min = img.min()
-    i_max = img.max()
-
-    a = (target_type_max - target_type_min) / (i_max - i_min)
-    b = target_type_max - a * i_max
-    new_img = (a * img + b).astype(target_type)
-    return new_img
-
-
-# Adapted from https://github.com/bertsky/core/blob/061bae37f79aaac5aea64cf9afb8e1429b8243f5/ocrd/ocrd/workspace.py#L407
 def img_to_thumbnail(im: Image.Image, width: float = 250, height: float = 362.5) -> Image.Image:
-    if im.mode.startswith("I") or im.mode.startswith("F"):
-        arr_image = np.array(im)
-        if arr_image.dtype.kind == "i" or arr_image.dtype.kind == "u":
-            arr_image = convert(arr_image, 0, 255, np.uint8)
-        elif arr_image.dtype.kind == "f":
-            # float needs to be scaled from [0,1.0] to [0,255]
-            arr_image *= 255
-            arr_image = arr_image.astype(np.uint8)
-        im = Image.fromarray(arr_image)
-    else:
-        if im.mode != "RGB":
-            im = im.convert("RGB")
+    if im.mode != "RGB":
+        im = wide_grayscale_to_l(im).convert("RGB")
     im = ImageOps.exif_transpose(im)
     im.thumbnail((width, height), Image.Resampling.LANCZOS)
 
     return im
+
+
+def wide_grayscale_to_l(im: Image.Image) -> Image.Image:
+    """Convert a 16-bit, 32-bit integer or float grayscale image to 8-bit grayscale, scaling its values.
+
+    Pillow's convert() clamps these values to 0-255 instead of scaling them, so a 16-bit image turns almost all
+    white. Integer images are taken as 16-bit, the depth of PNG files ("I" is how older Pillow opened them), and
+    float ones as 0-1. Other modes are returned as they are.
+    """
+    if im.mode.startswith("I"):
+        return im.convert("I").point(lambda value: value / 257).convert("L")
+    if im.mode == "F":
+        return im.point(lambda value: value * 255).convert("L")
+    return im
+
+
+def flatten_to_rgb(im: Image.Image) -> Image.Image:
+    """Convert an image to RGB, putting transparent images on a white background and scaling wide grayscale ones."""
+    if im.mode == "RGB":
+        return im
+    if im.mode == "RGBA":
+        canvas = Image.new("RGBA", im.size, (255, 255, 255, 255))
+        canvas.paste(im, mask=im)
+        return canvas.convert("RGB")
+    return wide_grayscale_to_l(im).convert("RGB")
 
 
 def downscale_upright(im: Image.Image, get_box: Callable[[int, int], tuple[float, float]]) -> Image.Image:
@@ -48,7 +51,7 @@ def downscale_upright(im: Image.Image, get_box: Callable[[int, int], tuple[float
     if im.mode not in ("RGB", "L"):
         # Palette images can't be resized with Lanczos, so these need to be converted first.
         ImageOps.exif_transpose(im, in_place=True)
-        im = im.convert("RGB")
+        im = wide_grayscale_to_l(im).convert("RGB")
         im.thumbnail(get_box(*im.size), Image.Resampling.LANCZOS)
         return im
 

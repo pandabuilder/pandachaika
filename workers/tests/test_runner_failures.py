@@ -15,8 +15,12 @@ from workers.tests.factories import TaskQueueFactory
 
 
 class RunnerFailureTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = get_user_model().objects.create_user(username="runnerfailures", password="password123")
+
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username="runnerfailures", password="password123")
         self.runner = WorkerRunner(Settings(load_from_disk=False), enable_schedulers=False)
 
     def _run(self, **kwargs):

@@ -1,8 +1,4 @@
-import io
 import os
-import shutil
-import tempfile
-import zipfile
 from unittest.mock import MagicMock, patch
 
 from django.test import TestCase
@@ -11,30 +7,23 @@ from core.base.setup import Settings
 from core.base.setup_utilities import GeneralUtils
 from core.base.types import GalleryData
 from core.providers.panda.downloaders import ArchiveDownloader
+from viewer.tests.support import fake_response, temp_dir, zip_bytes
 
 
 def _response(body: bytes, content_type: str = "application/zip", status_code: int = 200) -> MagicMock:
-    response = MagicMock()
-    response.status_code = status_code
-    response.headers = {"Content-Type": content_type, "Content-Length": str(len(body))}
-    response.iter_content.return_value = [body]
-    response.text = body.decode("utf-8", "ignore")
-    return response
+    headers = {"Content-Type": content_type, "Content-Length": str(len(body))}
+    return fake_response(content=body, status_code=status_code, headers=headers)
 
 
 def _zip_bytes() -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as zf:
-        zf.writestr("01.jpg", b"image")
-    return buffer.getvalue()
+    return zip_bytes({"01.jpg": b"image"})
 
 
 class PandaDirectArchiveDownloadTests(TestCase):
     """The archive download done in the crawler's thread, when archive downloads aren't queued."""
 
     def setUp(self):
-        media_root = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, media_root, ignore_errors=True)
+        media_root = temp_dir(self)
         os.makedirs(os.path.join(media_root, "archives"))
         self.settings = Settings(load_from_disk=False)
         self.settings.MEDIA_ROOT = media_root

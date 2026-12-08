@@ -171,7 +171,7 @@ class ReconciliationAndLifecycleSyncTest(TestCase):
         user = User.objects.create_user(username="collab_user_forbidden", password="password", is_staff=False)
         perm = Permission.objects.get(codename="download_history")
         user.user_permissions.add(perm)
-        self.client.login(username="collab_user_forbidden", password="password")
+        self.client.force_login(user)
 
         ev = DownloadEvent.objects.create(name="ev_collab", method="torrent", download_id="c1", status="in_progress")
 
@@ -192,7 +192,7 @@ class ReconciliationAndLifecycleSyncTest(TestCase):
         staff_user = User.objects.create_user(username="staff_user_1", password="password", is_staff=True)
         perm = Permission.objects.get(codename="download_history")
         staff_user.user_permissions.add(perm)
-        self.client.login(username="staff_user_1", password="password")
+        self.client.force_login(staff_user)
 
         arch = Archive.objects.create(title="arch to fail", match_type="torrent", crc32="", user=None)
         ev1 = DownloadEvent.objects.create(name="ev1", method="torrent", download_id="t1", archive=arch, status="in_progress")
@@ -217,7 +217,7 @@ class ReconciliationAndLifecycleSyncTest(TestCase):
         staff_user = User.objects.create_user(username="staff_user_2", password="password", is_staff=True)
         perm = Permission.objects.get(codename="download_history")
         staff_user.user_permissions.add(perm)
-        self.client.login(username="staff_user_2", password="password")
+        self.client.force_login(staff_user)
 
         ev = DownloadEvent.objects.create(name="ev_complete", method="torrent", download_id="t3", status="in_progress")
 
@@ -237,7 +237,7 @@ class ReconciliationAndLifecycleSyncTest(TestCase):
         staff_user = User.objects.create_user(username="staff_user_3", password="password", is_staff=True)
         perm = Permission.objects.get(codename="download_history")
         staff_user.user_permissions.add(perm)
-        self.client.login(username="staff_user_3", password="password")
+        self.client.force_login(staff_user)
 
         arch = Archive.objects.create(title="arch queued", match_type="archive", crc32="", user=None)
         ev_queued = DownloadEvent.objects.create(name="ev_q", method="archive", download_id="q1", archive=arch, status=DownloadEvent.Status.QUEUED, completed=False)

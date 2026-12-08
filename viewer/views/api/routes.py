@@ -21,11 +21,11 @@ from django.db.utils import OperationalError
 from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import render
 from django.urls import reverse
-from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
 from viewer.models import UserLongLivedToken
-from viewer.views.api.auth import authenticate_api_request
+from viewer.views.api.auth import authenticate_api_request, enforce_csrf
 from viewer.views.api.dispatch import dispatch_command, user_has_required_perm
 from viewer.views.api.errors import ApiError, ApiSurface, error_response, json_response
 from viewer.views.api.handlers.remote import handle_remote_get, handle_remote_post
@@ -116,6 +116,14 @@ def api_login(request: HttpRequest) -> HttpResponse:
 @csrf_exempt
 @require_POST
 def api_logout(request: HttpRequest) -> HttpResponse:
+    if request.user.is_authenticated:
+        try:
+            enforce_csrf(request)
+        except ApiError as e:
+            return json_response(
+                {"success": False, "message": e.message, "error": {"code": e.code, "message": e.message}},
+                status=e.status,
+            )
     logout(request)
     data = {"success": True, "message": "Logged out."}
     return HttpResponse(json.dumps(data), content_type="application/json")
@@ -187,5 +195,6 @@ def api_v1_openapi(request: HttpRequest) -> HttpResponse:
 
 
 @require_GET
+@ensure_csrf_cookie
 def api_v1_docs(request: HttpRequest) -> HttpResponse:
     return render(request, "viewer/api_docs.html", {"openapi_url": reverse("viewer:api-v1-openapi")})

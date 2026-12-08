@@ -183,7 +183,7 @@ class TokenScopeEnforcementTests(TestCase):
 
     def test_session_login_is_not_limited_by_scopes(self):
         client = Client()
-        client.login(username=self.user.username, password="password123")
+        client.force_login(self.user)
         response = client.post(reverse("viewer:api") + "?unknown_cmd=1", data="{}", content_type="application/json")
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["error"]["code"], "unknown_command")
@@ -199,7 +199,7 @@ class TokenManagementViewTests(TestCase):
 
     def setUp(self):
         self.client = Client(enforce_csrf_checks=True)
-        self.client.login(username=self.user.username, password="password123")
+        self.client.force_login(self.user)
         self.create_url = reverse("viewer:user-token", args=["create"])
         self.delete_url = reverse("viewer:user-token", args=["delete"])
 

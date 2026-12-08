@@ -14,7 +14,7 @@ class ChangePasswordViewTests(TestCase):
 
     def setUp(self):
         self.client = Client()
-        self.client.login(username=self.user.username, password="old-Passw0rd!x")
+        self.client.force_login(self.user)
         self.url = reverse("viewer:change-password")
 
     def test_requires_login(self):
@@ -58,16 +58,15 @@ class ProfileFormTests(TestCase):
 
     def setUp(self):
         self.client = Client()
-        self.client.login(username=self.user.username, password="password123")
+        self.client.force_login(self.user)
         self.url = reverse("viewer:change-profile")
 
-    def test_saves_email_and_notifications(self):
-        response = self.client.post(self.url, {"email": "me@example.com", "notify_new_submissions": "on"})
+    def test_saves_email(self):
+        response = self.client.post(self.url, {"email": "me@example.com"})
         self.assertRedirects(response, self.url, fetch_redirect_response=False)
         self.user.refresh_from_db()
-        profile = Profile.objects.get(user=self.user)
         self.assertEqual(self.user.email, "me@example.com")
-        self.assertTrue(profile.notify_new_submissions)
+        self.assertTrue(Profile.objects.filter(user=self.user).exists())
 
     def test_links_to_the_notification_channels(self):
         response = self.client.get(self.url)

@@ -19,12 +19,22 @@ from django.utils import timezone
 
 from viewer.models import Archive, DownloadEvent, NotificationChannel, NotificationDelivery
 from viewer.notifications.channels import DeliveryError, get_channel, user_can_use_kind
-from viewer.notifications.events import TEST, WANTED_GALLERY_FOUND, user_can_receive
+from viewer.notifications.events import (
+    FILE_CHECK_ISSUES,
+    PROVIDER_BANNED,
+    SCHEDULER_ERROR,
+    SUBMISSION_NEW,
+    TASK_FAILED,
+    TEST,
+    WANTED_GALLERY_FOUND,
+    user_can_receive,
+)
 from viewer.notifications.payloads import MessageUnavailable, build_message
 
 if typing.TYPE_CHECKING:
     from core.base.setup import Settings
-    from viewer.models import Gallery, WantedGallery
+    from viewer.models import ArchiveFileCheck, Gallery, WantedGallery
+    from workers.models import TaskQueue
 
 logger = logging.getLogger(__name__)
 
@@ -54,20 +64,87 @@ def receiving_channels(event_type: str) -> list[NotificationChannel]:
     ]
 
 
+def _sequence(dedup_key: str, prefix: str) -> int:
+    try:
+        return int(dedup_key[len(prefix) :])
+    except ValueError:
+        return 0
+
+
+def queue_throttled(
+    channel: NotificationChannel,
+    event_type: str,
+    group_key: str,
+    context: dict[str, typing.Any],
+    cooldown: datetime.timedelta,
+) -> NotificationDelivery | None:
+    """Queue an event that can happen in bursts: the channel gets at most one notification per ``cooldown`` about it.
+
+    The deliveries of the group are keyed ``<group_key>#<n>``. While the latest one isn't sent, new occurrences are
+    merged into it. Once it's sent, the next one waits for the end of the cooldown, collecting what happens until then.
+    """
+    prefix = group_key + "#"
+    for _ in range(3):
+        now = timezone.now()
+        with transaction.atomic():
+            # Locked, so the dispatcher can't start sending it while the occurrence is merged in.
+            latest = (
+                NotificationDelivery.objects.select_for_update()
+                .filter(channel=channel, dedup_key__startswith=prefix)
+                .order_by("-pk")
+                .first()
+            )
+            if latest is not None and latest.status in (
+                NotificationDelivery.Status.WAITING,
+                NotificationDelivery.Status.PENDING,
+            ):
+                if latest.merge_context(context):
+                    latest.save(update_fields=["context"])
+                return latest
+        sequence = 1
+        next_attempt_at = now
+        if latest is not None:
+            sequence = _sequence(latest.dedup_key, prefix) + 1
+            if latest.status != NotificationDelivery.Status.CANCELLED:
+                last_sent = latest.sent_at or latest.locked_at or latest.create_date
+                next_attempt_at = max(now, last_sent + cooldown)
+        try:
+            with transaction.atomic():
+                return NotificationDelivery.objects.create(
+                    channel=channel,
+                    event_type=event_type,
+                    dedup_key="{}{}".format(prefix, sequence),
+                    status=NotificationDelivery.Status.PENDING,
+                    context=context,
+                    next_attempt_at=next_attempt_at,
+                )
+        except IntegrityError:
+            # Queued by another process at the same time: merge into that one.
+            continue
+    return None
+
+
 def queue_event(
     event_type: str,
     dedup_key: str,
     context: dict[str, typing.Any],
     archive: Archive | None = None,
     channels: typing.Iterable[NotificationChannel] | None = None,
+    cooldown: datetime.timedelta | None = None,
 ) -> list[NotificationDelivery]:
     """Queue the event for every channel receiving it (or the given ones). With an archive, it waits for its download.
 
     An event already queued for a channel (same ``dedup_key``) isn't queued again: if it wasn't sent yet, the new
     context is merged into it (e.g. one more wanted gallery matched the same archive).
+
+    With a ``cooldown``, ``dedup_key`` names a group of events (e.g. the failures of a task type) of which a channel
+    gets at most one notification per cooldown, see ``queue_throttled``.
     """
     if channels is None:
         channels = receiving_channels(event_type)
+    if cooldown is not None and archive is None:
+        throttled = [queue_throttled(channel, event_type, dedup_key, context, cooldown) for channel in channels]
+        return [delivery for delivery in throttled if delivery is not None]
     status = NotificationDelivery.Status.WAITING if archive is not None else NotificationDelivery.Status.PENDING
     deliveries = []
     for channel in channels:
@@ -110,6 +187,101 @@ def queue_wanted_gallery_found(
         "wanted_gallery_ids": wanted_ids,
     }
     return queue_event(WANTED_GALLERY_FOUND, dedup_key, context, archive=archive)
+
+
+def operational_cooldown(crawler_settings: "Settings") -> datetime.timedelta:
+    return datetime.timedelta(minutes=max(float(crawler_settings.notifications.operational_cooldown_minutes), 0.0))
+
+
+def queue_operational(
+    event_type: str, group_key: str, context: dict[str, typing.Any], crawler_settings: "Settings"
+) -> list[NotificationDelivery]:
+    """Queue an operational event, at most once per cooldown per channel (see ``queue_throttled``)."""
+    if not notifications_enabled(crawler_settings):
+        return []
+    return queue_event(event_type, group_key, context, cooldown=operational_cooldown(crawler_settings))
+
+
+def _now_iso() -> str:
+    return timezone.now().isoformat()
+
+
+def queue_task_failed(task: "TaskQueue", crawler_settings: "Settings") -> list[NotificationDelivery]:
+    """A worker task failed. Failures of the same task type are sent together, at most once per cooldown."""
+    error = task.error_message or ""
+    if not error.strip() and task.traceback:
+        # An exception without a message: its traceback's last line names it.
+        error = [line for line in task.traceback.strip().splitlines() if line.strip()][-1]
+    context = {
+        "task_type": task.task_type,
+        "failed_count": 1,
+        "tasks": [
+            {
+                "id": task.pk,
+                "error": error[:500],
+                "reason": (task.reason or "")[:200],
+                "at": _now_iso(),
+            }
+        ],
+    }
+    return queue_operational(TASK_FAILED, "{}:{}".format(TASK_FAILED, task.task_type), context, crawler_settings)
+
+
+def queue_provider_banned(
+    provider: str, seconds: float, url: str, crawler_settings: "Settings"
+) -> list[NotificationDelivery]:
+    """A provider banned the server. Repeated bans of the same provider are sent together, once per cooldown."""
+    context = {
+        "provider": provider,
+        "ban_count": 1,
+        "bans": [{"at": _now_iso(), "seconds": round(float(seconds)), "url": (url or "")[:500]}],
+    }
+    return queue_operational(PROVIDER_BANNED, "{}:{}".format(PROVIDER_BANNED, provider), context, crawler_settings)
+
+
+def queue_scheduler_error(name: str, error: str, crawler_settings: "Settings") -> list[NotificationDelivery]:
+    """A scheduler run failed. Errors of the same scheduler are sent together, once per cooldown."""
+    context = {
+        "scheduler": name,
+        "error_count": 1,
+        "errors": [{"at": _now_iso(), "error": (error or "")[:1000]}],
+    }
+    return queue_operational(SCHEDULER_ERROR, "{}:{}".format(SCHEDULER_ERROR, name), context, crawler_settings)
+
+
+def queue_file_check_issues(check: "ArchiveFileCheck", crawler_settings: "Settings") -> list[NotificationDelivery]:
+    """An archive file check finished with issues. One notification per check: each check is started on purpose."""
+    if not notifications_enabled(crawler_settings) or not check.issue_count:
+        return []
+    return queue_event(FILE_CHECK_ISSUES, "{}:{}".format(FILE_CHECK_ISSUES, check.pk), {"check_id": check.pk})
+
+
+def queue_submission(
+    submit_group: str,
+    reason: str,
+    submitted_by: str,
+    urls: list[dict[str, str]],
+    extra: list[str],
+    crawler_settings: "Settings",
+) -> list[NotificationDelivery]:
+    """Galleries were submitted. Submissions are sent together, at most once per cooldown."""
+    context = {
+        "submission_count": 1,
+        "submissions": [
+            {
+                "group": str(submit_group),
+                "at": _now_iso(),
+                "reason": (reason or "")[:500],
+                "user": submitted_by or "",
+                "urls": [
+                    {key: str(url.get(key) or "")[:500] for key in ("url", "status", "link", "reason")}
+                    for url in urls[:100]
+                ],
+                "extra": [x[:500] for x in extra[:20]],
+            }
+        ],
+    }
+    return queue_operational(SUBMISSION_NEW, SUBMISSION_NEW, context, crawler_settings)
 
 
 def queue_test(channel: NotificationChannel) -> NotificationDelivery:

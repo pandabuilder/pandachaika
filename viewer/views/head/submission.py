@@ -11,10 +11,10 @@ from django.db.models import Prefetch, Q
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
-from django.utils.html import linebreaks, urlize
 
 from core.base.setup import Settings
-from viewer.models import Archive, Gallery, GallerySubmitEntry, users_with_perm
+from viewer.models import Archive, Gallery, GallerySubmitEntry
+from viewer.signals import galleries_submitted
 from viewer.views.head.auth import render_error
 from workers import client
 
@@ -125,12 +125,6 @@ def inspect_submitted_urls(
     - Never exposes non-public galleries, non-public archives, deleted/denied status,
       private archive existence, or internal ``dl_type`` / ``failed`` details.
     """
-    parsers = [
-        parser
-        for parser in crawler_settings.provider_context.get_parsers(crawler_settings)
-        if parser.id_from_url_implemented()
-    ]
-
     parsed_entries: list[dict[str, Any]] = []
     seen_exact: set[str] = set()
     seen_provider_gid: dict[tuple[str, str], str] = {}
@@ -164,15 +158,8 @@ def inspect_submitted_urls(
             continue
         seen_exact.add(line)
 
-        matched_provider = ""
-        matched_gid = ""
-        for parser in parsers:
-            if parser.filter_accepted_urls([line]):
-                gid = parser.id_from_url(line)
-                if gid:
-                    matched_provider = parser.name
-                    matched_gid = gid
-                    break
+        matched = crawler_settings.provider_context.match_first_gallery_url(line, crawler_settings)
+        matched_gid, matched_provider = matched if matched else ("", "")
 
         if not matched_provider:
             kind = "unsupported" if _URL_SCHEME_RE.match(line) else "note"
@@ -548,12 +535,6 @@ def url_submit(request: HttpRequest) -> HttpResponse:
 
         reason = p.get("reason", "").strip()
 
-        parsers = [
-            parser
-            for parser in crawler_settings.provider_context.get_parsers(crawler_settings)
-            if parser.id_from_url_implemented()
-        ]
-
         # Match lines to (url, provider, gid), preserving order and deduplicating (provider, gid).
         matched_urls: list[tuple[str, str, str]] = []
         seen_provider_gid: set[tuple[str, str]] = set()
@@ -561,17 +542,15 @@ def url_submit(request: HttpRequest) -> HttpResponse:
         lookup_by_provider: dict[str, set[str]] = defaultdict(set)
 
         for line in cleaned_lines:
-            for parser in parsers:
-                if parser.filter_accepted_urls([line]):
-                    gid = parser.id_from_url(line)
-                    if gid:
-                        matched_line_set.add(line)
-                        key = (parser.name, gid)
-                        if key not in seen_provider_gid:
-                            seen_provider_gid.add(key)
-                            matched_urls.append((line, parser.name, gid))
-                            lookup_by_provider[parser.name].add(gid)
-                        break
+            matched = crawler_settings.provider_context.match_first_gallery_url(line, crawler_settings)
+            if matched:
+                gid, provider_name = matched
+                matched_line_set.add(line)
+                key = (provider_name, gid)
+                if key not in seen_provider_gid:
+                    seen_provider_gid.add(key)
+                    matched_urls.append((line, provider_name, gid))
+                    lookup_by_provider[provider_name].add(gid)
 
         extra_text = [line for line in cleaned_lines if line not in matched_line_set]
 
@@ -592,8 +571,8 @@ def url_submit(request: HttpRequest) -> HttpResponse:
             )
         }
 
-        url_messages: list[str] = []
-        admin_messages: list[str] = []
+        # What happened to each URL, for the staff notification and the log.
+        url_messages: list[dict[str, str]] = []
         urls_to_submit: list[tuple[str, Gallery | None, str, str]] = []
         already_available_feedback: list[dict[str, Any]] = []
         submitted_feedback: list[dict[str, Any]] = []
@@ -637,7 +616,7 @@ def url_submit(request: HttpRequest) -> HttpResponse:
             urls_to_submit.append((url_filtered, gallery, provider_name, gid))
 
             if not gallery:
-                url_messages.append("{}: New URL, will be added to the submit queue".format(url_filtered))
+                url_messages.append({"url": url_filtered, "status": "new"})
                 if user_is_authenticated:
                     messages.success(
                         request,
@@ -655,9 +634,12 @@ def url_submit(request: HttpRequest) -> HttpResponse:
             if gallery.is_submitted():
                 if gallery.public:
                     url_messages.append(
-                        "{}: Already in submit queue but no Archive found, link: {}, reason: {}".format(
-                            url_filtered, request.build_absolute_uri(gallery.get_absolute_url()), gallery.reason
-                        )
+                        {
+                            "url": url_filtered,
+                            "status": "in_queue_no_archive",
+                            "link": request.build_absolute_uri(gallery.get_absolute_url()),
+                            "reason": gallery.reason or "",
+                        }
                     )
                     if user_is_authenticated:
                         messages.info(
@@ -668,9 +650,12 @@ def url_submit(request: HttpRequest) -> HttpResponse:
                         )
                 else:
                     url_messages.append(
-                        "{}: Already in submit queue, link: {}, reason: {}".format(
-                            url_filtered, request.build_absolute_uri(gallery.get_absolute_url()), gallery.reason
-                        )
+                        {
+                            "url": url_filtered,
+                            "status": "in_queue",
+                            "link": request.build_absolute_uri(gallery.get_absolute_url()),
+                            "reason": gallery.reason or "",
+                        }
                     )
                     if user_is_authenticated:
                         messages.info(
@@ -679,25 +664,31 @@ def url_submit(request: HttpRequest) -> HttpResponse:
                         )
             elif gallery.is_deleted():
                 url_messages.append(
-                    "{}: Was marked as deleted: {}".format(
-                        url_filtered, request.build_absolute_uri(gallery.get_absolute_url())
-                    )
+                    {
+                        "url": url_filtered,
+                        "status": "deleted",
+                        "link": request.build_absolute_uri(gallery.get_absolute_url()),
+                    }
                 )
                 if user_is_authenticated:
                     messages.info(request, "URL {} was deleted from the backup.".format(url_filtered))
             elif gallery.is_denied():
                 url_messages.append(
-                    "{}: Was submitted but denied: {}".format(
-                        url_filtered, request.build_absolute_uri(gallery.get_absolute_url())
-                    )
+                    {
+                        "url": url_filtered,
+                        "status": "denied",
+                        "link": request.build_absolute_uri(gallery.get_absolute_url()),
+                    }
                 )
                 if user_is_authenticated:
                     messages.info(request, "URL {} was submitted but denied.".format(url_filtered))
             elif gallery.public:
                 url_messages.append(
-                    "{}: Already present, is public: {}".format(
-                        url_filtered, request.build_absolute_uri(gallery.get_absolute_url())
-                    )
+                    {
+                        "url": url_filtered,
+                        "status": "present_public",
+                        "link": request.build_absolute_uri(gallery.get_absolute_url()),
+                    }
                 )
                 if user_is_authenticated:
                     messages.info(
@@ -708,9 +699,11 @@ def url_submit(request: HttpRequest) -> HttpResponse:
                     )
             else:
                 url_messages.append(
-                    "{}: Already present, is not public: {}".format(
-                        url_filtered, request.build_absolute_uri(gallery.get_absolute_url())
-                    )
+                    {
+                        "url": url_filtered,
+                        "status": "present_private",
+                        "link": request.build_absolute_uri(gallery.get_absolute_url()),
+                    }
                 )
                 if user_is_authenticated:
                     messages.info(
@@ -785,56 +778,25 @@ def url_submit(request: HttpRequest) -> HttpResponse:
                 reason=reason,
             )
 
-            if reason:
-                admin_subject = "New submission, reason: {}".format(reason)
-            else:
-                admin_subject = "New submission, no reason given"
-
-            if url_messages:
-                admin_messages.append("URL details:\n{}".format("\n".join(url_messages)))
-
-            if extra_text:
-                admin_messages.append("Extra non-URL text:\n{}".format("\n".join(extra_text)))
-
-            admin_messages.append(
-                "\nYou can check the current submit queue in: {}".format(
-                    request.build_absolute_uri(reverse("viewer:submit-queue"))
-                )
+            # Staff users are notified through their notification channels (event "submission.new").
+            galleries_submitted.send(
+                sender=GallerySubmitEntry,
+                submit_group=str(uuid_group),
+                reason=reason,
+                submitted_by=request.user.get_username() if user_is_authenticated else "",
+                urls=url_messages,
+                extra=extra_text,
             )
 
-            users_to_mail = users_with_perm(
-                "viewer",
-                "approve_gallery",
-                Q(email__isnull=False) | ~Q(email__exact=""),
-                profile__notify_new_submissions=True,
+            logger.info(
+                "New submission, reason: %s\n%s%s",
+                reason or "none given",
+                "\n".join(
+                    "{}: {}{}".format(x["url"], x["status"], " ({})".format(x["link"]) if x.get("link") else "")
+                    for x in url_messages
+                ),
+                "\nExtra non-URL text:\n{}".format("\n".join(extra_text)) if extra_text else "",
             )
-
-            mails = [m for m in users_to_mail.values_list("email", flat=True) if m]
-
-            if mails:
-                logger.info("New submission: queueing notification emails for %d enabled user(s).", len(mails))
-                body_text = "\n".join(admin_messages)
-                body_html = urlize(linebreaks(body_text))
-                email_messages = [
-                    [
-                        admin_subject,
-                        body_text,
-                        body_html,
-                        crawler_settings.mail_logging.from_,
-                        [mail],
-                    ]
-                    for mail in mails
-                ]
-                client.enqueue(
-                    args=[],
-                    task_type="send_email_worker",
-                    override_options={"messages": email_messages, "fail_silently": True},
-                    user=request.user if request.user.is_authenticated else None,
-                    reason=reason[:500] if reason else "",
-                    deduplicate=False,
-                )
-
-            logger.info("{}\n{}".format(admin_subject, "\n".join(admin_messages)))
 
         if already_available_feedback or submitted_feedback:
             request.session[SUBMIT_FEEDBACK_SESSION_KEY] = {

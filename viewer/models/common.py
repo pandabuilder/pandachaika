@@ -59,6 +59,16 @@ class ItemProperties(models.Model):
 
     class Meta:
         unique_together = ("content_type", "object_id", "name")
+        indexes = [
+            # Lookups of a hash value (pHash matching, reverse image search, similarity marks). Partial on the
+            # "hash-compare" rows because other tags (manga-extractor JSON) store values past the btree row size
+            # limit, so an index over every row's value can't be built.
+            models.Index(
+                fields=["value", "content_type"],
+                name="itemprop_hash_value_idx",
+                condition=models.Q(tag="hash-compare"),
+            ),
+        ]
 
     content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
     object_id = models.PositiveIntegerField()

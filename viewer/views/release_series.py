@@ -68,7 +68,8 @@ def release_series_list(request: HttpRequest) -> HttpResponse:
         return _export_series(all_series)
 
     today = timezone.localdate()
-    results = [rs.check_series(series, today=today) for series in all_series if series.active]
+    active_series = [series for series in all_series if series.active]
+    results = rs.check_all_series(active_series, today=today)
     inactive = [series for series in all_series if not series.active]
 
     if _wants_json(request):

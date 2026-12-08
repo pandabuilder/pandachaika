@@ -3,97 +3,12 @@
 {% block sidebar %}{% endblock %}
 
 {% block extra_head %}
+{% load static compress %}
+{% compress css %}
+  <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+{% endcompress %}
 <style>
-  :root {
-    --pg-bg-darkest: #001122;
-    --pg-bg-card: #001a4c;
-    --pg-bg-card-header: #002855;
-    --pg-border: #17428b;
-    --pg-border-subtle: #123066;
-    --pg-text-primary: #e6edf3;
-    --pg-text-secondary: #8ba4be;
-    --pg-accent-blue: #36b0f9;
-    --pg-accent-green: #28a745;
-  }
-
-  .dm-card {
-    border-radius: 8px;
-    border: 1px solid var(--pg-border);
-    background: var(--pg-bg-card);
-    color: var(--pg-text-primary);
-    box-shadow: 0 4px 12px rgba(0, 17, 34, 0.4);
-    margin-bottom: 1.5rem;
-  }
-  .dm-card .card-header {
-    background: var(--pg-bg-card-header);
-    border-bottom: 1px solid var(--pg-border);
-    font-weight: 600;
-  }
-  .dm-val {
-    font-size: 1.75rem;
-    font-weight: 700;
-    line-height: 1.1;
-  }
-  .dm-lbl {
-    font-size: 0.82rem;
-    font-weight: 600;
-    color: var(--pg-text-secondary);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-  }
-  .table-dm {
-    --bs-table-color: var(--pg-text-primary);
-    --bs-table-bg: var(--pg-bg-card);
-    --bs-table-hover-color: var(--pg-text-primary);
-    --bs-table-hover-bg: #0c3268;
-    color: var(--pg-text-primary);
-    border-color: var(--pg-border-subtle);
-  }
-  .table-dm th {
-    background: var(--pg-bg-card-header);
-    color: var(--pg-text-secondary);
-    font-weight: 600;
-    font-size: 0.85rem;
-    text-transform: uppercase;
-    border-color: var(--pg-border);
-  }
-  .table-dm td {
-    background: var(--pg-bg-card);
-    color: var(--pg-text-primary);
-    border-color: var(--pg-border-subtle);
-    vertical-align: middle;
-  }
-  .table-dm.table-hover > tbody > tr:hover > * {
-    --bs-table-hover-color: var(--pg-text-primary);
-    --bs-table-hover-bg: #0c3268;
-    background-color: #0c3268 !important;
-    color: var(--pg-text-primary) !important;
-  }
-  .table-dm.table-hover > tbody > tr:hover strong,
-  .table-dm.table-hover > tbody > tr:hover span:not(.badge),
-  .table-dm.table-hover > tbody > tr:hover div {
-    color: inherit;
-  }
-  .table-dm.table-hover > tbody > tr:hover .text-muted {
-    color: var(--pg-text-secondary) !important;
-  }
-  .table-dm.table-hover > tbody > tr:hover .text-info {
-    color: var(--pg-accent-blue) !important;
-  }
-  .table-dm.table-hover > tbody > tr:hover .text-success {
-    color: #4cd964 !important;
-  }
-  .table-dm.table-hover > tbody > tr:hover code {
-    background-color: #001a4c;
-    color: #90caf9;
-  }
-  .table-dm code {
-    color: #90caf9;
-    background-color: #001122;
-    padding: 2px 6px;
-    border-radius: 4px;
-    border: 1px solid var(--pg-border-subtle);
-  }
+  .dm-val { font-size: 1.75rem; }
   .badge-prunable {
     font-size: 0.9rem;
     padding: 0.35em 0.65em;

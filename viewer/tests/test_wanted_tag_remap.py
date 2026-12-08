@@ -118,8 +118,7 @@ class RemapViewTests(TestCase):
         cls.paused.unwanted_tags.add(cls.old)
 
     def setUp(self):
-        self.client = Client()
-        self.client.login(username="staff", password="pw")
+        self.client.force_login(self.staff)
         self.url = reverse("viewer:wanted-galleries")
 
     def post(self, query, **data):
@@ -172,7 +171,7 @@ class RemapViewTests(TestCase):
 
     def test_non_staff_cannot_remap_or_list(self):
         client = Client()
-        client.login(username="plain", password="pw")
+        client.force_login(self.user)
         client.post(
             self.url, {"tag-mappings": "forbidden_content -> other:x", "remap-unwanted": "1", "remap_tags": "1"}
         )

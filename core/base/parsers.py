@@ -14,8 +14,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 
 from django.db import close_old_connections
-from django.db.models import QuerySet, Q, Value, CharField, F
-from django.db.models.functions import Concat, Replace
+from django.db.models import QuerySet, F
 
 from core.base import setup_utilities
 from core.base.cancellation import TaskCancelledError, ping_activity
@@ -24,6 +23,7 @@ from core.base.utilities import chunks, provider_web_request
 from core.base.types import GalleryData, ProviderSettings
 from viewer.signals import wanted_gallery_found
 from viewer.models import Gallery, WantedGallery, FoundGallery, MonitoredLinkRun
+from viewer.services.wanted_matching import GalleryMatchFields, GalleryTags, WantedMatchingService
 
 if typing.TYPE_CHECKING:
     import requests
@@ -183,10 +183,25 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
         return None
 
     def fetch_multiple_gallery_data(self, url_list: list[str]) -> list[GalleryData] | None:
-        return None
+        if type(self).fetch_gallery_data is BaseParser.fetch_gallery_data:
+            return None
+        response: list[GalleryData] = []
+        for i, element in enumerate(url_list):
+            logger.info("Calling API (%s). Gallery: %d, total galleries: %d", self.name, i + 1, len(url_list))
+            values = self.fetch_gallery_data(element)
+            if values:
+                response.append(values)
+            else:
+                logger.error("Failed fetching: %s, gallery might not exist", element)
+        return response
+
+    @classmethod
+    def accepts_url(cls, url: str, settings: "Settings | None" = None) -> bool:
+        """Stateless check for whether ``url`` belongs to this parser."""
+        return any(word in url for word in cls.accepted_urls)
 
     def filter_accepted_urls(self, urls: Iterable[str]) -> list[str]:
-        return [x for x in urls if any(word in x for word in self.accepted_urls)]
+        return [x for x in urls if self.accepts_url(x, self.settings)]
 
     def links_from_search_page(self, url: str) -> list[str]:
         """Gallery links on the first page of a search URL, without recording or crawling them.
@@ -206,7 +221,8 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
 
     def supports_gallery_update(self) -> bool:
         return (
-            type(self).fetch_multiple_gallery_data is not BaseParser.fetch_multiple_gallery_data
+            type(self).fetch_gallery_data is not BaseParser.fetch_gallery_data
+            or type(self).fetch_multiple_gallery_data is not BaseParser.fetch_multiple_gallery_data
             or type(self).fetch_gallery_data_for_update is not BaseParser.fetch_gallery_data_for_update
         )
 
@@ -319,105 +335,15 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
         gallery_wanted_lists: dict[str, list["WantedGallery"]],
     ) -> None:
 
-        if gallery.title or gallery.title_jpn:
-            q_objects = Q()
-            q_objects_unwanted = Q()
-            q_objects_regexp = Q()
-            q_objects_regexp_icase = Q()
-            q_objects_unwanted_regexp = Q()
-            q_objects_unwanted_regexp_icase = Q()
-            if gallery.title:
-                wanted_filters = wanted_filters.annotate(g_title=Value(gallery.title, output_field=CharField()))
-
-                q_objects.add(
-                    Q(g_title__ss=Concat(Value("%"), Replace(F("search_title"), Value(" "), Value("%")), Value("%"))),
-                    Q.OR,
-                )
-                q_objects_unwanted.add(
-                    ~Q(
-                        g_title__ss=Concat(Value("%"), Replace(F("unwanted_title"), Value(" "), Value("%")), Value("%"))
-                    ),
-                    Q.AND,
-                )
-
-                q_objects_regexp.add(Q(g_title__regex=F("search_title")), Q.OR)
-                q_objects_regexp_icase.add(Q(g_title__iregex=F("search_title")), Q.OR)
-                q_objects_unwanted_regexp.add(~Q(g_title__regex=F("unwanted_title")), Q.AND)
-                q_objects_unwanted_regexp_icase.add(~Q(g_title__iregex=F("unwanted_title")), Q.AND)
-
-            if gallery.title_jpn:
-                wanted_filters = wanted_filters.annotate(g_title_jpn=Value(gallery.title_jpn, output_field=CharField()))
-                q_objects.add(
-                    Q(
-                        g_title_jpn__ss=Concat(
-                            Value("%"), Replace(F("search_title"), Value(" "), Value("%")), Value("%")
-                        )
-                    ),
-                    Q.OR,
-                )
-                q_objects_unwanted.add(
-                    ~Q(
-                        g_title_jpn__ss=Concat(
-                            Value("%"), Replace(F("unwanted_title"), Value(" "), Value("%")), Value("%")
-                        )
-                    ),
-                    Q.AND,
-                )
-
-                q_objects_regexp.add(Q(g_title_jpn__regex=F("search_title")), Q.OR)
-                q_objects_regexp_icase.add(Q(g_title_jpn__iregex=F("search_title")), Q.OR)
-                q_objects_unwanted_regexp.add(~Q(g_title_jpn__regex=F("unwanted_title")), Q.AND)
-                q_objects_unwanted_regexp_icase.add(~Q(g_title_jpn__iregex=F("unwanted_title")), Q.AND)
-
-            filtered_wanted: QuerySet[WantedGallery] = wanted_filters.filter(
-                Q(search_title__isnull=True)
-                | Q(search_title="")
-                | Q(Q(regexp_search_title=False), q_objects)
-                | Q(Q(regexp_search_title=True, regexp_search_title_icase=False), q_objects_regexp)
-                | Q(Q(regexp_search_title=True, regexp_search_title_icase=True), q_objects_regexp_icase)
-            ).filter(
-                Q(unwanted_title__isnull=True)
-                | Q(unwanted_title="")
-                | Q(Q(regexp_unwanted_title=False), q_objects_unwanted)
-                | Q(Q(regexp_unwanted_title=True, regexp_unwanted_title_icase=False), q_objects_unwanted_regexp)
-                | Q(Q(regexp_unwanted_title=True, regexp_unwanted_title_icase=True), q_objects_unwanted_regexp_icase)
-            )
-
-        else:
-            filtered_wanted = wanted_filters.filter(Q(search_title__isnull=True) | Q(search_title="")).filter(
-                Q(unwanted_title__isnull=True) | Q(unwanted_title="")
-            )
-
-        if gallery.category:
-            filtered_wanted = filtered_wanted.filter(
-                Q(category__isnull=True) | Q(category="") | Q(category__iexact=gallery.category)
-            )
-            filtered_wanted = filtered_wanted.filter(Q(categories=None) | Q(categories__name=gallery.category))
-
-        if gallery.filecount:
-            filtered_wanted = filtered_wanted.filter(
-                Q(wanted_page_count_upper=0) | Q(wanted_page_count_upper__gte=gallery.filecount)
-            )
-            filtered_wanted = filtered_wanted.filter(
-                Q(wanted_page_count_lower=0) | Q(wanted_page_count_lower__lte=gallery.filecount)
-            )
-
-        filtered_wanted = filtered_wanted.filter(Q(wanted_providers=None) | Q(wanted_providers__slug=self.name))
-        filtered_wanted = filtered_wanted.filter(Q(unwanted_providers=None) | ~Q(unwanted_providers__slug=self.name))
-
-        if gallery.posted:
-            filtered_wanted = filtered_wanted.filter(
-                Q(wait_for_time__isnull=True) | Q(wait_for_time__lte=django_tz.now() - gallery.posted)
-            )
-
-        filtered_wanted = filtered_wanted.prefetch_related(
-            "wanted_tags",
-            "unwanted_tags",
+        filtered_wanted = WantedMatchingService.filter_wanted_for_gallery(
+            wanted_filters, GalleryMatchFields.from_gallery_data(gallery, provider=self.name)
         )
 
         already_founds = FoundGallery.objects.filter(
             wanted_gallery__in=filtered_wanted, gallery__gid=gallery.gid, gallery__provider=self.name
         ).select_related("gallery", "wanted_gallery")
+
+        gallery_tags = GalleryTags(gallery.tags)
 
         for wanted_filter in filtered_wanted:
             # Skip wanted_filter that's already found.
@@ -425,50 +351,9 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
             # Skip already found unless it's a submitted gallery.
             if already_found and not already_found[0].gallery.is_submitted():
                 continue
-            accepted = True
-            if bool(wanted_filter.wanted_tags.all()):
-                if not set(wanted_filter.wanted_tags_list()).issubset(set(gallery.tags)):
-                    accepted = False
-                # Review based on 'accept if none' scope.
-                if not accepted and wanted_filter.wanted_tags_accept_if_none_scope:
-                    missing_tags = set(wanted_filter.wanted_tags_list()).difference(set(gallery.tags))
-                    # If all the missing tags start with the parameter,
-                    # and no other tag is in gallery with this parameter, mark as accepted
-                    scope_formatted = wanted_filter.wanted_tags_accept_if_none_scope + ":"
-                    if all(x.startswith(scope_formatted) for x in missing_tags) and not any(
-                        x.startswith(scope_formatted) for x in gallery.tags
-                    ):
-                        accepted = True
-                # Do not accept galleries that have more than 1 tag in the same wanted tag scope.
-                if accepted & wanted_filter.wanted_tags_exclusive_scope:
-                    accepted_tags = set(wanted_filter.wanted_tags_list()).intersection(set(gallery.tags))
-                    gallery_tags_scopes = [x.split(":", maxsplit=1)[0] for x in gallery.tags if len(x) > 1]
-                    wanted_gallery_tags_scopes = [x.split(":", maxsplit=1)[0] for x in accepted_tags if len(x) > 1]
-                    scope_count: dict[str, int] = defaultdict(int)
-                    for scope_name in gallery_tags_scopes:
-                        if scope_name in wanted_gallery_tags_scopes:
-                            if wanted_filter.exclusive_scope_name:
-                                if wanted_filter.exclusive_scope_name == scope_name:
-                                    scope_count[scope_name] += 1
-                            else:
-                                scope_count[scope_name] += 1
-                    for scope, count in scope_count.items():
-                        if count > 1:
-                            accepted = False
-                    if not accepted:
-                        continue
 
-            if not accepted:
+            if not WantedMatchingService.accepts(wanted_filter, gallery_tags, gallery):
                 continue
-
-            if bool(wanted_filter.unwanted_tags.all()):
-                if any(item in gallery.tags for item in wanted_filter.unwanted_tags_list()):
-                    continue
-
-            if wanted_filter.match_expression:
-                expression_matched = wanted_filter.evaluate_match_expression(gallery)
-                if not expression_matched:
-                    continue
 
             gallery_wanted_lists[gallery.gid].append(wanted_filter)
 
@@ -796,6 +681,84 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
         )
         return recent_links
 
+    def extract_gallery_urls(self, urls: list[str]) -> set[str]:
+        """Filter and expand input URLs into unique gallery URLs for :meth:`crawl_urls`.
+
+        Subclasses that support feeds or index/container pages override this hook while reusing
+        the shared database check, metadata evaluation, wanted matching, and downloader dispatch.
+        """
+        unique_urls: set[str] = set()
+        for url in urls:
+            if not self.accepts_url(url, self.settings):
+                logger.warning("Invalid URL, skipping: %s", url)
+                continue
+            unique_urls.add(url)
+        return unique_urls
+
+    def evaluate_and_dispatch_galleries(
+        self,
+        galleries_data: Iterable[GalleryData | None],
+        gallery_wanted_lists: dict[str, list["WantedGallery"]],
+        *,
+        total_evaluated: int,
+        wanted_filters: QuerySet | None = None,
+        wanted_only: bool = False,
+    ) -> None:
+        """Apply ban checks and wanted filters to fetched ``GalleryData`` and dispatch to downloaders."""
+        gallery_data_list: list[GalleryData] = []
+        banned_count = 0
+        unmatched_wanted_count = 0
+        matched_wanted_count = 0
+        errors = 0
+
+        for internal_gallery_data in galleries_data:
+            if internal_gallery_data is None or not internal_gallery_data.link:
+                errors += 1
+                continue
+
+            banned_result, banned_reasons = self.general_utils.discard_by_gallery_data(
+                internal_gallery_data.tags, internal_gallery_data.uploader, gallery_data=internal_gallery_data
+            )
+
+            if banned_result:
+                banned_count += 1
+                if self.gallery_callback:
+                    self.gallery_callback(None, internal_gallery_data.link, "banned_data")
+
+                if not self.settings.silent_processing:
+                    logger.info(
+                        "Skipping gallery link %s, discarded reasons: %s",
+                        internal_gallery_data.link,
+                        banned_reasons,
+                    )
+                continue
+
+            if wanted_filters:
+                self.compare_gallery_with_wanted_filters(
+                    internal_gallery_data, internal_gallery_data.link, wanted_filters, gallery_wanted_lists
+                )
+                if wanted_only and not gallery_wanted_lists[internal_gallery_data.gid]:
+                    unmatched_wanted_count += 1
+                    continue
+
+            if len(gallery_wanted_lists.get(internal_gallery_data.gid, [])) > 0:
+                matched_wanted_count += 1
+
+            gallery_data_list.append(internal_gallery_data)
+
+        self.log_metadata_evaluation_summary(
+            total_evaluated=total_evaluated,
+            accepted=len(gallery_data_list),
+            matched_wanted=matched_wanted_count,
+            unmatched_wanted=unmatched_wanted_count,
+            banned=banned_count,
+            errors=errors,
+            wanted_filters=bool(wanted_filters),
+            wanted_only=wanted_only,
+        )
+
+        self.pass_gallery_data_to_downloaders(gallery_data_list, gallery_wanted_lists)
+
     def crawl_urls(
         self,
         urls: list[str],
@@ -803,7 +766,65 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
         wanted_only: bool = False,
         preselected_wanted_matches: dict[str, list["WantedGallery"]] | None = None,
     ) -> None:
-        pass
+        gallery_wanted_lists: dict[str, list["WantedGallery"]] = preselected_wanted_matches or defaultdict(list)
+
+        if not self.downloaders:
+            logger.warning("No downloaders enabled, returning.")
+            return
+
+        unique_urls = self.extract_gallery_urls(urls)
+
+        fetch_format_galleries: list[str] = []
+        is_bulk_unique = len(unique_urls) > 50 or self.settings.silent_processing
+        discarded_count = 0
+        for gallery in unique_urls:
+            gid = self.id_from_url(gallery)
+            if not gid:
+                continue
+
+            discard_approved, discard_message = self.discard_gallery_by_internal_checks(gallery_id=gid, link=gallery)
+
+            if discard_approved:
+                discarded_count += 1
+                if not is_bulk_unique and not self.settings.silent_processing:
+                    logger.info(discard_message)
+                continue
+
+            fetch_format_galleries.append(gallery)
+
+        self.log_database_check_summary(
+            total=len(unique_urls),
+            existing=discarded_count,
+            discarded=discarded_count,
+            to_update=0,
+        )
+
+        collector = getattr(self.settings, "crawl_batch_collector", None)
+        summary_log = (
+            logger.debug if (collector is not None and getattr(collector, "suppress_summary_logs", True)) else logger.info
+        )
+
+        if len(fetch_format_galleries) == 0:
+            summary_log("No galleries need downloading, returning.")
+            return
+
+        summary_log(
+            "Queued %d galleries to fetch metadata (out of %d total).",
+            len(fetch_format_galleries),
+            len(unique_urls),
+        )
+
+        galleries_data = self.fetch_multiple_gallery_data(fetch_format_galleries)
+        if not galleries_data:
+            return
+
+        self.evaluate_and_dispatch_galleries(
+            galleries_data,
+            gallery_wanted_lists,
+            total_evaluated=len(fetch_format_galleries),
+            wanted_filters=wanted_filters,
+            wanted_only=wanted_only,
+        )
 
     def post_gallery_processing(self, gallery_entry: "Gallery", gallery_data: "GalleryData"):
         pass

@@ -104,13 +104,15 @@ def make_gallery(gid: str, posted: datetime.datetime | None, provider: str = "pa
 
 
 class RunScheduleTests(TestCase):
-    def setUp(self):
-        self.now = timezone.now().replace(microsecond=0)
-        self.schedule = AutoUpdaterSchedule.objects.create(
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.now = timezone.now().replace(microsecond=0)
+        cls.schedule = AutoUpdaterSchedule.objects.create(
             provider="panda",
             rules=[{"from": "1d", "to": "2d", "every": "1d"}, {"from": "7d", "to": "7d"}],
             queue_every=H,
-            last_run_at=self.now - H,
+            last_run_at=cls.now - H,
         )
 
     def queued_links(self) -> list[str]:
@@ -320,8 +322,12 @@ class SchedulerTests(TestCase):
 
 
 class ViewTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff = User.objects.create_user("staff", password="pw", is_staff=True, is_superuser=True)
+
     def setUp(self):
-        self.staff = User.objects.create_user("staff", password="pw", is_staff=True, is_superuser=True)
         self.client.force_login(self.staff)
 
     def test_list_and_edit_pages(self):

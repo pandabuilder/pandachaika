@@ -3,34 +3,22 @@
 {% block sidebar %}{% endblock %}
 
 {% block extra_head %}
+{% load static compress %}
+{% compress css %}
+  <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+{% endcompress %}
 <style>
-  /* --- Dark Theme Palette (matching PandaGallery's Deep Navy #001122 / #001a4c) --- */
-  :root {
-    --pg-bg-darkest: #001122;
-    --pg-bg-card: #001a4c;
-    --pg-bg-card-header: #002855;
-    --pg-bg-row-odd: #002450;
-    --pg-bg-row-even: #001a4c;
-    --pg-bg-hover: #003366;
-    --pg-border: #17428b;
-    --pg-border-subtle: #123066;
-    --pg-text-primary: #e6edf3;
-    --pg-text-secondary: #8ba4be;
-    --pg-accent-blue: #36b0f9;
-    --pg-accent-green: #28a745;
-  }
-
   /* Metric KPI Cards */
   .metric-card {
     border-radius: 10px;
     border: 1px solid var(--pg-border);
     background: var(--pg-bg-card);
     color: var(--pg-text-primary);
-    box-shadow: 0 4px 12px rgba(0, 17, 34, 0.4);
+    box-shadow: var(--pg-shadow-card);
     transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
   }
   .metric-card:hover {
-    box-shadow: 0 6px 18px rgba(0, 17, 34, 0.6);
+    box-shadow: var(--pg-shadow-card-hover);
     border-color: var(--pg-accent-blue);
   }
   .metric-val {
@@ -48,7 +36,7 @@
 
   /* Topology Diagram */
   .topology-container {
-    background: linear-gradient(180deg, #00142c 0%, #001d40 100%);
+    background: var(--pg-bg-card);
     border: 1px solid var(--pg-border);
     border-radius: 12px;
     padding: 1.5rem;
@@ -66,33 +54,33 @@
     gap: 0.45rem;
   }
   .node-box {
-    background: #00234a;
+    background: var(--pg-bg-inset);
     border: 1px solid var(--pg-border);
     color: var(--pg-text-primary);
-    border-radius: 8px;
+    border-radius: var(--pg-radius-card);
     padding: 0.65rem 0.85rem;
     margin-bottom: 0.65rem;
-    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
+    box-shadow: var(--pg-shadow-card);
     font-size: 0.88rem;
     transition: all 0.2s ease;
   }
   .node-box.active {
-    background: #002d60;
+    background: var(--pg-bg-inset-hover);
     border-color: var(--pg-accent-blue);
-    box-shadow: 0 0 10px rgba(54, 176, 249, 0.35);
+    box-shadow: 0 0 10px var(--pg-focus-ring-strong);
   }
   .node-box.healthy {
     border-left: 4px solid var(--pg-accent-green);
   }
   .node-box.stale {
-    border-left: 4px solid #ffc107;
+    border-left: 4px solid var(--pg-semantic-warning);
   }
   .node-box.stopped {
-    border-left: 4px solid #6c757d;
+    border-left: 4px solid var(--pg-text-dim);
     opacity: 0.65;
   }
   .node-box.border-dashed {
-    background: #001b3a;
+    background: var(--pg-bg-darkest);
     border: 1px dashed var(--pg-border);
   }
 
@@ -109,10 +97,10 @@
     animation: pulse-green 1.8s infinite;
   }
   .pulse-dot.yellow {
-    background-color: #ffc107;
+    background-color: var(--pg-semantic-warning);
   }
   .pulse-dot.gray {
-    background-color: #6c757d;
+    background-color: var(--pg-text-dim);
   }
   @keyframes pulse-green {
     0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(40, 167, 69, 0.7); }
@@ -131,10 +119,10 @@
   .card-dark .card-header {
     background-color: var(--pg-bg-card-header);
     border-bottom: 1px solid var(--pg-border);
-    color: #ffffff;
+    color: var(--pg-text-primary);
   }
 
-  /* Tables styling in dark theme */
+  /* Tables styling */
   .table-dashboard {
     color: var(--pg-text-primary) !important;
     border-color: var(--pg-border) !important;
@@ -162,23 +150,23 @@
     text-transform: uppercase;
     letter-spacing: 0.5px;
     background-color: var(--pg-bg-card-header) !important;
-    color: #ffffff !important;
+    color: var(--pg-text-secondary) !important;
     border-bottom: 2px solid var(--pg-border) !important;
     border-color: var(--pg-border) !important;
   }
   .table-dashboard td {
-    border-color: var(--pg-border) !important;
+    border-color: var(--pg-border-subtle) !important;
     color: var(--pg-text-primary) !important;
   }
   .table-dashboard tbody tr:nth-of-type(odd) td {
-    background-color: var(--pg-bg-row-odd) !important;
+    background-color: var(--pg-bg-inset) !important;
   }
   .table-dashboard tbody tr:nth-of-type(even) td {
-    background-color: var(--pg-bg-row-even) !important;
+    background-color: var(--pg-bg-card) !important;
   }
   .table-dashboard tbody tr:hover td {
     background-color: var(--pg-bg-hover) !important;
-    color: #ffffff !important;
+    color: var(--pg-text-primary) !important;
   }
 
   /* Nav Tabs */
@@ -189,18 +177,18 @@
     color: var(--pg-text-secondary);
     background: transparent;
     border: 1px solid transparent;
-    border-top-left-radius: 8px;
-    border-top-right-radius: 8px;
+    border-top-left-radius: var(--pg-radius-card);
+    border-top-right-radius: var(--pg-radius-card);
     margin-right: 4px;
     transition: all 0.15s ease;
   }
   .nav-tabs .nav-link:hover {
-    color: #ffffff;
-    background-color: rgba(23, 66, 139, 0.35);
+    color: var(--pg-text-primary);
+    background-color: var(--pg-bg-hover);
     border-color: var(--pg-border);
   }
   .nav-tabs .nav-link.active {
-    color: #ffffff !important;
+    color: var(--pg-text-primary) !important;
     background-color: var(--pg-bg-card-header) !important;
     border-color: var(--pg-border) var(--pg-border) var(--pg-bg-card-header) !important;
     font-weight: 600;
@@ -209,16 +197,16 @@
   /* Inputs, Selects & Controls */
   .form-select-dark,
   .form-control-dark {
-    background-color: #002244 !important;
+    background-color: var(--pg-bg-darkest) !important;
     color: var(--pg-text-primary) !important;
     border: 1px solid var(--pg-border) !important;
   }
   .form-select-dark:focus,
   .form-control-dark:focus {
-    background-color: #002b55 !important;
-    color: #ffffff !important;
+    background-color: var(--pg-bg-input-focus) !important;
+    color: var(--pg-text-primary) !important;
     border-color: var(--pg-accent-blue) !important;
-    box-shadow: 0 0 0 0.25rem rgba(54, 176, 249, 0.25) !important;
+    box-shadow: 0 0 0 0.25rem var(--pg-focus-ring) !important;
   }
   .input-group-text-dark {
     background-color: var(--pg-bg-card-header) !important;
@@ -228,15 +216,15 @@
 
   /* Badges & Pills */
   .badge-task {
-    font-family: monospace;
+    font-family: var(--pg-font-mono);
     font-size: 0.85rem;
     padding: 0.3em 0.6em;
-    background-color: #002654 !important;
+    background-color: var(--pg-bg-inset) !important;
     color: var(--pg-accent-blue) !important;
     border: 1px solid var(--pg-border) !important;
   }
   .badge-dark-subtle {
-    background-color: #002855 !important;
+    background-color: var(--pg-bg-card-header) !important;
     color: var(--pg-text-primary) !important;
     border: 1px solid var(--pg-border) !important;
   }
@@ -246,39 +234,33 @@
     background-color: var(--pg-bg-card);
     color: var(--pg-text-primary);
     border: 1px solid var(--pg-border);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+    box-shadow: var(--pg-shadow-card);
   }
   .modal-dark .modal-header {
     background-color: var(--pg-bg-card-header);
     border-bottom: 1px solid var(--pg-border);
-    color: #ffffff;
+    color: var(--pg-text-primary);
   }
   .modal-dark .modal-footer {
-    background-color: #002044;
+    background-color: var(--pg-bg-inset);
     border-top: 1px solid var(--pg-border);
   }
   .traceback-pre {
-    background: #000c1a;
-    color: #e6edf3;
+    background: var(--pg-bg-code-dark);
+    color: var(--pg-text-primary);
     padding: 1rem;
-    border-radius: 6px;
+    border-radius: var(--pg-radius-panel);
     border: 1px solid var(--pg-border);
+    font-family: var(--pg-font-mono);
     font-size: 0.85rem;
     max-height: 450px;
     overflow-y: auto;
   }
-  .toast-container {
-    position: fixed;
-    bottom: 20px;
-    right: 20px;
-    z-index: 1080;
-  }
-
   /* Download type breakdown */
   .dl-type-card {
     background-color: var(--pg-bg-card);
     border: 1px solid var(--pg-border);
-    border-radius: 8px;
+    border-radius: var(--pg-radius-card);
     color: var(--pg-text-primary);
     cursor: pointer;
     padding: 0.55rem 0.75rem;
@@ -290,8 +272,8 @@
   }
   .dl-type-card.selected {
     border-color: var(--pg-accent-blue);
-    box-shadow: 0 0 10px rgba(54, 176, 249, 0.35);
-    background-color: #002d60;
+    box-shadow: 0 0 10px var(--pg-focus-ring-strong);
+    background-color: var(--pg-bg-inset-hover);
   }
   .dl-type-card .dl-type-count {
     font-size: 1.35rem;
@@ -311,10 +293,10 @@
 
   /* Split Crawler Batch Cards */
   .crawl-batch-card {
-    background-color: #002046;
+    background-color: var(--pg-bg-inset);
     border: 1px solid var(--pg-border);
     border-left-width: 4px;
-    border-radius: 8px;
+    border-radius: var(--pg-radius-card);
     margin-bottom: 0.75rem;
     overflow: hidden;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
@@ -324,10 +306,10 @@
   }
   .crawl-batch-card.status-processing {
     border-left-color: var(--pg-accent-blue);
-    box-shadow: 0 0 10px rgba(54, 176, 249, 0.18);
+    box-shadow: 0 0 10px var(--pg-focus-ring);
   }
   .crawl-batch-card.status-pending {
-    border-left-color: #ffc107;
+    border-left-color: var(--pg-semantic-warning);
   }
   .crawl-batch-card.status-completed {
     border-left-color: var(--pg-accent-green);
@@ -336,15 +318,15 @@
     border-left-color: #fd7e14;
   }
   .crawl-batch-card.status-failed {
-    border-left-color: #dc3545;
+    border-left-color: var(--pg-semantic-danger);
   }
   .crawl-batch-card.status-cancelled {
-    border-left-color: #6c757d;
+    border-left-color: var(--pg-text-dim);
     opacity: 0.85;
   }
   .crawl-batch-header {
     padding: 0.75rem 0.9rem;
-    background-color: #002450;
+    background-color: var(--pg-bg-card-header);
   }
   .crawl-batch-toggle-area {
     cursor: pointer;
@@ -364,7 +346,7 @@
   }
   .crawl-batch-progress {
     height: 9px;
-    background-color: #00142c;
+    background-color: var(--pg-bg-darkest);
     border: 1px solid var(--pg-border);
     border-radius: 5px;
     overflow: hidden;
@@ -374,32 +356,36 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.45rem;
-    background-color: #001633;
+    background-color: var(--pg-bg-darkest);
     border: 1px solid var(--pg-border-subtle);
-    border-radius: 6px;
+    border-radius: var(--pg-radius-panel);
     padding: 0.22rem 0.55rem;
     font-size: 0.78rem;
     color: var(--pg-text-primary);
   }
   .crawl-batch-body {
     border-top: 1px solid var(--pg-border);
-    background-color: #00193b;
+    background-color: var(--pg-bg-card);
     padding: 0.75rem 0.9rem;
   }
+  /* One-line TaskQueue.result summary of a finished task (workers/result_summary.py levels) */
+  .task-result-summary.task-result-ok { color: var(--pg-text-secondary); }
+  .task-result-summary.task-result-partial { color: var(--pg-semantic-warning); font-weight: 600; }
+  .task-result-summary.task-result-failed { color: var(--pg-semantic-danger); font-weight: 600; }
   .badge-batch-ref {
-    font-family: monospace;
+    font-family: var(--pg-font-mono);
     font-size: 0.72rem;
-    background-color: #002e63 !important;
-    color: #8fd3ff !important;
-    border: 1px solid #1e56a0 !important;
+    background-color: var(--pg-badge-info-bg) !important;
+    color: var(--pg-badge-info-color) !important;
+    border: 1px solid var(--pg-badge-info-border) !important;
   }
 
-  /* --- Legacy Tab Overrides (ensuring full visibility on dark backgrounds) --- */
+  /* --- Legacy Tab Overrides --- */
   #tab-legacy {
     color: var(--pg-text-primary) !important;
   }
   #tab-legacy h3 {
-    color: #ffffff !important;
+    color: var(--pg-text-primary) !important;
     font-size: 1.25rem;
     font-weight: 700;
     margin-top: 1.75rem;
@@ -408,13 +394,13 @@
     border-bottom: 1px solid var(--pg-border);
   }
   #tab-legacy .alert-info {
-    background-color: #002855;
-    border-color: var(--pg-border);
-    color: #b1d4e0;
+    background-color: var(--pg-badge-info-bg);
+    border-color: var(--pg-badge-info-border);
+    color: var(--pg-badge-info-color);
   }
   #tab-legacy .table {
     --bs-table-bg: var(--pg-bg-card);
-    --bs-table-striped-bg: #002244;
+    --bs-table-striped-bg: var(--pg-bg-inset);
     --bs-table-color: var(--pg-text-primary);
     --bs-table-border-color: var(--pg-border);
     border: 1px solid var(--pg-border);
@@ -422,38 +408,38 @@
   }
   #tab-legacy .table th {
     background-color: var(--pg-bg-card-header) !important;
-    color: #ffffff !important;
+    color: var(--pg-text-secondary) !important;
     border-bottom: 2px solid var(--pg-border) !important;
     border-color: var(--pg-border) !important;
   }
   #tab-legacy .table td {
-    border-color: var(--pg-border) !important;
+    border-color: var(--pg-border-subtle) !important;
     color: var(--pg-text-primary) !important;
   }
   #tab-legacy .table-striped > tbody > tr:nth-of-type(odd) > * {
-    background-color: var(--pg-bg-row-odd) !important;
+    background-color: var(--pg-bg-inset) !important;
     color: var(--pg-text-primary) !important;
   }
   #tab-legacy .table-striped > tbody > tr:nth-of-type(even) > * {
-    background-color: var(--pg-bg-row-even) !important;
+    background-color: var(--pg-bg-card) !important;
     color: var(--pg-text-primary) !important;
   }
   #tab-legacy .table-striped > tbody > tr:hover > * {
     background-color: var(--pg-bg-hover) !important;
-    color: #ffffff !important;
+    color: var(--pg-text-primary) !important;
   }
   #tab-legacy td.active {
-    background-color: #126638 !important;
-    color: #ffffff !important;
+    background-color: var(--pg-accent-green) !important;
+    color: var(--pg-text-on-active) !important;
     font-weight: 600;
   }
   #tab-legacy td.danger {
-    background-color: #842029 !important;
-    color: #ffffff !important;
+    background-color: var(--pg-semantic-danger-bg) !important;
+    color: var(--pg-text-on-active) !important;
     font-weight: 600;
   }
   #tab-legacy .list-group-item {
-    background-color: #002654 !important;
+    background-color: var(--pg-bg-inset) !important;
     color: var(--pg-text-primary) !important;
     border-color: var(--pg-border) !important;
   }
@@ -1266,7 +1252,9 @@
                   {% if t.batch_id %}<span class="badge badge-batch-ref ms-1" title="Split crawl batch {{ t.batch_id }}">Batch {{ t.batch_id }} ({{ t.batch_index }}/{{ t.batch_total }})</span>{% endif %}
                 </td>
                 <td>
-                  {% if t.status == 'completed' %}
+                  {% if t.status == 'completed' and t.result_level == 'failed' %}
+                    <span class="badge bg-warning text-dark" title="Completed, but nothing worked"><i class="fas fa-exclamation-triangle"></i> SOFT FAIL</span>
+                  {% elif t.status == 'completed' %}
                     <span class="badge bg-success"><i class="fas fa-check"></i> SUCCESS</span>
                   {% elif t.status == 'failed' %}
                     <span class="badge bg-danger"><i class="fas fa-times-circle"></i> FAILED</span>
@@ -1287,6 +1275,10 @@
                   {% if t.error_message %}
                     <div class="text-danger small fw-semibold text-truncate" style="max-width: 250px;" title="{{ t.error_message }}">
                       {{ t.error_message }}
+                    </div>
+                  {% elif t.result_summary %}
+                    <div class="small text-truncate task-result-summary task-result-{{ t.result_level }}" style="max-width: 250px;" title="{{ t.result_summary }}">
+                      {% if t.result_level != 'ok' %}<i class="fas fa-exclamation-triangle me-1" aria-hidden="true"></i>{% endif %}{{ t.result_summary }}
                     </div>
                   {% else %}
                     <span class="text-secondary small">OK</span>
@@ -1527,8 +1519,6 @@
   </div>
 </div>
 
-<!-- Toast notifications container -->
-<div class="toast-container" id="toast-container"></div>
 {{ dashboard|json_script:"initial-dashboard-data" }}
 {% endblock %}
 
@@ -1593,26 +1583,7 @@
   }
 
   function showToast(message, type = 'info') {
-    const container = document.getElementById('toast-container');
-    const toastEl = document.createElement('div');
-    toastEl.className = `toast align-items-center text-white bg-${type === 'error' ? 'danger' : type === 'success' ? 'success' : 'primary'} border-0`;
-    toastEl.setAttribute('role', 'alert');
-    toastEl.setAttribute('aria-live', 'assertive');
-    toastEl.setAttribute('aria-atomic', 'true');
-    toastEl.innerHTML = `
-      <div class="d-flex">
-        <div class="toast-body small">${message}</div>
-        <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
-      </div>
-    `;
-    container.appendChild(toastEl);
-    if (window.bootstrap && window.bootstrap.Toast) {
-      const bsToast = new bootstrap.Toast(toastEl, { delay: 4000 });
-      bsToast.show();
-      toastEl.addEventListener('hidden.bs.toast', () => toastEl.remove());
-    } else {
-      setTimeout(() => toastEl.remove(), 4000);
-    }
+    PG.toast(message, { type });
   }
 
   async function postAction(action, payload = {}) {
@@ -2669,7 +2640,9 @@
     let html = '';
     tasks.forEach(t => {
       let statusBadge = '';
-      if (t.status === 'completed') {
+      if (t.status === 'completed' && t.result_level === 'failed') {
+        statusBadge = '<span class="badge bg-warning text-dark" title="Completed, but nothing worked"><i class="fas fa-exclamation-triangle"></i> SOFT FAIL</span>';
+      } else if (t.status === 'completed') {
         statusBadge = '<span class="badge bg-success"><i class="fas fa-check"></i> SUCCESS</span>';
       } else if (t.status === 'failed') {
         statusBadge = '<span class="badge bg-danger"><i class="fas fa-times-circle"></i> FAILED</span>';
@@ -2680,9 +2653,14 @@
       }
 
       const argsPreview = (t.args || []).join(', ').substring(0, 60);
-      const errorSnippet = t.error_message
-        ? `<div class="text-danger small fw-semibold text-truncate" style="max-width: 250px;" title="${esc(t.error_message)}">${esc(t.error_message)}</div>`
-        : '<span class="text-secondary small">OK</span>';
+      let errorSnippet = '<span class="text-secondary small">OK</span>';
+      if (t.error_message) {
+        errorSnippet = `<div class="text-danger small fw-semibold text-truncate" style="max-width: 250px;" title="${esc(t.error_message)}">${esc(t.error_message)}</div>`;
+      } else if (t.result_summary) {
+        const level = esc(t.result_level || 'ok');
+        const icon = t.result_level && t.result_level !== 'ok' ? '<i class="fas fa-exclamation-triangle me-1" aria-hidden="true"></i>' : '';
+        errorSnippet = `<div class="small text-truncate task-result-summary task-result-${level}" style="max-width: 250px;" title="${esc(t.result_summary)}">${icon}${esc(t.result_summary)}</div>`;
+      }
 
       let traceBtn = '';
       if (t.has_traceback) {
@@ -2928,9 +2906,9 @@
     const btnPurgeTop = document.getElementById('btn-purge-workers-top');
     if (btnPurgeTop) {
       btnPurgeTop.addEventListener('click', () => {
-        if (confirm('Purge all stopped and inactive worker process records from database?')) {
-          postAction('purge_workers');
-        }
+        PG.confirm('Purge all stopped and inactive worker process records from database?').then((ok) => {
+          if (ok) postAction('purge_workers');
+        });
       });
     }
 
@@ -2938,9 +2916,9 @@
     const btnPurgeStopped = document.getElementById('btn-purge-stopped-workers');
     if (btnPurgeStopped) {
       btnPurgeStopped.addEventListener('click', () => {
-        if (confirm('Purge all stopped worker process records from database?')) {
-          postAction('purge_workers');
-        }
+        PG.confirm('Purge all stopped worker process records from database?').then((ok) => {
+          if (ok) postAction('purge_workers');
+        });
       });
     }
 
@@ -2948,9 +2926,9 @@
     const btnPurge7d = document.getElementById('btn-purge-workers-7d');
     if (btnPurge7d) {
       btnPurge7d.addEventListener('click', () => {
-        if (confirm('Purge inactive worker process records older than 7 days?')) {
-          postAction('purge_workers', { days: 7 });
-        }
+        PG.confirm('Purge inactive worker process records older than 7 days?').then((ok) => {
+          if (ok) postAction('purge_workers', { days: 7 });
+        });
       });
     }
 
@@ -2974,9 +2952,9 @@
     const btnPurge = document.getElementById('btn-purge-tasks');
     if (btnPurge) {
       btnPurge.addEventListener('click', () => {
-        if (confirm('Purge completed and cancelled tasks older than 7 days?')) {
-          postAction('purge_completed_tasks', { days: 7 });
-        }
+        PG.confirm('Purge completed and cancelled tasks older than 7 days?').then((ok) => {
+          if (ok) postAction('purge_completed_tasks', { days: 7 });
+        });
       });
     }
 
@@ -2984,9 +2962,9 @@
     const btnClearPending = document.getElementById('btn-clear-pending-tasks');
     if (btnClearPending) {
       btnClearPending.addEventListener('click', () => {
-        if (confirm('Clear all pending tasks from the queue? This will remove all queued tasks waiting to be processed.')) {
-          postAction('clear_pending_tasks');
-        }
+        PG.confirm('Clear all pending tasks from the queue? This will remove all queued tasks waiting to be processed.').then((ok) => {
+          if (ok) postAction('clear_pending_tasks');
+        });
       });
     }
 
@@ -3064,8 +3042,10 @@
       if (cancelBatchBtn) {
         const batchId = cancelBatchBtn.getAttribute('data-batch-id');
         const remaining = cancelBatchBtn.getAttribute('data-remaining') || 'remaining';
-        if (batchId && confirm(`Cancel ${remaining} remaining block(s) in crawl batch ${batchId}?`)) {
-          postAction('batch_cancel', { batch_id: batchId });
+        if (batchId) {
+          PG.confirm(`Cancel ${remaining} remaining block(s) in crawl batch ${batchId}?`).then((ok) => {
+            if (ok) postAction('batch_cancel', { batch_id: batchId });
+          });
         }
         return;
       }
@@ -3082,9 +3062,9 @@
       if (clearQueueTypeBtn) {
         const taskType = clearQueueTypeBtn.getAttribute('data-task-type');
         const label = clearQueueTypeBtn.getAttribute('data-label') || taskType;
-        if (confirm(`Clear all pending tasks for queue "${label}"?`)) {
-          postAction('clear_pending_tasks', { task_type: taskType });
-        }
+        PG.confirm(`Clear all pending tasks for queue "${label}"?`).then((ok) => {
+          if (ok) postAction('clear_pending_tasks', { task_type: taskType });
+        });
         return;
       }
       // Download type cards act as table filters
@@ -3112,9 +3092,9 @@
       const deleteWorkerBtn = e.target.closest('.btn-delete-worker');
       if (deleteWorkerBtn) {
         const pid = deleteWorkerBtn.getAttribute('data-pid');
-        if (confirm(`Remove worker process PID ${pid} from database?`)) {
-          postAction('worker_delete', { target: pid });
-        }
+        PG.confirm(`Remove worker process PID ${pid} from database?`).then((ok) => {
+          if (ok) postAction('worker_delete', { target: pid });
+        });
         return;
       }
 
@@ -3122,9 +3102,9 @@
       const cancelBtn = e.target.closest('.btn-cancel-task');
       if (cancelBtn) {
         const taskId = cancelBtn.getAttribute('data-task-id');
-        if (confirm(`Are you sure you want to cancel Task #${taskId}?`)) {
-          postAction('task_cancel', { target: taskId });
-        }
+        PG.confirm(`Cancel task #${taskId}?`).then((ok) => {
+          if (ok) postAction('task_cancel', { target: taskId });
+        });
         return;
       }
 

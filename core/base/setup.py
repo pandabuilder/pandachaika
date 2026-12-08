@@ -22,21 +22,18 @@ from core.workers.holder import WorkerContext
 
 if typing.TYPE_CHECKING:
     from django.contrib.auth.models import User, AnonymousUser
-    from core.base.types import ProviderSettings
+    from core.base.types import (
+        ArchiveProviderSettings,
+        DownloadProviderSettings,
+        ProviderSettings,
+        TorrentProviderSettings,
+    )
 
     from core.providers.chaika.settings import OwnSettings as ChaikaSettings
     from core.providers.doujinshi_mirror.settings import OwnSettings as DoujinshiMirrorSettings
     from core.providers.fakku.settings import OwnSettings as FakkuSettings
-    from core.providers.generic.settings import OwnSettings as GenericSettings
-    from core.providers.irodori.settings import OwnSettings as IrodoriSettings
-    from core.providers.j18.settings import OwnSettings as J18Settings
     from core.providers.mega.settings import OwnSettings as MegaSettings
-    from core.providers.nexus.settings import OwnSettings as NexusSettings
-    from core.providers.nhentai.settings import OwnSettings as NhentaiSettings
-    from core.providers.nyaa.settings import OwnSettings as NyaaSettings
     from core.providers.panda.settings import OwnSettings as PandaSettings
-    from core.providers.twodmarket.settings import OwnSettings as TwodmarketSettings
-    from core.providers.wanimagazine.settings import OwnSettings as WanimagazineSettings
 
     class ProvidersDict(dict[str, ProviderSettings]):
         @typing.overload
@@ -46,25 +43,25 @@ if typing.TYPE_CHECKING:
         @typing.overload
         def __getitem__(self, key: typing.Literal["fakku"]) -> FakkuSettings: ...
         @typing.overload
-        def __getitem__(self, key: typing.Literal["generic"]) -> GenericSettings: ...
+        def __getitem__(self, key: typing.Literal["generic"]) -> DownloadProviderSettings: ...
         @typing.overload
-        def __getitem__(self, key: typing.Literal["irodori"]) -> IrodoriSettings: ...
+        def __getitem__(self, key: typing.Literal["irodori"]) -> ProviderSettings: ...
         @typing.overload
-        def __getitem__(self, key: typing.Literal["j18"]) -> J18Settings: ...
+        def __getitem__(self, key: typing.Literal["j18"]) -> ProviderSettings: ...
         @typing.overload
         def __getitem__(self, key: typing.Literal["mega"]) -> MegaSettings: ...
         @typing.overload
-        def __getitem__(self, key: typing.Literal["nexus"]) -> NexusSettings: ...
+        def __getitem__(self, key: typing.Literal["nexus"]) -> ArchiveProviderSettings: ...
         @typing.overload
-        def __getitem__(self, key: typing.Literal["nhentai"]) -> NhentaiSettings: ...
+        def __getitem__(self, key: typing.Literal["nhentai"]) -> TorrentProviderSettings: ...
         @typing.overload
-        def __getitem__(self, key: typing.Literal["nyaa"]) -> NyaaSettings: ...
+        def __getitem__(self, key: typing.Literal["nyaa"]) -> TorrentProviderSettings: ...
         @typing.overload
         def __getitem__(self, key: typing.Literal["panda"]) -> PandaSettings: ...
         @typing.overload
-        def __getitem__(self, key: typing.Literal["twodmarket"]) -> TwodmarketSettings: ...
+        def __getitem__(self, key: typing.Literal["twodmarket"]) -> ProviderSettings: ...
         @typing.overload
-        def __getitem__(self, key: typing.Literal["wanimagazine"]) -> WanimagazineSettings: ...
+        def __getitem__(self, key: typing.Literal["wanimagazine"]) -> ProviderSettings: ...
         @typing.overload
         def __getitem__(self, key: str) -> typing.Any: ...
         def __getitem__(self, key: typing.Any) -> typing.Any: ...
@@ -501,6 +498,12 @@ class Settings:
 
         if 'ELASTICSEARCH_MATCH_INDEX_NAME' in os.environ and os.environ['ELASTICSEARCH_MATCH_INDEX_NAME']:
             self.elasticsearch.match_index_name = os.environ['ELASTICSEARCH_MATCH_INDEX_NAME']
+
+        if 'ELASTICSEARCH_ENABLE_CONTENT' in os.environ and os.environ['ELASTICSEARCH_ENABLE_CONTENT'] != '':
+            self.elasticsearch.enable_content = os.environ['ELASTICSEARCH_ENABLE_CONTENT'].lower() in ('true', '1', 't')
+
+        if 'ELASTICSEARCH_CONTENT_INDEX_NAME' in os.environ and os.environ['ELASTICSEARCH_CONTENT_INDEX_NAME']:
+            self.elasticsearch.content_index_name = os.environ['ELASTICSEARCH_CONTENT_INDEX_NAME']
 
         if 'ELASTICSEARCH_TIMEOUT' in os.environ and os.environ['ELASTICSEARCH_TIMEOUT']:
             try:

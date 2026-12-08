@@ -1,16 +1,12 @@
-from django.conf import settings
 from django.core.management.base import BaseCommand
-from django.core.paginator import Paginator
 
 from viewer.models import Archive, Gallery
+from viewer.services import elasticsearch_maintenance
 from viewer.services.elasticsearch_index import ElasticsearchIndexService
-from viewer.utils.elasticsearch import ES_MATCH_MAPPING
-
-crawler_settings = settings.CRAWLER_SETTINGS
 
 
 class Command(BaseCommand):
-    help = "Recreate index and push data in bulk."
+    help = "Recreate index and push data in bulk. The Elasticsearch Maintenance page (Settings menu) runs the same operations."
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -55,7 +51,7 @@ class Command(BaseCommand):
             required=False,
             action="store",
             type=int,
-            help="Specify bulk size when adding to index.",
+            help="Rows sent per bulk request when adding to the index (default: 500).",
         )
         parser.add_argument(
             "-rm",
@@ -66,61 +62,72 @@ class Command(BaseCommand):
             help="Creates the match index and puts mapping in it.",
         )
 
-    def handle(self, *args, **options):
-
-        if options["recreate_match_index"]:
-            self.recreate_match_index_model()
-
-        if options["recreate_index"]:
-            self.recreate_index_model(Archive)
-        if options["recreate_index_gallery"]:
-            self.recreate_index_model(Gallery)
-        if options["push_to_index"]:
-            self.push_db_to_index_model(Archive, options["bulk_size"])
-        if options["push_to_index_gallery"]:
-            self.push_db_to_index_model(Gallery, options["bulk_size"])
-
-    def recreate_match_index_model(self):
-        ElasticsearchIndexService.recreate_index(
-            crawler_settings.elasticsearch.match_index_name,
-            ES_MATCH_MAPPING,
-            client=self.es_client,
+        parser.add_argument(
+            "-rc",
+            "--recreate_content_index",
+            required=False,
+            action="store_true",
+            default=False,
+            help="Creates the content index (page transcripts and contextual metrics) and puts mapping in it.",
+        )
+        parser.add_argument(
+            "-pc",
+            "--push_to_index_content",
+            required=False,
+            action="store_true",
+            default=False,
+            help="Indexes the contextual info (manga-extractor data) of every archive that has it (Content Search).",
         )
 
-    def recreate_index_model(self, model: type[Gallery] | type[Archive]):
-        ElasticsearchIndexService.recreate_model_index(model, client=self.es_client)
+    def handle(self, *args, **options):
+        flags = (
+            ("recreate_match_index", "recreate_match"),
+            ("recreate_index", "recreate_archive"),
+            ("push_to_index", "push_archive"),
+            ("recreate_index_gallery", "recreate_gallery"),
+            ("push_to_index_gallery", "push_gallery"),
+            ("recreate_content_index", "recreate_content"),
+            ("push_to_index_content", "push_content"),
+        )
+        operations = [operation for flag, operation in flags if options[flag]]
+        if not operations:
+            self.stdout.write("Nothing to do, pass at least one operation (see --help).")
+            return
 
-    def push_db_to_index_model(self, model: type[Gallery] | type[Archive], bulk_size: int = 0):
-        query = ElasticsearchIndexService.get_queryset_for_indexing(model, order_by_pk_desc=True)
+        last_reported: dict[str, int] = {}
 
-        if not bulk_size:
-            ElasticsearchIndexService.bulk_index(
-                query,
-                op_type="create",
-                doc_as_upsert=False,
-                client=self.es_client,
-                force=True,
-                respect_public_only=False,
-            )
-        else:
-            paginator = Paginator(query, bulk_size)
-
-            for page_number in paginator.page_range:
-                self.stdout.write("Bulk sending page {} of {}.".format(page_number, paginator.num_pages))
-                page = paginator.page(page_number)
-                ElasticsearchIndexService.bulk_index(
-                    page,
-                    op_type="create",
-                    doc_as_upsert=False,
-                    chunk_size=bulk_size,
-                    client=self.es_client,
-                    force=True,
-                    respect_public_only=False,
+        def progress(operation: str, done: int, total: int) -> None:
+            if not total:
+                return
+            # Report about every 10%, and at the end.
+            step = max(1, total // 10)
+            if done == total or done - last_reported.get(operation, 0) >= step:
+                last_reported[operation] = done
+                self.stdout.write(
+                    "{}: {} of {}.".format(elasticsearch_maintenance.operation_label(operation), done, total)
                 )
 
-    def convert_for_bulk(self, django_object, action=None):
-        return ElasticsearchIndexService.to_bulk_action(
-            django_object,
-            op_type=action or "index",
-            doc_as_upsert=False,
+        result = elasticsearch_maintenance.run_operations(
+            operations,
+            client=self.es_client,
+            bulk_size=options["bulk_size"] or elasticsearch_maintenance.DEFAULT_BULK_SIZE,
+            progress=progress,
+        )
+        for step in result["steps"]:
+            line = "{} ({}) done in {}s".format(step["label"], step["index"], step["seconds"])
+            if "indexed" in step:
+                line += ": {} documents indexed, {} errors".format(step["indexed"], step["errors"])
+            self.stdout.write(line + ".")
+
+    def recreate_match_index_model(self) -> None:
+        elasticsearch_maintenance.recreate("match", client=self.es_client)
+
+    def recreate_index_model(self, model: type[Gallery] | type[Archive]) -> None:
+        ElasticsearchIndexService.recreate_model_index(model, client=self.es_client)
+
+    def push_db_to_index_model(self, model: type[Gallery] | type[Archive], bulk_size: int | None = None) -> None:
+        elasticsearch_maintenance.push_model(
+            model,
+            client=self.es_client,
+            bulk_size=bulk_size or elasticsearch_maintenance.DEFAULT_BULK_SIZE,
         )

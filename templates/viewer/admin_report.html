@@ -4,55 +4,54 @@
 {% block sidebar %}{% endblock %}
 
 {% block extra_head %}
+{% load static compress %}
+{% compress css %}
+  <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+{% endcompress %}
 <style>
-  :root {
-    --ar-bg-card: #001a4c;
-    --ar-bg-card-header: #002855;
-    --ar-border: #17428b;
-    --ar-border-subtle: #123066;
-    --ar-text-primary: #e6edf3;
-    --ar-text-secondary: #8ba4be;
-  }
   .ar-card {
-    border-radius: 8px;
-    border: 1px solid var(--ar-border);
-    background: var(--ar-bg-card);
-    color: var(--ar-text-primary);
+    border-radius: var(--pg-radius-card);
+    border: 1px solid var(--pg-border);
+    background: var(--pg-bg-card);
+    color: var(--pg-text-primary);
+    box-shadow: var(--pg-shadow-card);
     margin-bottom: 1.25rem;
   }
   .ar-card > .card-header {
-    background: var(--ar-bg-card-header);
-    border-bottom: 1px solid var(--ar-border);
+    background: var(--pg-bg-card-header);
+    border-bottom: 1px solid var(--pg-border);
+    color: var(--pg-text-primary);
     font-weight: 600;
   }
   .ar-val { font-size: 1.6rem; font-weight: 700; line-height: 1.1; }
   .ar-lbl {
     font-size: 0.78rem;
     font-weight: 600;
-    color: var(--ar-text-secondary);
+    color: var(--pg-text-secondary);
     text-transform: uppercase;
     letter-spacing: 0.4px;
   }
   .ar-stat { min-width: 9rem; }
   .table-ar {
-    --bs-table-color: var(--ar-text-primary);
-    --bs-table-bg: var(--ar-bg-card);
-    color: var(--ar-text-primary);
-    border-color: var(--ar-border-subtle);
+    --bs-table-color: var(--pg-text-primary);
+    --bs-table-bg: var(--pg-bg-card);
+    color: var(--pg-text-primary);
+    border-color: var(--pg-border-subtle);
     margin-bottom: 0;
   }
   .table-ar th {
-    background: var(--ar-bg-card-header);
-    color: var(--ar-text-secondary);
+    background: var(--pg-bg-card-header);
+    color: var(--pg-text-secondary);
     font-weight: 600;
     font-size: 0.8rem;
     text-transform: uppercase;
   }
   .table-ar td { vertical-align: middle; word-break: break-word; }
-  .ar-subtitle { color: var(--ar-text-secondary); font-size: 0.85rem; font-weight: 600; margin: 0.75rem 0 0.35rem; }
+  .ar-subtitle { color: var(--pg-text-secondary); font-size: 0.85rem; font-weight: 600; margin: 0.75rem 0 0.35rem; }
   .ar-chip {
     display: inline-block;
-    border: 1px solid var(--ar-border);
+    border: 1px solid var(--pg-border);
+    background: var(--pg-bg-inset);
     border-radius: 999px;
     padding: 0.1rem 0.6rem;
     margin: 0 0.3rem 0.3rem 0;
@@ -74,9 +73,9 @@
     {% endfor %}
   {% endif %}
 
-  <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 pb-2 border-bottom border-secondary gap-2">
+  <div class="dm-page-header">
     <div>
-      <h2 class="h3 text-light mb-1"><i class="fas fa-clipboard-list text-info me-2"></i>Admin Report</h2>
+      <h2 class="h3 mb-1"><i class="fas fa-clipboard-list text-info me-2"></i>Admin Report</h2>
       <p class="text-muted mb-0 small">
         Activity from <strong>{{ report.since|date:"Y-m-d H:i" }}</strong> to <strong>{{ report.until|date:"Y-m-d H:i" }}</strong>.
         Queue, health, storage and pending submissions show the current state.

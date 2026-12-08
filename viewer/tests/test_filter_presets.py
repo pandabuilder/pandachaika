@@ -3,8 +3,6 @@ import io
 import json
 from unittest.mock import MagicMock, patch
 
-from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
 from django.core.management import CommandError, call_command
 from django.test import TestCase
 from django.urls import reverse
@@ -30,23 +28,17 @@ from viewer.services.filter_presets import (
     visible_presets,
 )
 from viewer.tests.factories import ArchiveFactory, GalleryFactory
-
-User = get_user_model()
-
-
-def make_user(username: str, *perms: str, staff: bool = False):
-    user = User.objects.create_user(username=username, password="password", is_staff=staff)
-    for perm in perms:
-        user.user_permissions.add(Permission.objects.get(codename=perm, content_type__app_label="viewer"))
-    return User.objects.get(pk=user.pk)
+from viewer.tests.support import make_user
 
 
 class ArchiveSelectionUpgradeTests(TestCase):
-    def setUp(self):
-        self.staff = make_user("staff", staff=True)
-        self.manager = make_user("manager", "manage_archive")
-        self.recycler = make_user("recycler", "manage_archive", "recycle_archive")
-        self.marker = make_user("marker", "manage_archive", "view_marks")
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff = make_user("staff", staff=True)
+        cls.manager = make_user("manager", "manage_archive")
+        cls.recycler = make_user("recycler", "manage_archive", "recycle_archive")
+        cls.marker = make_user("marker", "manage_archive", "view_marks")
 
     def test_relative_date_filters_and_validation(self):
         now = timezone.now()
@@ -119,11 +111,15 @@ class ArchiveSelectionUpgradeTests(TestCase):
 
 
 class SavedFilterPresetServiceAndApiTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff = make_user("staff", staff=True)
+        cls.manager = make_user("manager", "manage_archive")
+        cls.other_manager = make_user("other_manager", "manage_archive")
+        cls.plain = make_user("plain")
+
     def setUp(self):
-        self.staff = make_user("staff", staff=True)
-        self.manager = make_user("manager", "manage_archive")
-        self.other_manager = make_user("other_manager", "manage_archive")
-        self.plain = make_user("plain")
         self.list_url = reverse("viewer:api-filter-presets")
 
     def test_slug_uniqueness_and_validation(self):
@@ -278,22 +274,24 @@ class SavedFilterPresetServiceAndApiTests(TestCase):
 
 
 class ArchiveManagerPickerAndFileCheckTests(TestCase):
-    def setUp(self):
-        self.staff = make_user("staff", "manage_archive", "recycle_archive", "view_marks", staff=True)
-        self.manager = make_user("manager", "manage_archive")
-        self.pub_archive = ArchiveFactory.create(title="Public Item", public=True)
-        self.priv_archive = ArchiveFactory.create(title="Private Item", public=False)
-        self.binned_archive = ArchiveFactory.create(title="Binned Item", public=False, binned=True)
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff = make_user("staff", "manage_archive", "recycle_archive", "view_marks", staff=True)
+        cls.manager = make_user("manager", "manage_archive")
+        cls.pub_archive = ArchiveFactory.create(title="Public Item", public=True)
+        cls.priv_archive = ArchiveFactory.create(title="Private Item", public=False)
+        cls.binned_archive = ArchiveFactory.create(title="Binned Item", public=False, binned=True)
 
-        self.priv_preset = validate_and_save_preset(
-            user=self.staff,
+        cls.priv_preset = validate_and_save_preset(
+            user=cls.staff,
             target=SavedFilterPreset.Target.ARCHIVE,
             name="Private Items",
             filter_params={"non_public": "1"},
             is_shared=True,
         )
-        self.binned_preset = validate_and_save_preset(
-            user=self.staff,
+        cls.binned_preset = validate_and_save_preset(
+            user=cls.staff,
             target=SavedFilterPreset.Target.ARCHIVE,
             name="Recycled Only",
             filter_params={"recycled": "1"},
@@ -382,19 +380,21 @@ class ArchiveManagerPickerAndFileCheckTests(TestCase):
 
 
 class ExtrasIntegrationTests(TestCase):
-    def setUp(self):
-        self.staff = make_user("staff", staff=True)
-        self.gallery_manager = make_user("gman", "manage_gallery")
-        self.wanted_viewer = make_user("wview", "view_wantedgallery")
-        self.plain = make_user("plain")
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff = make_user("staff", staff=True)
+        cls.gallery_manager = make_user("gman", "manage_gallery")
+        cls.wanted_viewer = make_user("wview", "view_wantedgallery")
+        cls.plain = make_user("plain")
 
-        self.pub_gallery = GalleryFactory.create(title="Public Alpha", provider="panda", public=True)
-        self.priv_gallery = GalleryFactory.create(title="Private Beta", provider="fakku", public=False)
-        self.pub_archive = ArchiveFactory.create(
-            title="Public Alpha", gallery=self.pub_gallery, public=True, crc32="11223344", zipped="galleries/a.zip"
+        cls.pub_gallery = GalleryFactory.create(title="Public Alpha", provider="panda", public=True)
+        cls.priv_gallery = GalleryFactory.create(title="Private Beta", provider="fakku", public=False)
+        cls.pub_archive = ArchiveFactory.create(
+            title="Public Alpha", gallery=cls.pub_gallery, public=True, crc32="11223344", zipped="galleries/a.zip"
         )
-        self.priv_archive = ArchiveFactory.create(
-            title="Private Beta", gallery=self.priv_gallery, public=False, crc32="55667788", zipped="galleries/b.zip"
+        cls.priv_archive = ArchiveFactory.create(
+            title="Private Beta", gallery=cls.priv_gallery, public=False, crc32="55667788", zipped="galleries/b.zip"
         )
 
     def test_admin_report_watchlist(self):

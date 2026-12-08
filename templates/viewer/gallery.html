@@ -1,0 +1,449 @@
+{% extends "viewer/base.html" %}
+{% load static %}
+{% load viewer_extras %}
+
+{% block extra_head %}{% include "viewer/include/detail_head.html" %}{% endblock %}
+
+{% block title %}{{ gallery.best_title }} | {{ block.super }}{% endblock %}
+{% block sidebar %}{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3 dt-page">
+  <!-- Header: fixed height, see css/detail-pages.css -->
+  <div class="dm-page-header dt-header">
+    <i class="fas fa-book text-info dt-header-icon" aria-hidden="true"></i>
+    <div class="dt-titles">
+      <h2 class="dt-title" title="{{ gallery.best_title }}">{{ gallery.best_title }}</h2>
+      {% if gallery.title_jpn %}<div class="dt-subtitle" title="{{ gallery.title_jpn }}">{{ gallery.title_jpn }}</div>{% endif %}
+    </div>
+  </div>
+
+  <div class="dt-body">
+    <div class="dt-content">
+      {% include "viewer/include/dm_messages.html" %}
+
+      <div class="dt-layout">
+        <div class="dt-main">
+          <div class="dt-columns">
+            <div>
+              <!-- Tags -->
+              <div class="dm-card">
+                <div class="dm-card-header"><i class="fas fa-tags text-info me-1"></i>Tags</div>
+                <div class="dt-tags">
+                  {% if tag_lists %}
+                    {% include "viewer/include/detail_tags.html" with url_name="viewer:gallery-tag-search" url_mode="gallery-tag" %}
+                  {% else %}
+                    <span class="dm-muted">No tags available</span>
+                  {% endif %}
+                </div>
+              </div>
+
+              {% if gallery.comment %}
+                <div class="dm-card">
+                  <div class="dm-card-header"><i class="fas fa-comment-alt text-info me-1"></i>Description</div>
+                  <div class="dt-text">{{ gallery.comment|linebreaksbr }}</div>
+                </div>
+              {% endif %}
+
+              <!-- Related archives -->
+              <div class="dm-card">
+                <div class="dm-card-header"><i class="fas fa-file-archive text-info me-1"></i>Related archives</div>
+                {% if gallery.archive_set.all %}
+                  <div class="table-responsive">
+                    <table class="table table-dm table-hover table-sm">
+                      <thead>
+                        <tr>
+                          <th class="ps-3">Archive</th>
+                          <th class="text-end">Images</th>
+                          <th class="text-end">Size</th>
+                          <th>Recycled</th>
+                          <th class="pe-3">File status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {% for archive in gallery.archive_set.all %}
+                          {% if archive.public or user.is_authenticated %}
+                            <tr>
+                              <td class="ps-3 dm-wrap"><a href="{% url 'viewer:archive' archive.id %}" class="{{ archive|archive_title_class }} fw-semibold">{{ archive }}</a></td>
+                              <td class="text-end font-monospace">{{ archive.filecount|default:"-" }}</td>
+                              <td class="text-end text-nowrap">{{ archive.filesize|filesizeformat }}</td>
+                              <td>{% if archive.is_recycled %}<span class="badge dm-badge-outline text-danger">Recycled</span>{% else %}<span class="badge dm-badge-outline text-success">Active</span>{% endif %}</td>
+                              <td class="pe-3">{% if archive.is_file_deleted %}<span class="badge dm-badge-outline text-danger">Deleted</span>{% else %}<span class="badge dm-badge-outline text-success">Exists</span>{% endif %}</td>
+                            </tr>
+                          {% endif %}
+                        {% endfor %}
+                      </tbody>
+                    </table>
+                  </div>
+                {% else %}
+                  <div class="dt-text dm-muted">No related archives linked to this gallery.</div>
+                {% endif %}
+              </div>
+
+              {% if gallery.alternative_sources.all %}
+                <div class="dm-card">
+                  <div class="dm-card-header"><i class="fas fa-exchange-alt text-info me-1"></i>Alternative archives</div>
+                  <div class="table-responsive">
+                    <table class="table table-dm table-hover table-sm">
+                      <thead>
+                        <tr>
+                          <th class="ps-3">Archive</th>
+                          <th class="text-end">Images</th>
+                          <th class="text-end pe-3">Size</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {% for archive in gallery.alternative_sources.all %}
+                          {% if archive.public or user.is_authenticated %}
+                            <tr>
+                              <td class="ps-3 dm-wrap"><a href="{% url 'viewer:archive' archive.id %}" class="{{ archive|archive_title_class }} fw-semibold">{{ archive }}</a></td>
+                              <td class="text-end font-monospace">{{ archive.filecount|default:"-" }}</td>
+                              <td class="text-end text-nowrap pe-3">{{ archive.filesize|filesizeformat }}</td>
+                            </tr>
+                          {% endif %}
+                        {% endfor %}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              {% endif %}
+            </div>
+
+            <div>
+              <!-- Details -->
+              <div class="dm-card">
+                <div class="dm-card-header"><i class="fas fa-info-circle text-info me-1"></i>Details<span class="dm-dim fw-normal float-end" title="Gallery ID">#{{ gallery.pk }}</span></div>
+                <ul class="dm-kv">
+                  <li class="dt-kv-long"><span class="dm-kv-key">Source URL</span><span class="dm-kv-val">{{ gallery.get_link|urlize_all_rel }}</span></li>
+                  <li><span class="dm-kv-key">Files</span><span class="dm-kv-val">{{ gallery.filecount|default:"-" }}</span></li>
+                  <li><span class="dm-kv-key">Unpacked size</span><span class="dm-kv-val">{% if gallery.filesize %}{{ gallery.filesize|filesizeformat }}<small>{{ gallery.filesize }} bytes</small>{% else %}-{% endif %}</span></li>
+                  <li><span class="dm-kv-key">Rating</span><span class="dm-kv-val">{{ gallery.rating|default:"-" }}</span></li>
+                  <li><span class="dm-kv-key">Posted date</span><span class="dm-kv-val">{{ gallery.posted|date:"DATETIME_FORMAT"|default:"-" }}</span></li>
+                  <li><span class="dm-kv-key">Added to backup</span><span class="dm-kv-val">{{ gallery.create_date|date:"DATETIME_FORMAT" }}</span></li>
+                  <li><span class="dm-kv-key">Uploader</span><span class="dm-kv-val">{% if gallery.uploader %}{{ gallery.uploader }}{% else %}<span class="dm-dim">None provided</span>{% endif %}</span></li>
+                  <li>
+                    <span class="dm-kv-key">Category</span>
+                    <span class="dm-kv-val">{% if gallery.category %}<a href="{% url 'viewer:archive-search' %}?category={{ gallery.category|urlencode }}">{{ gallery.category }}</a>{% else %}<span class="dm-dim">None provided</span>{% endif %}</span>
+                  </li>
+                  {% if gallery.disowned or gallery.expunged or gallery.fjord %}
+                    <li>
+                      <span class="dm-kv-key">Flags</span>
+                      <span class="dm-kv-val">
+                        {% if gallery.disowned %}<span class="badge dm-badge-outline text-warning">Disowned</span>{% endif %}
+                        {% if gallery.expunged %}<span class="badge dm-badge-outline text-danger">Expunged</span>{% endif %}
+                        {% if gallery.fjord %}<span class="badge dm-badge-outline text-info">Fjord</span>{% endif %}
+                      </span>
+                    </li>
+                  {% endif %}
+                  {% if user.is_authenticated %}
+                    <li><span class="dm-kv-key">Origin</span><span class="dm-kv-val">{{ gallery.get_origin_display }}</span></li>
+                    <li><span class="dm-kv-key">Status</span><span class="dm-kv-val">{{ gallery.get_status_display }}</span></li>
+                    <li><span class="dm-kv-key">Visibility</span><span class="dm-kv-val">{% if gallery.public %}Public{% else %}Private{% endif %}{% if gallery.hidden %}, hidden{% endif %}</span></li>
+                    <li><span class="dm-kv-key">Reason</span><span class="dm-kv-val">{{ gallery.reason|default:"None" }}</span></li>
+                    <li><span class="dm-kv-key">Download type</span><span class="dm-kv-val">{{ gallery.dl_type|default:"None" }}</span></li>
+                  {% endif %}
+                </ul>
+              </div>
+
+              <!-- Relations -->
+              <div class="dm-card">
+                <div class="dm-card-header"><i class="fas fa-sitemap text-info me-1"></i>Relations</div>
+                <ul class="dm-kv">
+                  <li{% if gallery.gallery_container %} class="dt-kv-long"{% endif %}>
+                    <span class="dm-kv-key">Contained in</span>
+                    <span class="dm-kv-val">{% if gallery.gallery_container %}<a href="{% url 'viewer:gallery' gallery.gallery_container.id %}">{{ gallery.gallery_container }}</a>{% else %}<span class="dm-dim">None</span>{% endif %}</span>
+                  </li>
+                  <li{% if gallery.magazine %} class="dt-kv-long"{% endif %}>
+                    <span class="dm-kv-key">Magazine</span>
+                    <span class="dm-kv-val">{% if gallery.magazine %}<a href="{% url 'viewer:gallery' gallery.magazine.id %}">{{ gallery.magazine }}</a>{% else %}<span class="dm-dim">None</span>{% endif %}</span>
+                  </li>
+                  <li{% if gallery.parent_gallery %} class="dt-kv-long"{% endif %}>
+                    <span class="dm-kv-key">Parent</span>
+                    <span class="dm-kv-val">{% if gallery.parent_gallery %}<a href="{% url 'viewer:gallery' gallery.parent_gallery.id %}">{{ gallery.parent_gallery }}</a>{% else %}<span class="dm-dim">None</span>{% endif %}</span>
+                  </li>
+                  <li{% if gallery.first_gallery %} class="dt-kv-long"{% endif %}>
+                    <span class="dm-kv-key">First</span>
+                    <span class="dm-kv-val">
+                      {% if gallery.first_gallery %}<a href="{% url 'viewer:gallery' gallery.first_gallery.id %}">{{ gallery.first_gallery }}</a>
+                      {% elif gallery.first_gallery_gid %}gid {{ gallery.first_gallery_gid }} (not in the database)
+                      {% else %}<span class="dm-dim">None</span>{% endif %}
+                    </span>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {% if gallery.thumbnail.name %}
+          {% include "viewer/include/detail_cover.html" with thumbnail=gallery.thumbnail title=gallery.best_title %}
+        {% endif %}
+      </div>
+
+      {% if perms.viewer.view_wantedgallery and gallery.foundgallery_set.all %}
+        <div class="dm-card">
+          <div class="dm-card-header"><i class="fas fa-crosshairs text-info me-1"></i>Matched wanted galleries</div>
+          <div class="table-responsive">
+            <table class="table table-dm table-hover table-sm">
+              <thead>
+                <tr>
+                  <th class="ps-3">Wanted gallery</th>
+                  <th class="pe-3" style="width: 220px;">Found date</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for found_entry in gallery.foundgallery_set.all %}
+                  <tr>
+                    <td class="ps-3 dm-wrap"><a href="{% url 'viewer:wanted-gallery' found_entry.wanted_gallery.id %}" class="fw-semibold">{{ found_entry.wanted_gallery }}</a></td>
+                    <td class="pe-3 text-nowrap">{{ found_entry.create_date|date:"DATETIME_FORMAT" }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      {% endif %}
+
+      {% if gallery_chain %}
+        <div class="dm-card">
+          <div class="dm-card-header"><i class="fas fa-link text-info me-1"></i>Galleries in Chain</div>
+          <div class="table-responsive">
+            <table class="table table-dm table-hover table-sm">
+              <thead>
+                <tr>
+                  <th class="ps-3" style="width: 60px;">#</th>
+                  <th style="width: 200px;">Posted date</th>
+                  <th>Gallery</th>
+                  <th class="pe-3" style="width: 240px;">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for gallery_chained in gallery_chain %}
+                  {% if gallery_chained.public or user.is_authenticated %}
+                    <tr{% if gallery_chained.pk == gallery.pk %} class="dt-current-item"{% endif %}>
+                      <td class="ps-3 dm-muted">{{ forloop.counter }}</td>
+                      <td class="text-nowrap">{{ gallery_chained.posted|date:"DATETIME_FORMAT"|default:"-" }}</td>
+                      <td class="dm-wrap">
+                        {% if gallery_chained.pk == gallery.pk %}
+                          <span class="fw-semibold">{{ gallery_chained }}</span>
+                          <span class="badge dm-badge-outline text-info ms-1">Current</span>
+                        {% else %}
+                          <a href="{% url 'viewer:gallery' gallery_chained.id %}">{{ gallery_chained }}</a>
+                        {% endif %}
+                      </td>
+                      <td class="pe-3">
+                        {% with chained_status=gallery_chained.status statuses=gallery_chained.StatusChoices %}
+                          <span class="badge dm-badge-outline {% if chained_status == statuses.NORMAL %}text-success{% elif chained_status == statuses.DENIED %}text-warning{% elif chained_status == statuses.DELETED %}text-danger{% else %}text-secondary{% endif %}">{{ gallery_chained.get_status_display }}</span>
+                        {% endwith %}
+                        {% if gallery_chained.expunged %}<span class="badge dm-badge-outline text-danger">Expunged</span>{% endif %}
+                        {% if user.is_authenticated %}
+                          {% if gallery_chained.active_archive_count %}
+                            <span class="badge dm-badge-outline text-info" title="Archives not in the recycle bin">{{ gallery_chained.active_archive_count }} archive{{ gallery_chained.active_archive_count|pluralize }}</span>
+                          {% else %}
+                            <span class="badge dm-badge-outline text-secondary" title="Archives not in the recycle bin">No archives</span>
+                          {% endif %}
+                        {% endif %}
+                      </td>
+                    </tr>
+                  {% endif %}
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      {% endif %}
+
+      <div class="dt-panels">
+        {% if gallery.gallery_contains.all %}
+          <div class="dm-card">
+            <div class="dm-card-header"><i class="fas fa-folder-open text-info me-1"></i>Contained galleries</div>
+            <ul class="dt-list">
+              {% for contained_gallery in gallery.gallery_contains.all %}
+                {% if contained_gallery.public or user.is_authenticated %}
+                  <li><a href="{% url 'viewer:gallery' contained_gallery.id %}">{{ contained_gallery }}</a></li>
+                {% endif %}
+              {% endfor %}
+            </ul>
+          </div>
+        {% endif %}
+
+        {% if gallery.magazine_chapters.all %}
+          <div class="dm-card">
+            <div class="dm-card-header"><i class="fas fa-book-open text-info me-1"></i>Magazine chapters</div>
+            <ul class="dt-list">
+              {% for chapter in gallery.magazine_chapters.all %}
+                {% if chapter.public or user.is_authenticated %}
+                  <li><a href="{% url 'viewer:gallery' chapter.id %}">{{ chapter }}</a></li>
+                {% endif %}
+              {% endfor %}
+            </ul>
+          </div>
+        {% endif %}
+
+        {% if gallery_group %}
+          <div class="dm-card">
+            <div class="dm-card-header"><i class="fas fa-layer-group text-info me-1"></i>Galleries in match group</div>
+            <ul class="dt-list">
+              {% for gallery_from_group in gallery_group.galleries.all %}
+                {% if gallery_from_group.public or user.is_authenticated %}
+                  <li{% if gallery_from_group.pk == gallery.pk %} class="dt-current-item"{% endif %}>
+                    <span class="dm-muted">{{ forloop.counter }}</span>
+                    {% if gallery_from_group.pk == gallery.pk %}
+                      <span class="fw-semibold">{{ gallery_from_group }}</span>
+                      <span class="badge dm-badge-outline text-info ms-auto">Current</span>
+                    {% else %}
+                      <a href="{% url 'viewer:gallery' gallery_from_group.id %}">{{ gallery_from_group }}</a>
+                    {% endif %}
+                  </li>
+                {% endif %}
+              {% endfor %}
+            </ul>
+          </div>
+        {% endif %}
+
+        {% if gallery_provider_data %}
+          <div class="dm-card">
+            <div class="dm-card-header"><i class="fas fa-server text-info me-1"></i>Provider extra metadata</div>
+            <ul class="dm-kv dt-kv-left">
+              {% for provider_data in gallery_provider_data %}
+                <li><span class="dm-kv-key">{{ provider_data.name|capfirst }}</span><span class="dm-kv-val">{{ provider_data.value|urlize_all_rel }}</span></li>
+              {% endfor %}
+            </ul>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+
+    {% comment %}
+    Tools of the logged in users. Each one must be in the same place on every gallery: whether it's there can only
+    depend on the user and the settings. If it doesn't apply to the gallery, disable it and say why in its title.
+    {% endcomment %}
+    {% if user.is_authenticated %}
+    {% url 'viewer:gallery-tool' gallery.pk 'recall-api' as recall_url %}
+    {% url 'viewer:gallery-tool' gallery.pk 'refetch-thumbnail' as thumbnail_url %}
+    {% url 'viewer:gallery-tool' gallery.pk 'download' as download_url %}
+    <aside class="offcanvas-lg offcanvas-end dt-sidebar" id="tools-panel" tabindex="-1" aria-label="Tools">
+      {% include "viewer/include/detail_panel_head.html" %}
+      <div class="offcanvas-body">
+        <div class="dm-card dt-tools">
+          <div class="dt-group">
+            <div class="dm-lbl">Tools</div>
+            <div class="dt-grid">
+              {% if perms.viewer.download_gallery %}
+                {% if user.is_staff %}
+                  {% include "viewer/include/detail_tool.html" with task=active_tasks.download url=download_url label="Download" icon="fa-download" wide=True title="Download with the default downloaders" choices=settings.downloaders.items choice_name="downloader" choice_values=True choice_header="Force downloader" %}
+                {% else %}
+                  {% include "viewer/include/detail_tool.html" with task=active_tasks.download url=download_url label="Download" icon="fa-download" wide=True title="Download with the default downloaders" %}
+                {% endif %}
+              {% endif %}
+              {% if perms.viewer.update_metadata %}
+                {% include "viewer/include/detail_tool.html" with task=active_tasks.recall_api url=recall_url label="Recall API" icon="fa-sync-alt" title="Update the metadata from the provider" %}
+                {% include "viewer/include/detail_tool.html" with task=active_tasks.refetch_thumbnail url=thumbnail_url label="Refetch cover" icon="fa-image" title="Download the thumbnail again" %}
+              {% endif %}
+              {% if perms.viewer.upload_with_metadata_archive %}
+                <a class="btn btn-sm dt-btn" href="{% url 'viewer:upload-archive' %}?gallery={{ gallery.id }}"><i class="fas fa-fw fa-upload"></i>Upload archive</a>
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="dt-group">
+            <div class="dm-lbl">Status</div>
+            <div class="dt-grid">
+              {% if perms.viewer.publish_gallery %}
+                <form method="POST" action="{% url 'viewer:gallery-tool' gallery.pk 'toggle-public' %}">
+                  {% csrf_token %}
+                  {% if gallery.public %}
+                    <button type="submit" class="btn btn-sm dt-btn dt-warning"><i class="fas fa-fw fa-lock"></i>Set private</button>
+                  {% else %}
+                    <button type="submit" class="btn btn-sm dt-btn"><i class="fas fa-fw fa-lock-open"></i>Set public</button>
+                  {% endif %}
+                </form>
+              {% endif %}
+              {% if user.is_staff %}
+                <form method="POST" action="{% url 'viewer:gallery-tool' gallery.pk 'toggle-hidden' %}">
+                  {% csrf_token %}
+                  {% if gallery.hidden %}
+                    <button type="submit" class="btn btn-sm dt-btn"><i class="fas fa-fw fa-eye"></i>Open gallery</button>
+                  {% else %}
+                    <button type="submit" class="btn btn-sm dt-btn"><i class="fas fa-fw fa-eye-slash"></i>Hide gallery</button>
+                  {% endif %}
+                </form>
+              {% endif %}
+              {% if perms.viewer.mark_delete_gallery or perms.viewer.approve_gallery %}
+                <div class="dt-cell dt-wide">
+                  <div class="dt-buttons btn-group" role="group" aria-label="Mark status">
+                    {% if perms.viewer.mark_delete_gallery %}
+                      {% if gallery.is_normal %}
+                        <button type="button" class="btn btn-sm dt-btn dt-current" disabled title="Current status"><i class="fas fa-fw fa-check-circle"></i>Normal</button>
+                      {% else %}
+                        <a class="btn btn-sm dt-btn dt-success open-modal" role="button" title="Mark as normal" href="{% url 'viewer:gallery-tool-reason' gallery.pk 'mark-normal' %}"
+                           data-popup-url="{% url 'viewer:gallery-tool-reason' gallery.pk 'mark-normal' %}?inline=1"><i class="fas fa-fw fa-check-circle"></i>Normal</a>
+                      {% endif %}
+                      {% if gallery.is_deleted %}
+                        <button type="button" class="btn btn-sm dt-btn dt-current" disabled title="Current status"><i class="fas fa-fw fa-trash-alt"></i>Deleted</button>
+                      {% else %}
+                        <a class="btn btn-sm dt-btn dt-danger open-modal" role="button" title="Mark as deleted" href="{% url 'viewer:gallery-tool-reason' gallery.pk 'mark-deleted' %}"
+                           data-popup-url="{% url 'viewer:gallery-tool-reason' gallery.pk 'mark-deleted' %}?inline=1"><i class="fas fa-fw fa-trash-alt"></i>Deleted</a>
+                      {% endif %}
+                    {% endif %}
+                    {% if perms.viewer.approve_gallery %}
+                      {% if gallery.is_denied %}
+                        <button type="button" class="btn btn-sm dt-btn dt-current" disabled title="Current status"><i class="fas fa-fw fa-ban"></i>Denied</button>
+                      {% else %}
+                        <a class="btn btn-sm dt-btn dt-warning open-modal" role="button" title="Mark as denied" href="{% url 'viewer:gallery-tool-reason' gallery.pk 'mark-denied' %}"
+                           data-popup-url="{% url 'viewer:gallery-tool-reason' gallery.pk 'mark-denied' %}?inline=1"><i class="fas fa-fw fa-ban"></i>Denied</a>
+                      {% endif %}
+                    {% endif %}
+                  </div>
+                </div>
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="dt-group">
+            <div class="dm-lbl">Info</div>
+            <div class="dt-grid">
+              {% include "viewer/include/gallery_info_tools.html" %}
+              {% if perms.viewer.read_activity_logs %}
+                <a class="btn btn-sm dt-btn" href="{% url 'viewer:activity-event-log' %}?content_type=gallery&content_id={{ gallery.pk }}"><i class="fas fa-fw fa-stream"></i>Activity log</a>
+              {% endif %}
+              {% if user.is_staff %}
+                <a class="btn btn-sm dt-btn" href="{% url 'admin:viewer_gallery_change' gallery.pk %}"><i class="fas fa-fw fa-cog"></i>Admin</a>
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="dt-group">
+            <div class="dm-lbl">Show</div>
+            <div class="dt-toggles">
+              <button type="button" class="btn btn-sm dt-toggle" id="btn-toggle-inline-cover" title="Show the cover next to the details, if there's one">Inline cover</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+    {% endif %}
+  </div>
+
+  {% if user.is_authenticated %}
+    {% include "viewer/include/detail_panel_open.html" %}
+  {% else %}
+    <div class="dm-actionbar dt-strip" role="group" aria-label="Tools">
+      {% include "viewer/include/gallery_info_tools.html" %}
+      <button type="button" class="btn btn-sm dt-toggle" id="btn-toggle-inline-cover" title="Show the cover next to the details, if there's one"><i class="fas fa-fw fa-thumbtack"></i>Inline cover</button>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block afterJQ %}
+<script type="text/javascript" src="{% static 'js/detail_pages.js' %}"></script>
+{% if user.is_authenticated %}
+  <script type="text/javascript" src="{% static 'js/vendor/htmx.min.js' %}"></script>
+  <script type="text/javascript" src="{% static 'js/task_actions.js' %}"></script>
+{% endif %}
+{% if user.is_staff %}
+  <script type="text/javascript" src="{% static 'js/admin.js' %}"></script>
+  {% include "viewer/include/viewer_modal.html" %}
+{% endif %}
+{% endblock %}

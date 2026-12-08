@@ -1,8 +1,9 @@
 import time
-from types import ModuleType
 
 from django.core.management.base import BaseCommand
 from django.conf import settings
+
+from core.base.providers import ProviderSpec
 from viewer.models import Provider
 
 crawler_settings = settings.CRAWLER_SETTINGS
@@ -61,25 +62,24 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         start = time.perf_counter()
         if options["scan_register"]:
-            for provider_name, constants in crawler_settings.provider_context.constants:
-                self.register_provider_from_constants(constants, provider_name)
+            for spec in crawler_settings.provider_context.get_specs():
+                self.register_provider_from_spec(spec)
         if options["scan"]:
-            for provider_name, constants in crawler_settings.provider_context.constants:
+            for spec in crawler_settings.provider_context.get_specs():
                 self.stdout.write(
                     "Provider: {}, name: {}, home page: {}, description: {}, information: {}".format(
-                        provider_name,
-                        getattr(constants, "friendly_name") if hasattr(constants, "friendly_name") else "",
-                        getattr(constants, "home_page") if hasattr(constants, "home_page") else "",
-                        getattr(constants, "description") if hasattr(constants, "description") else "",
-                        getattr(constants, "information") if hasattr(constants, "information") else "",
+                        spec.slug,
+                        spec.name,
+                        spec.home_page,
+                        spec.description,
+                        spec.information,
                     )
                 )
         if options["register"]:
             for provider_to_register in options["register"]:
-                constants_list = crawler_settings.provider_context.get_constants(provider_to_register)
-                for constants in constants_list:
-                    provider_name = getattr(constants, "provider_name")
-                    self.register_provider_from_constants(constants, provider_name)
+                found_spec = crawler_settings.provider_context.get_spec(provider_to_register)
+                if found_spec is not None:
+                    self.register_provider_from_spec(found_spec)
         if options["delete"]:
             providers = Provider.objects.filter(name__in=options["delete"])
             self.stdout.write("Deleting {} providers.".format(providers.count()))
@@ -104,14 +104,14 @@ class Command(BaseCommand):
             )
         )
 
-    def register_provider_from_constants(self, constants: ModuleType, provider_name: str) -> None:
-        provider_instance = Provider.objects.filter(slug=provider_name).first()
+    def register_provider_from_spec(self, spec: ProviderSpec) -> None:
+        provider_instance = Provider.objects.filter(slug=spec.slug).first()
         if not provider_instance:
-            self.stdout.write("Registering new provider: {}".format(provider_name))
+            self.stdout.write("Registering new provider: {}".format(spec.slug))
             Provider.objects.create(
-                slug=getattr(constants, "provider_name") if hasattr(constants, "provider_name") else provider_name,
-                name=getattr(constants, "friendly_name") if hasattr(constants, "friendly_name") else provider_name,
-                home_page=getattr(constants, "home_page") if hasattr(constants, "home_page") else "",
-                description=getattr(constants, "description") if hasattr(constants, "description") else "",
-                information=getattr(constants, "information") if hasattr(constants, "information") else "",
+                slug=spec.slug,
+                name=spec.display_name,
+                home_page=spec.home_page,
+                description=spec.description,
+                information=spec.information,
             )

@@ -124,9 +124,6 @@ class ArchiveExtractionService:
         activity_cb = getattr(archive, "_activity_callback", None)
         on_activity = activity_cb if callable(activity_cb) else None
 
-        non_extracted_images = archive.image_set.filter(extracted=False)
-        if not non_extracted_images.exists():
-            archive.generate_image_set(skip_zip_check=True)
         images_by_position = {img.archive_position: img for img in archive.image_set.filter(extracted=False)}
 
         max_widths = (

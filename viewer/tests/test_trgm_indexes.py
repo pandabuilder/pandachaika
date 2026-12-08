@@ -8,8 +8,10 @@ from viewer.models.wanted import WantedGallery
 
 
 class PgTrgmGinIndexesTest(TestCase):
-    def setUp(self):
-        self.user, _ = User.objects.get_or_create(id=1, defaults={"username": "testuser"})
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user, _ = User.objects.get_or_create(id=1, defaults={"username": "testuser"})
 
     def test_pg_trgm_extension_installed(self):
         with connection.cursor() as cursor:

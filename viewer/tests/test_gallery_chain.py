@@ -41,14 +41,12 @@ class FirstGalleryMissingTest(TestCase):
         self.assertEqual([g.is_replaced() for g in (self.v4, self.v5, self.v6, self.v7)], [True] * 3 + [False])
 
     def test_gallery_page_lists_the_chain(self):
-        for route, heading in (("viewer:gallery-new", "Galleries in Chain"), ("viewer:gallery-old", "Galleries in chain")):
-            with self.subTest(route=route):
-                resp = self.client.get(reverse(route, args=[self.v5.pk]))
-                self.assertContains(resp, heading)
-                for gallery in (self.v4, self.v6, self.v7):
-                    self.assertContains(resp, 'href="{}"'.format(reverse("viewer:gallery", args=[gallery.pk])))
-                self.assertNotContains(resp, "Other series")
-                self.assertContains(resp, "gid 100 (not in the database)")
+        resp = self.client.get(reverse("viewer:gallery", args=[self.v5.pk]))
+        self.assertContains(resp, "Galleries in Chain")
+        for gallery in (self.v4, self.v6, self.v7):
+            self.assertContains(resp, 'href="{}"'.format(reverse("viewer:gallery", args=[gallery.pk])))
+        self.assertNotContains(resp, "Other series")
+        self.assertContains(resp, "gid 100 (not in the database)")
 
     def test_standalone_gallery_is_its_own_chain(self):
         alone = make_gallery("1000", "Alone")
@@ -216,7 +214,7 @@ class ChainStatusTest(TestCase):
 
     def test_statuses_and_archive_counts(self):
         self.client.force_login(self.user)
-        resp = self.client.get(reverse("viewer:gallery-new", args=[self.v3.pk]))
+        resp = self.client.get(reverse("viewer:gallery", args=[self.v3.pk]))
         rows = [row.status for row in resp.context["gallery_chain"]]
         self.assertEqual(rows, [Gallery.StatusChoices.DELETED, Gallery.StatusChoices.NORMAL, Gallery.StatusChoices.NORMAL])
         self.assertEqual([row.active_archive_count for row in resp.context["gallery_chain"]], [0, 1, 2])
@@ -227,7 +225,7 @@ class ChainStatusTest(TestCase):
         self.assertContains(resp, "2 archives")
 
     def test_archive_counts_hidden_from_anonymous_users(self):
-        resp = self.client.get(reverse("viewer:gallery-new", args=[self.v3.pk]))
+        resp = self.client.get(reverse("viewer:gallery", args=[self.v3.pk]))
         self.assertContains(resp, ">Deleted</span>")
         self.assertNotContains(resp, "No archives")
         self.assertNotContains(resp, "2 archives")

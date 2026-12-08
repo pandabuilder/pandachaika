@@ -115,15 +115,10 @@
           {{ user_form.email.errors }}
           <div class="form-text">Used for the notifications below{% if user.is_staff %} and the admin report emails{% endif %}.</div>
         </div>
-        <div class="dm-lbl px-3 pt-2 pb-1">Email notifications</div>
+        <div class="dm-lbl px-3 pt-2 pb-1">Notifications</div>
         {{ profile_form.non_field_errors }}
-        <div class="form-check form-switch pf-switch">
-          <input class="form-check-input" type="checkbox" role="switch" name="{{ profile_form.notify_new_submissions.html_name }}" id="{{ profile_form.notify_new_submissions.id_for_label }}"{% if profile_form.notify_new_submissions.value %} checked{% endif %}>
-          <label class="form-check-label" for="{{ profile_form.notify_new_submissions.id_for_label }}">New submissions</label>
-          <div class="pf-desc">When someone submits galleries for approval.{% if not perms.viewer.approve_gallery %} <span class="dm-dim">Needs the approve galleries permission.</span>{% endif %}</div>
-        </div>
         <a class="d-block pf-switch pf-link" href="{% url 'viewer:notification-settings' %}">
-          <span class="fw-semibold"><i class="fas fa-bell me-1"></i>Wanted gallery found, and other notifications</span>
+          <span class="fw-semibold"><i class="fas fa-bell me-1"></i>Wanted gallery found, new submissions{% if user.is_staff %}, failed tasks{% endif %} and other notifications</span>
           <div class="pf-desc">Set up on the Notifications page: Pushover, webhooks or email{% if notification_channel_count %}, {{ notification_channel_count }} active channel{{ notification_channel_count|pluralize }}{% endif %}. <i class="fas fa-angle-right"></i></div>
         </a>
         {% comment %}Stored on the profile but nothing sends it yet: shown disabled, not part of the form.{% endcomment %}
@@ -399,8 +394,8 @@
           document.getElementById('browser-token').scrollIntoView({ behavior: 'smooth', block: 'center' });
         });
         panel.querySelectorAll('[data-pf-dismiss]').forEach(function (btn) {
-          btn.addEventListener('click', function () {
-            if (btn.classList.contains('btn-close') && !window.confirm('Close it? The token will not be shown again.')) return;
+          btn.addEventListener('click', async function () {
+            if (btn.classList.contains('btn-close') && !(await PG.confirm('Close it? The token will not be shown again.', { confirmText: 'Close', variant: 'warning' }))) return;
             secret.value = '';
             panel.remove();
           });

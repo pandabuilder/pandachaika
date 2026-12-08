@@ -15,8 +15,12 @@ User = get_user_model()
 
 class CallbackMigrationTests(TestCase):
 
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.user = User.objects.create_user(username="callbackuser", password="password123")
+
     def setUp(self):
-        self.user = User.objects.create_user(username="callbackuser", password="password123")
         self.settings = Settings(load_from_disk=False)
         self.parser = BaseParser(self.settings)
 

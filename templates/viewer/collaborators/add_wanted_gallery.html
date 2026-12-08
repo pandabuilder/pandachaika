@@ -1,23 +1,36 @@
 {% extends "viewer/base.html" %}
+{% load static compress %}
 {% block title %}Add new Wanted Gallery | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
 
-{% load static %}
+{% block extra_head %}
+  {% compress css %}
+    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+  {% endcompress %}
+{% endblock %}
 
 {% block content %}
-  {% if messages %}
-    {% for message in messages %}
-      <div class="alert {% if message.tags %}alert-{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
-    {% endfor %}
-  {% endif %}
-  <div class="page-header">
-  <h2>Add new Wanted Gallery</h2>
-  <p class="lead">Add a new Wanted Gallery. It will be prefilled from another Wanted Gallery if a parameter is present</p>
+<div class="container-fluid py-3">
+  {% include "viewer/include/dm_messages.html" %}
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h3 mb-1"><i class="fas fa-plus-circle text-info me-2"></i>Add New Wanted Gallery</h2>
+      <p class="mb-0 small">Add a new Wanted Gallery. It will be prefilled from another Wanted Gallery if a parameter is present.</p>
+    </div>
+    <a href="{% url 'viewer:wanted-galleries' %}" class="btn btn-outline-secondary btn-sm">
+      <i class="fas fa-arrow-left me-1"></i>Wanted Galleries
+    </a>
   </div>
-  {% if perms.viewer.add_wantedgallery %}
-  {% include 'viewer/include/wanted_gallery_edit.html' with collapsed=1 %}
-  {% endif %}
 
+  {% if perms.viewer.add_wantedgallery %}
+    <div class="dm-card">
+      <div class="dm-card-header"><i class="fas fa-sliders-h text-info me-1"></i>Wanted Gallery definition</div>
+      <div class="p-3">
+        {% include 'viewer/include/wanted_gallery_edit.html' with collapsed=1 %}
+      </div>
+    </div>
+  {% endif %}
+</div>
 {% endblock %}
 {% block afterJQ %}
   {{ edit_form.media }}

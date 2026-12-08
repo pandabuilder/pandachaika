@@ -1,5 +1,5 @@
 /*
- * Archive and gallery detail pages (archive_new.html, gallery_new.html), on top of dm-pages.css.
+ * Archive and gallery detail pages (archive.html, gallery.html), on top of dm-pages.css.
  *
  * The information goes first: the tools are in a sidebar on the right (in a panel that slides over the page on small
  * screens), or in a bar at the bottom of the window for anonymous users, who only have a few. Only the download is
@@ -50,11 +50,11 @@ body:has(.offcanvas-backdrop) { padding-right: 0 !important; }
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.dm-page-header h2.dt-title.archive-diff { color: #ff4747; }
+.dm-page-header h2.dt-title.archive-diff { color: var(--pg-semantic-danger-strong); }
 .dt-subtitle {
   flex-shrink: 0;
   line-height: 1.5rem;
-  color: #7dd3fc;
+  color: var(--pg-accent-subtitle);
   letter-spacing: 0.02em;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -95,14 +95,14 @@ body:has(.offcanvas-backdrop) { padding-right: 0 !important; }
 /* The cover goes before the details, away from the tools */
 .dt-layout { display: grid; gap: 0 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
 #inline-cover-container { order: -1; }
-#inline-cover-container img { max-width: 100%; max-height: 480px; object-fit: contain; border-radius: 4px; }
+#inline-cover-container img { max-width: 100%; max-height: 480px; object-fit: contain; border-radius: var(--pg-radius-sm); }
 @container (min-width: 580px) {
   html.show-inline-cover .dt-layout:has(> #inline-cover-container) { grid-template-columns: clamp(13rem, 20%, 20rem) minmax(0, 1fr); }
   #inline-cover-container { position: sticky; top: 0.75rem; }
 }
 
 /* --- Tools --- */
-.dt-tools { border-radius: 8px; }
+.dt-tools { border-radius: var(--pg-radius-card); }
 .dt-group { padding: 0.4rem 0.6rem 0.5rem; }
 .dt-group + .dt-group { border-top: 1px solid var(--pg-border-subtle); }
 /* A group without any tool for this user */
@@ -148,11 +148,11 @@ body:has(.offcanvas-backdrop) { padding-right: 0 !important; }
   --bs-btn-color: var(--pg-text-primary);
   --bs-btn-bg: var(--pg-bg-inset);
   --bs-btn-border-color: var(--pg-border);
-  --bs-btn-hover-color: #fff;
-  --bs-btn-hover-bg: #003a78;
+  --bs-btn-hover-color: var(--pg-text-on-active);
+  --bs-btn-hover-bg: var(--pg-bg-btn-hover);
   --bs-btn-hover-border-color: var(--pg-accent-blue);
-  --bs-btn-active-color: #fff;
-  --bs-btn-active-bg: #1b5cad;
+  --bs-btn-active-color: var(--pg-text-on-active);
+  --bs-btn-active-bg: var(--pg-bg-active);
   --bs-btn-active-border-color: var(--pg-accent-blue);
   --bs-btn-disabled-color: var(--pg-text-secondary);
   --bs-btn-disabled-bg: transparent;
@@ -167,29 +167,33 @@ body:has(.offcanvas-backdrop) { padding-right: 0 !important; }
 .dt-btn.disabled,
 .dt-btn:disabled { pointer-events: auto; cursor: not-allowed; }
 .dt-btn.dt-primary {
-  --bs-btn-color: #00142c;
+  --bs-btn-color: var(--pg-text-on-accent);
   --bs-btn-bg: var(--pg-accent-blue);
   --bs-btn-border-color: var(--pg-accent-blue);
-  --bs-btn-hover-color: #00142c;
-  --bs-btn-hover-bg: #6cc6fb;
-  --bs-btn-hover-border-color: #6cc6fb;
+  --bs-btn-hover-color: var(--pg-text-on-accent);
+  --bs-btn-hover-bg: var(--pg-accent-blue-hover);
+  --bs-btn-hover-border-color: var(--pg-accent-blue-hover);
   font-weight: 600;
 }
 .dt-btn.dt-primary > .fas { color: inherit; }
 /* The line between the download button and its menu */
-.dt-primary + .dt-primary { border-left-color: #00142c; }
+.dt-primary + .dt-primary { border-left-color: var(--pg-text-on-accent); }
 .dt-btn.dt-warning > .fas,
-.dt-btn.dt-warning > .far { color: #ffc107; }
-.dt-btn.dt-success > .fas { color: #4cd964; }
-.dt-btn.dt-danger { --bs-btn-border-color: #8b2c3c; --bs-btn-hover-bg: #8b1a2b; --bs-btn-hover-border-color: #f86c7d; }
-.dt-btn.dt-danger > .fas { color: #f86c7d; }
-.dt-btn.dt-danger:hover > .fas { color: #fff; }
+.dt-btn.dt-warning > .far { color: var(--pg-semantic-warning); }
+.dt-btn.dt-success > .fas { color: var(--pg-semantic-success); }
+.dt-btn.dt-danger {
+  --bs-btn-border-color: var(--pg-border-danger);
+  --bs-btn-hover-bg: var(--pg-semantic-danger-bg);
+  --bs-btn-hover-border-color: var(--pg-semantic-danger);
+}
+.dt-btn.dt-danger > .fas { color: var(--pg-semantic-danger); }
+.dt-btn.dt-danger:hover > .fas { color: var(--pg-text-on-active); }
 /* In a group the red border would show on one side only */
 .btn-group > .dt-btn.dt-danger { --bs-btn-border-color: var(--pg-border); }
 /* Current value of a group of choices. Not dimmed like the other disabled buttons. */
 .dt-btn.dt-current {
-  --bs-btn-disabled-color: #fff;
-  --bs-btn-disabled-bg: #1b5cad;
+  --bs-btn-disabled-color: var(--pg-text-on-active);
+  --bs-btn-disabled-bg: var(--pg-bg-active);
   --bs-btn-disabled-border-color: var(--pg-accent-blue);
   --bs-btn-disabled-opacity: 1;
   cursor: default;
@@ -197,9 +201,9 @@ body:has(.offcanvas-backdrop) { padding-right: 0 !important; }
 
 /* Opens a form at the start of the content */
 .dt-btn .dt-chevron { float: right; margin: 0; line-height: inherit; font-size: 0.75em; transition: transform 0.15s ease; }
-.dt-btn[aria-expanded="true"] .dt-chevron { transform: rotate(180deg); }
+.dt-btn[aria-expanded='true'] .dt-chevron { transform: rotate(180deg); }
 .dt-btn .dt-count { margin-left: 0.25rem; background: var(--pg-bg-darkest); color: var(--pg-text-secondary); }
-.dt-btn .dt-count.has-marks { background: var(--pg-accent-green); color: #fff; }
+.dt-btn .dt-count.has-marks { background: var(--pg-accent-green); color: var(--pg-text-on-active); }
 
 /* After the tools, and always in view if they have to be scrolled */
 .dt-tray {
@@ -219,7 +223,7 @@ body:has(.offcanvas-backdrop) { padding-right: 0 !important; }
   --bs-dropdown-border-color: var(--pg-border);
   --bs-dropdown-color: var(--pg-text-primary);
   --bs-dropdown-link-color: var(--pg-text-primary);
-  --bs-dropdown-link-hover-color: #fff;
+  --bs-dropdown-link-hover-color: var(--pg-text-on-active);
   --bs-dropdown-link-hover-bg: var(--pg-bg-hover);
   --bs-dropdown-header-color: var(--pg-text-secondary);
   --bs-dropdown-divider-bg: var(--pg-border);
@@ -245,7 +249,7 @@ body:has(.offcanvas-backdrop) { padding-right: 0 !important; }
     bottom: 1rem;
     z-index: 1030;
     border-radius: 999px;
-    box-shadow: 0 4px 16px rgba(0, 10, 25, 0.8);
+    box-shadow: var(--pg-shadow-fab);
   }
 }
 
@@ -262,7 +266,7 @@ body:has(.offcanvas-backdrop) { padding-right: 0 !important; }
   body:has(.dt-strip) #content,
   .dt-page:has(> .dt-strip) { padding-bottom: 0 !important; margin-bottom: 0; }
   /* At the very bottom both when it's stuck and at the end of the page */
-  .dm-actionbar.dt-strip { margin: auto 0 0; border-bottom: 0; border-radius: 8px 8px 0 0; }
+  .dm-actionbar.dt-strip { margin: auto 0 0; border-bottom: 0; border-radius: var(--pg-radius-card) var(--pg-radius-card) 0 0; }
 }
 
 /* --- View options (js/detail_pages.js), lit while their part of the page is shown --- */
@@ -270,7 +274,7 @@ body:has(.offcanvas-backdrop) { padding-right: 0 !important; }
 .dt-toggle {
   --bs-btn-color: var(--pg-text-secondary);
   --bs-btn-border-color: var(--pg-border);
-  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-color: var(--pg-text-on-active);
   --bs-btn-hover-border-color: var(--pg-accent-blue);
   --bs-btn-font-size: 0.78rem;
   --bs-btn-padding-x: 0.35rem;
@@ -282,8 +286,8 @@ body:has(.offcanvas-backdrop) { padding-right: 0 !important; }
 html.show-inline-cover #btn-toggle-inline-cover,
 html.show-archive-filepath #btn-toggle-filepath,
 html:not(.hide-regular-viewer) #btn-toggle-regular-viewer {
-  color: #fff;
-  background-color: #1b5cad;
+  color: var(--pg-text-on-active);
+  background-color: var(--pg-bg-active);
   border-color: var(--pg-accent-blue);
 }
 #view-mode-group { margin-top: 0.4rem; }
@@ -305,8 +309,8 @@ html.hide-regular-viewer #regular-viewer-container { display: none; }
 .dm-kv .dm-kv-val small { white-space: nowrap; }
 .dm-kv .dm-kv-val.text-nowrap { flex-shrink: 0; }
 .dm-kv .dm-kv-val { min-width: 0; overflow-wrap: anywhere; }
-.dm-kv .dm-kv-val.dm-same { color: #4cd964; }
-.dt-kv-diff { display: block; font-size: 0.78rem; font-weight: 400; color: #ffc107; }
+.dm-kv .dm-kv-val.dm-same { color: var(--pg-semantic-success); }
+.dt-kv-diff { display: block; font-size: 0.78rem; font-weight: 400; color: var(--pg-semantic-warning); }
 /* Wide lists: values next to their names */
 .dt-kv-left .dm-kv-key { flex: 0 0 9.5rem; }
 .dt-kv-left li { justify-content: flex-start; }
@@ -323,8 +327,8 @@ html.hide-regular-viewer #regular-viewer-container { display: none; }
 .dt-tag-list { display: flex; flex-wrap: wrap; gap: 0.3rem; min-width: 0; }
 .dt-tag-list .dm-chip { padding: 0.1rem 0.6rem; border-radius: 0.8rem; overflow-wrap: anywhere; }
 .dt-tags .dt-custom-tags { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--pg-border-subtle); }
-.dt-custom-tags .dm-chip { border-color: #8a6d1a; }
-.dt-custom-tags .dm-chip:hover { border-color: #ffc107; }
+.dt-custom-tags .dm-chip { border-color: var(--pg-border-custom-tag); }
+.dt-custom-tags .dm-chip:hover { border-color: var(--pg-semantic-warning); }
 .dt-text { padding: 0.75rem 1rem; overflow-wrap: anywhere; }
 .dt-list { margin: 0; padding: 0; list-style: none; }
 .dt-list li { display: flex; align-items: baseline; gap: 0.6rem; padding: 0.4rem 1rem; border-bottom: 1px solid var(--pg-border-subtle); }
@@ -342,7 +346,7 @@ html.hide-regular-viewer #regular-viewer-container { display: none; }
   min-width: 0;
   background: var(--pg-bg-inset);
   border: 1px solid var(--pg-border-subtle);
-  border-radius: 6px;
+  border-radius: var(--pg-radius-panel);
 }
 .dt-mark.dt-mark-unindexed { background: transparent; border-style: dashed; }
 .dt-mark-head { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.45rem 0.75rem 0; font-weight: 600; overflow-wrap: anywhere; }
@@ -356,20 +360,22 @@ html.hide-regular-viewer #regular-viewer-container { display: none; }
 
 /* --- Viewer --- */
 #img-container { padding: 1rem; text-align: center; }
-#img-container img { border: 1px solid var(--pg-border-subtle); border-radius: 4px; }
+#img-container img { border: 1px solid var(--pg-border-subtle); border-radius: var(--pg-radius-sm); }
 
-/* --- Edit and manage panels, shared with the old archive page --- */
+/* --- Inline edit and manage panels --- */
 .dt-page #change-archive-form .card,
 .dt-page #manage-archive-form .card {
-  --bs-dark-rgb: 0, 26, 76;
+  background-color: var(--pg-bg-card) !important;
+  color: var(--pg-text-primary);
   border: 1px solid var(--pg-border) !important;
-  border-radius: 8px;
+  border-radius: var(--pg-radius-card);
 }
 .dt-page #change-archive-form .card-header,
 .dt-page #manage-archive-form .card-header {
-  --bs-dark-rgb: 0, 40, 85;
+  background-color: var(--pg-bg-card-header) !important;
+  color: var(--pg-text-primary);
   border-color: var(--pg-border) !important;
-  border-radius: 8px 8px 0 0;
+  border-radius: var(--pg-radius-card) var(--pg-radius-card) 0 0;
 }
 .dt-page #change-archive-form .border-secondary { border-color: var(--pg-border) !important; }
 .dt-page #change-archive-form .table-dark,
@@ -400,7 +406,7 @@ html.hide-regular-viewer #regular-viewer-container { display: none; }
 .da-summary {
   background: var(--pg-bg-inset);
   border: 1px solid var(--pg-border-subtle);
-  border-radius: 6px;
+  border-radius: var(--pg-radius-panel);
   padding: 0.65rem 0.85rem;
 }
 .da-summary-title {
@@ -427,10 +433,10 @@ html.hide-regular-viewer #regular-viewer-container { display: none; }
   display: block;
   margin-top: 0.45rem;
   padding: 0.3rem 0.5rem;
-  border-radius: 4px;
+  border-radius: var(--pg-radius-sm);
   background: var(--pg-bg-darkest);
   border: 1px solid var(--pg-border-subtle);
-  color: #90caf9;
+  color: var(--pg-accent-code);
   font-size: 0.78rem;
   word-break: break-all;
 }
@@ -443,11 +449,11 @@ html.hide-regular-viewer #regular-viewer-container { display: none; }
   --bs-btn-color: var(--pg-text-primary);
   --bs-btn-bg: var(--pg-bg-inset);
   --bs-btn-border-color: var(--pg-border);
-  --bs-btn-hover-color: #ffffff;
-  --bs-btn-hover-bg: #003a78;
+  --bs-btn-hover-color: var(--pg-text-on-active);
+  --bs-btn-hover-bg: var(--pg-bg-btn-hover);
   --bs-btn-hover-border-color: var(--pg-accent-blue);
-  --bs-btn-active-color: #ffffff;
-  --bs-btn-active-bg: #1b5cad;
+  --bs-btn-active-color: var(--pg-text-on-active);
+  --bs-btn-active-bg: var(--pg-bg-active);
   --bs-btn-active-border-color: var(--pg-accent-blue);
   --bs-btn-disabled-color: var(--pg-text-dim);
   --bs-btn-disabled-bg: transparent;
@@ -455,8 +461,8 @@ html.hide-regular-viewer #regular-viewer-container { display: none; }
   font-size: 0.82rem;
 }
 .da-preset-btn.active {
-  color: #ffffff;
-  background-color: #1b5cad;
+  color: var(--pg-text-on-active);
+  background-color: var(--pg-bg-active);
   border-color: var(--pg-accent-blue);
 }
 .da-options {
@@ -472,7 +478,7 @@ html.hide-regular-viewer #regular-viewer-container { display: none; }
   padding: 0.55rem 0.75rem;
   background: var(--pg-bg-inset);
   border: 1px solid var(--pg-border-subtle);
-  border-radius: 6px;
+  border-radius: var(--pg-radius-panel);
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
@@ -488,28 +494,28 @@ html.hide-regular-viewer #regular-viewer-container { display: none; }
   cursor: pointer;
 }
 .da-option .form-check-input:checked {
-  background-color: #1b5cad;
+  background-color: var(--pg-bg-active);
   border-color: var(--pg-accent-blue);
 }
 .da-option.da-option-danger .form-check-input:checked {
-  background-color: #b02a37;
-  border-color: #f86c7d;
+  background-color: var(--pg-semantic-danger-checked);
+  border-color: var(--pg-semantic-danger);
 }
 .da-option.da-option-warning .form-check-input:checked {
-  background-color: #b8860b;
-  border-color: #ffc107;
+  background-color: var(--pg-semantic-warning-checked);
+  border-color: var(--pg-semantic-warning);
 }
 .da-option:has(.form-check-input:checked) {
   background: var(--pg-bg-selected);
   border-color: var(--pg-accent-blue);
 }
 .da-option.da-option-danger:has(.form-check-input:checked) {
-  background: rgba(139, 26, 43, 0.28);
-  border-color: #f86c7d;
+  background: var(--pg-badge-danger-bg);
+  border-color: var(--pg-semantic-danger);
 }
 .da-option.da-option-warning:has(.form-check-input:checked) {
-  background: rgba(255, 193, 7, 0.1);
-  border-color: rgba(255, 193, 7, 0.55);
+  background: var(--pg-badge-warning-bg);
+  border-color: var(--pg-badge-warning-border);
 }
 .da-option-body {
   min-width: 0;
@@ -532,23 +538,23 @@ html.hide-regular-viewer #regular-viewer-container { display: none; }
   line-height: 1.35;
 }
 .da-badge-warning {
-  background: rgba(255, 193, 7, 0.14);
-  color: #ffd666;
-  border: 1px solid rgba(255, 193, 7, 0.35);
+  background: var(--pg-badge-warning-bg);
+  color: var(--pg-badge-warning-color);
+  border: 1px solid var(--pg-badge-warning-border);
   font-size: 0.72rem;
   font-weight: 600;
 }
 .da-badge-danger {
-  background: rgba(248, 108, 125, 0.16);
-  color: #ff9aa8;
-  border: 1px solid rgba(248, 108, 125, 0.4);
+  background: var(--pg-badge-danger-bg);
+  color: var(--pg-badge-danger-color);
+  border: 1px solid var(--pg-badge-danger-border);
   font-size: 0.72rem;
   font-weight: 600;
 }
 .da-badge-source {
-  background: rgba(54, 176, 249, 0.14);
-  color: #7dd3fc;
-  border: 1px solid rgba(54, 176, 249, 0.35);
+  background: var(--pg-badge-info-bg);
+  color: var(--pg-badge-info-color);
+  border: 1px solid var(--pg-badge-info-border);
   font-size: 0.72rem;
   font-weight: 600;
 }
@@ -560,7 +566,15 @@ html.hide-regular-viewer #regular-viewer-container { display: none; }
 }
 /* Not limited by the panel, when it's inside it */
 .popover-custom-length { width: max-content; max-width: min(850px, calc(100vw - 1.5rem)); }
-.popover .dt-hashes { width: 400px; max-width: 100%; font-family: monospace; font-size: 0.85rem; color-scheme: dark; background: var(--pg-bg-darkest); color: var(--pg-text-primary); border-color: var(--pg-border); }
+.popover .dt-hashes {
+  width: 400px;
+  max-width: 100%;
+  font-family: var(--pg-font-mono);
+  font-size: 0.85rem;
+  background: var(--pg-bg-darkest);
+  color: var(--pg-text-primary);
+  border-color: var(--pg-border);
+}
 .popover .dt-files { width: 800px; max-width: 100%; overflow-x: auto; }
 
 /* --- Small screens --- */
