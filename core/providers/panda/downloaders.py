@@ -21,7 +21,7 @@ from core.base.utilities import (
 )
 from core.downloaders.handlers import BaseDownloader, BaseInfoDownloader, BaseFakeDownloader, BaseTorrentDownloader
 from core.downloaders.torrent import get_torrent_client
-from .utilities import TorrentHTMLParser, get_archive_link_from_html_page
+from .utilities import PandaTorrent, get_archive_link_from_html_page, get_torrents_from_html_page
 from viewer.models import Archive
 from core.base.utilities import available_filename, replace_illegal_name
 
@@ -445,27 +445,36 @@ class TorrentDownloader(BaseTorrentDownloader):
         return response
 
     @staticmethod
-    def validate_torrent(
-        torrent_link: str, seeds: int, posted_date: str, gallery_posted_date: datetime | None
-    ) -> tuple[bool, list[str]]:
-        validated = True
+    def validate_torrent(torrent: PandaTorrent, gallery_posted_date: datetime | None) -> tuple[bool, list[str]]:
         reasons = []
-        if not torrent_link:
-            validated = False
+        if not torrent.link:
             reasons.append("Invalid URL.")
         else:
-            if seeds <= 0:
-                validated = False
+            if torrent.seeds <= 0:
                 reasons.append("Less than 1 seed.")
-            if not posted_date or not gallery_posted_date:
-                validated = False
+            if not torrent.posted or not gallery_posted_date:
                 reasons.append("Did not get a correct posted time.")
+            elif torrent.posted < gallery_posted_date:
+                reasons.append("Posted before gallery posted time.")
+        return not reasons, reasons
+
+    @classmethod
+    def choose_torrent(
+        cls, torrents: list[PandaTorrent], gallery_posted_date: datetime | None
+    ) -> tuple[PandaTorrent | None, list[str]]:
+        """The largest torrent that passes validation (resampled torrents are smaller than the original),
+        then the one with more seeds. Without one, the reasons each torrent was rejected."""
+        valid = []
+        rejections = []
+        for torrent in torrents:
+            validated, reasons = cls.validate_torrent(torrent, gallery_posted_date)
+            if validated:
+                valid.append(torrent)
             else:
-                parsed_posted_date = datetime.strptime(posted_date, "%Y-%m-%d %H:%M %z")
-                if parsed_posted_date < gallery_posted_date:
-                    validated = False
-                    reasons.append("Posted before gallery posted time.")
-        return validated, reasons
+                rejections.append("{}: {}".format(torrent.link, " ".join(reasons)))
+        if not valid:
+            return None, rejections
+        return max(valid, key=lambda torrent: (torrent.size or 0, torrent.seeds)), []
 
     def start_download(self) -> None:
 
@@ -496,33 +505,29 @@ class TorrentDownloader(BaseTorrentDownloader):
             self.return_code = 0
             return
 
-        torrent_page_parser = TorrentHTMLParser()
-        torrent_page_parser.feed(r.text)
+        torrents = get_torrents_from_html_page(r.text)
 
-        torrent_link = torrent_page_parser.torrent
-
-        if not torrent_link:
+        if not torrents:
             logger.info("Could not get torrent link.")
             self.return_code = 0
             return
 
-        validated, reasons = self.validate_torrent(
-            torrent_link, torrent_page_parser.seeds, torrent_page_parser.posted_date, self.gallery.posted
-        )
+        torrent, rejections = self.choose_torrent(torrents, self.gallery.posted)
 
-        if not validated:
+        if not torrent:
             logger.info(
-                "Torrent for gallery: {} for did not pass validation, reasons: {}"
-                ", skipping.".format(self.gallery.link, " ".join(reasons))
+                "No torrent for gallery: {} passed validation, reasons: {}"
+                ", skipping.".format(self.gallery.link, " ".join(rejections))
             )
             self.return_code = 0
             return
 
+        torrent_link = torrent.link
         m = re.match(r"(.*?)(\?p=\d+)", torrent_link)
         if m and m.group(1):
             torrent_link = m.group(1)
 
-        logger.info("Adding torrent to client, seeds: {}".format(torrent_page_parser.seeds))
+        logger.info("Adding torrent to client, seeds: {}".format(torrent.seeds))
         self.connect_and_download(client, torrent_link)
 
     def update_archive_db(self, default_values: DataDict) -> "Archive | None":

@@ -1,15 +1,17 @@
 [Unit]
 Description=Panda Backup
 Documentation=https://github.com/pandabuilder/pandachaika
-After=local-fs.target network.target
+After=local-fs.target network.target postgresql.service
 
 [Service]
 Type=simple
 User=%i
 WorkingDirectory=/home/panda/pandabackup/
-ExecStart=/home/panda/pandabackup/env/python /home/panda/pandabackup/server.py -c /home/panda/pandabackup/
-ExecReload=/bin/kill -USR2 $MAINPID
-KillMode=process
+ExecStart=/home/panda/pandabackup/.venv/bin/python /home/panda/pandabackup/server.py -c /home/panda/pandabackup/
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
 
 [Install]
 WantedBy=multi-user.target

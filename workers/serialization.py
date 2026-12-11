@@ -35,7 +35,6 @@ EXCLUDED_SETTINGS_ATTRIBUTES = {
     "current_task_id",
     "current_task_priority",
     "fatal",
-    "cherrypy_auto_restart",
     "download_progress_checker_startup",
     "archive_download_queue_startup",
     "webserver",
@@ -315,8 +314,43 @@ def deserialize_settings_options(base_settings: Settings | None, options: dict[s
         except Exception:
             pass
 
+    # Apply declarative downloader/gallery policy directives first so explicit per-field or
+    # per-provider overrides in the same options dict take precedence over policy defaults.
+    if options.get("add_as_deleted") is True:
+        new_settings.set_add_as_deleted()
+    allow_type_dl = options.get("allow_type_downloaders_only")
+    if isinstance(allow_type_dl, str) and allow_type_dl:
+        new_settings.allow_type_downloaders_only(allow_type_dl)
+    enable_dl = options.get("enable_downloader_only")
+    if isinstance(enable_dl, str) and enable_dl:
+        new_settings.enable_downloader_only(enable_dl)
+    allow_dls = options.get("allow_downloaders_only")
+    if isinstance(allow_dls, dict) and allow_dls.get("downloaders"):
+        new_settings.allow_downloaders_only(
+            list(allow_dls["downloaders"]),
+            replace_existing=bool(allow_dls.get("replace_existing", True)),
+            retry_failed=bool(allow_dls.get("retry_failed", True)),
+            redownload=bool(allow_dls.get("redownload", False)),
+        )
+
+    _SKIP_OPTION_KEYS = {
+        "user_id",
+        "archive_user",
+        "monitored_link_id",
+        "monitored_link",
+        "crawl_request",
+        "crawl_batch",
+        "replace_parent_archive_id",
+        "allow_type_downloaders_only",
+        "enable_downloader_only",
+        "allow_downloaders_only",
+        "all_providers",
+    }
+
     for k, v in options.items():
-        if k in ("user_id", "archive_user", "monitored_link_id", "monitored_link") or k in LEGACY_SECTION_MODEL_KEYS:
+        if k in _SKIP_OPTION_KEYS or k in LEGACY_SECTION_MODEL_KEYS:
+            continue
+        if k == "add_as_deleted" and v is True:
             continue
 
         if k in ("proxy", "_proxy") and v:
@@ -397,6 +431,17 @@ def deserialize_settings_options(base_settings: Settings | None, options: dict[s
             setattr(new_settings, k, dict(v))
         else:
             setattr(new_settings, k, v)
+
+    all_providers_overrides = options.get("all_providers")
+    if isinstance(all_providers_overrides, dict) and all_providers_overrides:
+        for prov_obj in new_settings.providers.values():
+            for p_attr, p_val in all_providers_overrides.items():
+                if p_attr == "how_long_after_already_seen" and isinstance(p_val, (int, float)):
+                    p_val = timedelta(seconds=p_val)
+                if p_attr in ("proxy", "_proxy") and p_val:
+                    prov_obj.proxy = str(p_val)
+                elif hasattr(prov_obj, p_attr):
+                    setattr(prov_obj, p_attr, p_val)
 
     if getattr(new_settings, "proxy", ""):
         for prov_obj in new_settings.providers.values():

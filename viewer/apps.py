@@ -5,6 +5,7 @@ from django.conf import settings
 
 
 class ViewerConfig(AppConfig):
+    default_auto_field = "django.db.models.BigAutoField"
     name = "viewer"
 
     def ready(self) -> None:

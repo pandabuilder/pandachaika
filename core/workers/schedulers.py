@@ -10,7 +10,7 @@ from core.base.setup import Settings
 logger = logging.getLogger(__name__)
 
 
-class BaseScheduler(object):
+class BaseScheduler:
 
     thread_name = "task"
 
@@ -79,12 +79,12 @@ class BaseScheduler(object):
     def job(self) -> None:
         raise NotImplementedError
 
+    def _is_local_worker(self, force_local: bool) -> bool:
+        return force_local or bool(getattr(self.settings, "is_worker_process", False))
+
     def is_running_locally(self) -> bool:
-        """Check if scheduler thread is alive in the current process."""
-        for thread in threading.enumerate():
-            if thread.name == self.thread_name and thread.is_alive() and not self.stop.is_set():
-                return True
-        return False
+        """Check if this scheduler's thread is alive in the current process."""
+        return bool(self.job_thread is not None and self.job_thread.is_alive() and not self.stop.is_set())
 
     def is_running(self) -> bool:
         """Check if scheduler is running locally or in a background worker process."""
@@ -98,9 +98,7 @@ class BaseScheduler(object):
 
     def start_running(self, timer=None, force_local: bool = False) -> None:
         """Start running the scheduler. If in web process, requests the worker process to start it."""
-        is_worker = force_local or getattr(self.settings, "is_worker_process", False)
-
-        if is_worker:
+        if self._is_local_worker(force_local):
             if self.is_running_locally():
                 return
 
@@ -143,9 +141,7 @@ class BaseScheduler(object):
 
     def stop_running(self, force_local: bool = False) -> None:
         """Stop running the scheduler. If in web process, requests the worker process to stop it."""
-        is_worker = force_local or getattr(self.settings, "is_worker_process", False)
-
-        if is_worker:
+        if self._is_local_worker(force_local):
             self.stop.set()
             try:
                 from workers.models import SchedulerState
@@ -162,9 +158,7 @@ class BaseScheduler(object):
 
     def force_run(self, force_local: bool = False) -> None:
         """Force immediate run of the scheduler."""
-        is_worker = force_local or getattr(self.settings, "is_worker_process", False)
-
-        if is_worker:
+        if self._is_local_worker(force_local):
             self.stop_running(force_local=True)
             self.force_run_once = True
             self.start_running(force_local=True)

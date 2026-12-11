@@ -1,6 +1,6 @@
 {% extends "viewer/base.html" %}
 {% load static viewer_extras %}
-{% block title %}Non-matched Archives | {{ block.super }}{% endblock %}
+{% block title %}Archive Matching | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
 
 {% block extra_head %}
@@ -18,42 +18,46 @@
   <!-- Header -->
   <div class="dm-page-header">
     <div>
-      <h2 class="h3 mb-1"><i class="fas fa-unlink text-info me-2"></i>Archives not Matched</h2>
+      <h2 class="h3 mb-1"><i class="fas fa-link text-info me-2"></i>Archive Matching</h2>
       <p class="mb-0 small">
-        Archives without a gallery. Find candidates in the gallery database or on the providers' sites, link the right one, or delete the archive.
+        Link archives to their gallery. Find candidate galleries in the database{% if can_web_match %} or on the providers' sites{% endif %}, link the right one{% if can_delete %}, or delete unmatched archives{% endif %}.
       </p>
     </div>
     <div class="d-flex flex-wrap gap-2">
-      <a href="{% url 'viewer:match-archives' %}" class="btn btn-outline-info btn-sm"><i class="fas fa-link me-1"></i>Archive Matching</a>
-      <a href="{% url 'viewer:stats-workers' %}" class="btn btn-outline-secondary btn-sm"><i class="fas fa-tasks me-1"></i>Workers Dashboard</a>
+      {% if user.is_staff %}
+        <a href="{% url 'viewer:stats-workers' %}" class="btn btn-outline-info btn-sm"><i class="fas fa-tasks me-1"></i>Workers Dashboard</a>
+      {% endif %}
+      {% if user.is_staff or perms.viewer.read_activity_logs %}
+        <a href="{% url 'viewer:activity-event-log' %}?actions=MATCH_ARCHIVE&apply=" class="btn btn-outline-secondary btn-sm"><i class="fas fa-stream me-1"></i>Match history</a>
+      {% endif %}
     </div>
   </div>
 
   <!-- Overview tiles -->
   <div class="row g-2 mb-3">
     <div class="col-6 col-md-3">
-      <a class="dm-stat{% if 'with-possible-matches' not in request.GET and 'without-possible-matches' not in request.GET %} active{% endif %}" href="{% url 'viewer:archives-not-matched' %}">
+      <a class="dm-stat{% if 'with-possible-matches' not in request.GET and 'without-possible-matches' not in request.GET and 'show-matched' not in request.GET %} active{% endif %}" href="{% url 'viewer:match-archives' %}">
         <div class="dm-lbl">Unmatched archives</div>
         <div class="dm-val text-warning">{{ stats.unmatched }}</div>
         <div class="dm-stat-sub">{{ results.paginator.count }} matching filter</div>
       </a>
     </div>
     <div class="col-6 col-md-3">
-      <a class="dm-stat{% if 'with-possible-matches' in request.GET %} active{% endif %}" href="{% url 'viewer:archives-not-matched' %}?with-possible-matches=1">
+      <a class="dm-stat{% if 'with-possible-matches' in request.GET %} active{% endif %}" href="{% url 'viewer:match-archives' %}?with-possible-matches=1">
         <div class="dm-lbl">With candidates</div>
         <div class="dm-val text-info">{{ stats.with_possible }}</div>
         <div class="dm-stat-sub">ready to review</div>
       </a>
     </div>
     <div class="col-6 col-md-3">
-      <a class="dm-stat{% if 'without-possible-matches' in request.GET %} active{% endif %}" href="{% url 'viewer:archives-not-matched' %}?without-possible-matches=1">
+      <a class="dm-stat{% if 'without-possible-matches' in request.GET %} active{% endif %}" href="{% url 'viewer:match-archives' %}?without-possible-matches=1">
         <div class="dm-lbl">Without candidates</div>
         <div class="dm-val text-secondary">{{ stats.without_possible }}</div>
         <div class="dm-stat-sub">select them and find candidates</div>
       </a>
     </div>
     <div class="col-6 col-md-3">
-      <a class="dm-stat" href="{% url 'viewer:stats-workers' %}">
+      {% if user.is_staff %}<a class="dm-stat" href="{% url 'viewer:stats-workers' %}">{% else %}<div class="dm-stat">{% endif %}
         <div class="dm-lbl">Matching workers</div>
         {% if stats.local_running or stats.web_running %}
           <div class="dm-val text-success"><i class="fas fa-cog fa-spin me-1"></i>Running</div>
@@ -62,12 +66,12 @@
           <div class="dm-val text-secondary">Idle</div>
           <div class="dm-stat-sub">ready for a new search</div>
         {% endif %}
-      </a>
+      {% if user.is_staff %}</a>{% else %}</div>{% endif %}
     </div>
   </div>
 
   <!-- Filters -->
-  <form action="{% url 'viewer:archives-not-matched' %}" method="GET" class="dm-card" id="filter-form">
+  <form action="{% url 'viewer:match-archives' %}" method="GET" class="dm-card" id="filter-form">
     <div class="p-3">
       <div class="row g-2 align-items-end">
         <div class="col-lg-4">
@@ -84,7 +88,7 @@
         </div>
         <div class="col-lg-2 d-flex flex-wrap gap-2">
           <button type="submit" name="apply" class="btn btn-info btn-sm"><i class="fas fa-search me-1"></i>Search</button>
-          <a class="btn btn-outline-light btn-sm" href="{% url 'viewer:archives-not-matched' %}"><i class="fas fa-times me-1"></i>Clear</a>
+          <a class="btn btn-outline-light btn-sm" href="{% url 'viewer:match-archives' %}"><i class="fas fa-times me-1"></i>Clear</a>
         </div>
       </div>
       <div class="d-flex flex-wrap align-items-center gap-3 mt-3">
@@ -93,6 +97,8 @@
           <label class="btn btn-outline-secondary" for="f-with-possible">With candidates</label>
           <input type="checkbox" class="btn-check" name="without-possible-matches" value="1" id="f-without-possible" autocomplete="off"{% if "without-possible-matches" in request.GET %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-without-possible">Without candidates</label>
+          <input type="checkbox" class="btn-check" name="show-matched" value="1" id="f-show-matched" autocomplete="off"{% if "show-matched" in request.GET %} checked{% endif %}>
+          <label class="btn btn-outline-secondary" for="f-show-matched">Include matched</label>
           <input type="checkbox" class="btn-check" name="no-custom-tags" value="1" id="f-no-custom-tags" autocomplete="off"{% if "no-custom-tags" in request.GET %} checked{% endif %}>
           <label class="btn btn-outline-secondary" for="f-no-custom-tags">No custom tags</label>
           <input type="checkbox" class="btn-check" name="inline-thumbnails" value="1" id="f-inline-thumbnails" autocomplete="off"{% if inline_thumbnails %} checked{% endif %}>
@@ -151,7 +157,12 @@
                   {% if not archive.crc32 %}<span class="badge bg-warning text-dark" title="No CRC32 yet">Incomplete</span>{% endif %}
                   {% if archive.binned %}<span class="badge bg-dark">Binned</span>{% endif %}
                   <span class="dm-dim ms-1" data-dm-reltime="{{ archive.create_date|date:'c' }}">{{ archive.create_date|date:"Y-m-d H:i" }}</span>
-                  <span class="anm-link-status"></span>
+                  <span class="anm-link-status">
+                    {% if archive.gallery %}
+                      <span class="badge bg-success"><i class="fas fa-link me-1"></i>Matched</span>
+                      <a href="{% url 'viewer:gallery' archive.gallery.pk %}" class="small">{{ archive.gallery.title|truncatechars:80 }}</a>
+                    {% endif %}
+                  </span>
                 </div>
               </div>
               <div class="d-flex flex-column align-items-end gap-1 flex-shrink-0 dm-no-row-toggle">
@@ -161,6 +172,7 @@
                       best {{ archive.best_accuracy|floatformat:2 }}
                     </span>
                   {% endif %}
+                  {% if can_remote_find %}
                   <div class="dropdown">
                     <button class="btn btn-sm btn-outline-info dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Look for candidates for this archive only">
                       <i class="fas fa-search me-1"></i>Find
@@ -176,13 +188,16 @@
                       {% for provider in providers %}
                         <li><button type="button" class="dropdown-item text-light anm-api" data-op="match_archive_internally" data-provider="{{ provider }}" data-clear="1">{{ provider }}</button></li>
                       {% endfor %}
+                      {% if can_web_match %}
                       <li><h6 class="dropdown-header">On the web</h6></li>
                       <li><button type="button" class="dropdown-item text-light anm-api" data-op="match_archive" data-matcher="">All matchers</button></li>
                       {% for matcher, priority in matchers %}
                         <li><button type="button" class="dropdown-item text-light anm-api" data-op="match_archive" data-matcher="{{ matcher }}">{{ matcher }}</button></li>
                       {% endfor %}
+                      {% endif %}
                     </ul>
                   </div>
+                  {% endif %}
                 </div>
                 {% if archive.candidates %}
                   <div class="d-flex gap-1">
@@ -282,41 +297,51 @@
       <div class="d-flex flex-wrap align-items-center gap-2">
         <span class="dm-sel-count" data-dm-sel-count>None selected</span>
         <span class="dm-actionbar-extra dm-lbl ms-2">Find candidates</span>
+        <select name="match_provider" class="dm-actionbar-extra form-select form-select-sm" style="width: auto;" title="Only galleries from this provider" aria-label="Provider">
+          <option value="">All providers</option>
+          {% for provider in providers %}
+            <option value="{{ provider }}">{{ provider }}</option>
+          {% endfor %}
+        </select>
+        <select name="matcher_type" class="dm-actionbar-extra form-select form-select-sm" style="width: auto;" title="Matching method" aria-label="Matching method">
+          {% for matcher_type in matcher_types %}
+            <option value="{{ matcher_type }}">{% if matcher_type == "all" %}All methods{% else %}{{ matcher_type }}{% endif %}</option>
+          {% endfor %}
+        </select>
         <input name="cutoff" type="number" step="0.01" min="0" max="1" class="dm-actionbar-extra form-control form-control-sm" style="width: 6.5rem;" placeholder="Cutoff 0.4" title="Minimum accuracy (0 to 1, default 0.4)">
         <input name="max-matches" type="number" step="1" min="1" class="dm-actionbar-extra form-control form-control-sm" style="width: 5.5rem;" value="10" title="Maximum candidates per archive">
         <div class="dm-actionbar-extra form-check form-switch mb-0" title="Link each archive to its best candidate when it's good enough, instead of only storing candidates">
           <input class="form-check-input" type="checkbox" name="auto_link" id="auto_link">
           <label class="form-check-label small" for="auto_link">Auto-link</label>
         </div>
-        <div class="dropup">
-          <button class="btn btn-sm btn-primary dropdown-toggle" type="button" data-bs-toggle="dropdown" data-dm-needs-selection disabled
-                  {% if stats.local_running %}title="The local matching worker is running, wait for it to finish"{% endif %}>
-            <i class="fas fa-database me-1"></i>In database
-          </button>
-          <ul class="dropdown-menu dm-dropdown-menu p-1" style="max-height: 22rem; overflow-y: auto;">
-            <li><button type="submit" name="create_possible_matches_internal" class="dropdown-item text-light" value="">All providers</button></li>
-            {% for provider in providers %}
-              <li><button type="submit" name="create_possible_matches_internal" class="dropdown-item text-light" value="{{ provider }}">{{ provider }}</button></li>
-            {% endfor %}
-          </ul>
-        </div>
+        <button type="submit" name="create_possible_matches_internal" value="" class="btn btn-sm btn-primary" data-dm-needs-selection disabled
+                {% if stats.local_running %}title="The local matching worker is running, wait for it to finish"{% endif %}>
+          <i class="fas fa-database me-1"></i>In database
+        </button>
+        {% if can_web_match %}
         <div class="dropup">
           <button class="btn btn-sm btn-primary dropdown-toggle" type="button" data-bs-toggle="dropdown" data-dm-needs-selection disabled
                   {% if stats.web_running %}title="The web match worker is running, wait for it to finish"{% endif %}>
             <i class="fas fa-globe me-1"></i>On the web
           </button>
           <ul class="dropdown-menu dm-dropdown-menu p-1" style="max-height: 22rem; overflow-y: auto;">
-            <li><button type="submit" name="create_possible_matches" class="dropdown-item text-light" value="">All matchers</button></li>
+            <li><button type="submit" name="create_possible_matches_web" class="dropdown-item text-light" value="">All matchers</button></li>
             {% for matcher, priority in matchers %}
-              <li><button type="submit" name="create_possible_matches" class="dropdown-item text-light" value="{{ matcher }}">{{ matcher }}</button></li>
+              <li><button type="submit" name="create_possible_matches_web" class="dropdown-item text-light" value="{{ matcher }}">{{ matcher }}</button></li>
             {% endfor %}
           </ul>
         </div>
+        {% endif %}
         <div class="ms-auto d-flex flex-wrap gap-2">
+          <button type="submit" name="auto_select_first_match" value="" class="btn btn-sm btn-outline-success" data-dm-needs-selection disabled
+                  data-dm-confirm="Link {n} selected archive(s) to their best candidate?">
+            <i class="fas fa-magic me-1"></i>Link best candidate
+          </button>
           <button type="submit" name="clear_possible_matches" value="" class="btn btn-sm btn-outline-secondary" data-dm-needs-selection disabled
                   data-dm-confirm="Clear the candidates of {n} selected archive(s)?">
             <i class="fas fa-eraser me-1"></i>Clear candidates
           </button>
+          {% if can_delete %}
           <button type="submit" name="delete_objects" class="btn btn-sm btn-outline-warning" data-dm-needs-selection disabled
                   data-dm-confirm="Delete the records of {n} selected archive(s)? Their files are kept on disk.">
             <i class="fas fa-unlink me-1"></i>Delete records only
@@ -325,6 +350,7 @@
                   data-dm-confirm="PERMANENTLY DELETE {n} selected archive(s) AND their files on disk?">
             <i class="fas fa-trash-alt me-1"></i>Delete archives &amp; files
           </button>
+          {% endif %}
         </div>
       </div>
     </div>
@@ -493,10 +519,16 @@
 
       // Busy matching workers: don't start another search of the same kind.
       {% if stats.local_running %}
-        document.querySelectorAll('button[name="create_possible_matches_internal"]').forEach(function (b) { b.disabled = true; });
+        document.querySelectorAll('button[name="create_possible_matches_internal"]').forEach(function (b) {
+          b.removeAttribute('data-dm-needs-selection');
+          b.disabled = true;
+        });
       {% endif %}
       {% if stats.web_running %}
-        document.querySelectorAll('button[name="create_possible_matches"]').forEach(function (b) { b.disabled = true; });
+        document.querySelectorAll('button[name="create_possible_matches_web"]').forEach(function (b) {
+          b.removeAttribute('data-dm-needs-selection');
+          b.disabled = true;
+        });
       {% endif %}
     });
   </script>

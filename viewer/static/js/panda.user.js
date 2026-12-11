@@ -6,410 +6,460 @@
 // @include     http://exhentai.org/*
 // @include     https://e-hentai.org/*
 // @include     https://exhentai.org/*
-// @version     0.2.04
+// @version     0.3.0
 // @grant       GM_xmlhttpRequest
 // @grant       GM_setValue
 // @grant       GM_getValue
 // ==/UserScript==
 
+(function () {
+    'use strict';
 
-const showConfigModal = () => {
-    let modal = document.getElementById('configModal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.setAttribute('id', 'configModal');
-        modal.setAttribute('class', 'modal');
-        modal.innerHTML = '<div class="modal-content"><div class="modal-header"><span id="closeConfigModal" class="close">×</span><h2>Configuration</h2></div><div class="modal-body"><p id="configModalMessage">Message</p></div><div class="modal-footer"><p>Token:</p><input type="text" id="user-token-text" size="60"/><br/><p>Server URL (no trailing slash):</p><input type="text" id="server-url-text" size="60"/><br/><p>Icon URL (for browser notifications):</p><input type="text" id="icon-url-text" size="60"/><br/><p>Download Reason:</p><input type="text" id="download-reason-text" size="60"/><br/><br/><button id="ok-config-modal" class="modal-button">Save</button><button id="cancel-config-modal" class="modal-button">Cancel</button></div></div>';
-        document.body.appendChild(modal);
-        modal = document.getElementById('configModal');
+    const TITLE = 'Panda Backup';
+    const CRAWL_ICON = 'https://ehgt.org/g/t.png';
 
-        // Get the <span> element that closes the modal
-        let span = document.getElementById("closeConfigModal");
+    // Stored settings: name in the script's data, input id in the configuration dialog, label, default.
+    const SETTINGS = [
+        { key: 'activeUserToken', input: 'pb-user-token', label: 'Token:', fallback: null },
+        { key: 'activeUserServerUrl', input: 'pb-server-url', label: 'Server URL (no trailing slash):', fallback: null },
+        { key: 'activeUserIconUrl', input: 'pb-icon-url', label: 'Icon URL (for browser notifications):', fallback: null },
+        { key: 'activeUserDownloadReason', input: 'pb-download-reason', label: 'Download Reason:', fallback: 'backup' },
+    ];
 
-        document.getElementById('configModalMessage').innerHTML = "Enter the Token, Server URL, Icon URL and Download Reason you want to use for requests to Panda Backup. You can manually reset this values by deleting activeUserToken, activeUserServerUrl, activeUserIconUrl or activeUserDownloadReason from this script's data";
+    // Everything is prefixed with "pb-" so the site's own CSS and ids aren't affected.
+    const CSS = `
+.pb-modal {
+    display: none;
+    position: fixed;
+    z-index: 10001;
+    padding-top: 100px;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    overflow: auto;
+    background-color: rgba(0, 0, 0, 0.4);
+}
+.pb-modal.pb-open {
+    display: block;
+}
+.pb-modal-content {
+    position: relative;
+    background-color: #fefefe;
+    margin: auto;
+    padding: 0;
+    border: 1px solid #888;
+    width: 50%;
+    box-shadow: 0 4px 8px 0 rgba(0, 0, 0, 0.2), 0 6px 20px 0 rgba(0, 0, 0, 0.19);
+    text-align: left;
+}
+.pb-close {
+    color: white;
+    float: right;
+    font-size: 28px;
+    font-weight: bold;
+    background: none;
+    border: 0;
+    cursor: pointer;
+}
+.pb-close:hover,
+.pb-close:focus {
+    color: #000;
+}
+.pb-modal-header,
+.pb-modal-footer {
+    padding: 2px 16px;
+    background-color: #5cb85c;
+    color: white;
+}
+.pb-modal-body {
+    padding: 2px 16px;
+    color: black;
+}
+.pb-modal-footer input {
+    display: block;
+    margin-bottom: 8px;
+}
+.pb-modal-button {
+    background-color: #4CAF50;
+    border: none;
+    color: white;
+    padding: 10px 23px;
+    margin: 0 4px 8px 0;
+    text-align: center;
+    display: inline-block;
+    font-size: 16px;
+    cursor: pointer;
+}
+.pb-settings {
+    position: fixed;
+    top: 10px;
+    right: 10px;
+    z-index: 10000;
+    cursor: pointer;
+    background-color: rgba(255, 255, 255, 0.8);
+    padding: 5px;
+    border: 0;
+    border-radius: 5px;
+    box-shadow: 0 0 5px rgba(0, 0, 0, 0.5);
+}
+.pb-crawl {
+    cursor: pointer;
+}
+.pb-toasts {
+    position: fixed;
+    bottom: 16px;
+    right: 16px;
+    z-index: 10002;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-width: 360px;
+}
+.pb-toast {
+    padding: 8px 12px;
+    border-radius: 5px;
+    color: white;
+    background-color: #2d6a2d;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+    font-size: 13px;
+    text-align: left;
+    word-break: break-word;
+}
+.pb-toast.pb-error {
+    background-color: #a33;
+}
+@keyframes pb-click-feedback {
+    0%   { transform: scale(1); filter: brightness(100%); }
+    50%  { transform: scale(1.15); filter: brightness(150%); }
+    100% { transform: scale(1); filter: brightness(100%); }
+}
+.pb-clicked {
+    animation: pb-click-feedback 0.3s ease-out;
+}`;
 
-        // When the user clicks on <span> (x), close the modal
-        span.onclick = function () {
-            modal.style.display = "none";
-        };
-        // When the user clicks on Cancel, close the modal
-        document.getElementById('cancel-config-modal').onclick = function () {
-            modal.style.display = "none";
-        };
-        // When the user clicks anywhere outside the modal, close it
-        window.onclick = function (event) {
+    // Small DOM builder: el('div', {className: 'x', onclick: fn}, child, 'text', ...).
+    function el(tag, props, ...children) {
+        const node = document.createElement(tag);
+        Object.entries(props || {}).forEach(([name, value]) => {
+            if (name.startsWith('on')) {
+                node.addEventListener(name.slice(2), value);
+            } else if (name in node) {
+                node[name] = value;
+            } else {
+                node.setAttribute(name, value);
+            }
+        });
+        node.append(...children);
+        return node;
+    }
+
+    function addGlobalStyle(css) {
+        const head = document.head || document.getElementsByTagName('head')[0];
+        if (head) {
+            head.appendChild(el('style', { textContent: css }));
+        }
+    }
+
+    // Modal with a header, a body and a footer. Closes on the ×, on the backdrop and on Escape.
+    function createModal(id, title, body, footer) {
+        const modal = el('div', { id: id, className: 'pb-modal', role: 'dialog', 'aria-modal': 'true' },
+            el('div', { className: 'pb-modal-content' },
+                el('div', { className: 'pb-modal-header' },
+                    el('button', { type: 'button', className: 'pb-close', title: 'Close', onclick: () => closeModal(modal) }, '×'),
+                    el('h2', {}, title)),
+                el('div', { className: 'pb-modal-body' }, ...body),
+                el('div', { className: 'pb-modal-footer' }, ...footer)));
+        modal.addEventListener('click', (event) => {
             if (event.target === modal) {
-                modal.style.display = "none";
+                closeModal(modal);
             }
-        };
-
-        document.getElementById('ok-config-modal').onclick = function () {
-            const newToken = document.getElementById('user-token-text').value;
-            const newUrl = document.getElementById('server-url-text').value;
-            const newIconUrl = document.getElementById('icon-url-text').value;
-            const newDownloadReason = document.getElementById('download-reason-text').value;
-            GM_setValue("activeUserToken", newToken);
-            GM_setValue("activeUserServerUrl", newUrl);
-            GM_setValue("activeUserIconUrl", newIconUrl);
-            GM_setValue("activeUserDownloadReason", newDownloadReason);
-            modal.style.display = "none";
-        };
+        });
+        modal.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') {
+                closeModal(modal);
+            }
+        });
+        document.body.appendChild(modal);
+        return modal;
     }
 
-    const currentToken = GM_getValue("activeUserToken", null);
-    const currentServerUrl = GM_getValue("activeUserServerUrl", null);
-    const currentIconUrl = GM_getValue("activeUserIconUrl", null);
-    const currentDownloadReason = GM_getValue("activeUserDownloadReason", "backup");
-
-    if (currentToken) {
-        document.getElementById('user-token-text').value = currentToken;
+    function openModal(modal) {
+        modal.classList.add('pb-open');
     }
 
-    if (currentServerUrl) {
-        document.getElementById('server-url-text').value = currentServerUrl;
+    function closeModal(modal) {
+        modal.classList.remove('pb-open');
     }
 
-    if (currentIconUrl) {
-        document.getElementById('icon-url-text').value = currentIconUrl;
-    }
-
-    if (currentDownloadReason) {
-        document.getElementById('download-reason-text').value = currentDownloadReason;
-    }
-
-    modal.style.display = "block";
-}
-
-const checkConfiguration = () => {
-    const currentToken = GM_getValue("activeUserToken", null);
-    const currentServerUrl = GM_getValue("activeUserServerUrl", null);
-
-    if (currentToken === null || currentServerUrl === null) {
-        showConfigModal();
-    }
-}
-
-const insertSettingsIcon = () => {
-    const iconDiv = document.createElement('div');
-    iconDiv.style.position = 'fixed';
-    iconDiv.style.top = '10px';
-    iconDiv.style.right = '10px';
-    iconDiv.style.zIndex = '10000';
-    iconDiv.style.cursor = 'pointer';
-    iconDiv.style.backgroundColor = 'rgba(255, 255, 255, 0.8)';
-    iconDiv.style.padding = '5px';
-    iconDiv.style.borderRadius = '5px';
-    iconDiv.style.boxShadow = '0 0 5px rgba(0,0,0,0.5)';
-    iconDiv.innerHTML = '⚙️';
-    iconDiv.title = 'Panda Backup Settings';
-
-    iconDiv.addEventListener('click', function () {
-        showConfigModal();
-    });
-
-    document.body.appendChild(iconDiv);
-}
-
-addGlobalStyle('/* The Modal (background) */\
-.modal {\
-    display: none; /* Hidden by default */\
-    position: fixed; /* Stay in place */\
-    z-index: 3; /* Sit on top */\
-    padding-top: 100px; /* Location of the box */\
-    left: 0;\
-    top: 0;\
-    width: 100%; /* Full width */\
-    height: 100%; /* Full height */\
-    overflow: auto; /* Enable scroll if needed */\
-    background-color: rgb(0,0,0); /* Fallback color */\
-    background-color: rgba(0,0,0,0.4); /* Black w/ opacity */\
-}\
-\
-/* Modal Content */\
-.modal-content {\
-    position: relative;\
-    background-color: #fefefe;\
-    margin: auto;\
-    padding: 0;\
-    border: 1px solid #888;\
-    width: 50%;\
-    box-shadow: 0 4px 8px 0 rgba(0,0,0,0.2),0 6px 20px 0 rgba(0,0,0,0.19);\
-}\
-\
-\
-/* The Close Button */\
-.close {\
-    color: white;\
-    float: right;\
-    font-size: 28px;\
-    font-weight: bold;\
-}\
-\
-.close:hover,\
-.close:focus {\
-    color: #000;\
-    text-decoration: none;\
-    cursor: pointer;\
-}\
-\
-.modal-header {\
-    padding: 2px 16px;\
-    background-color: #5cb85c;\
-    color: white;\
-}\
-\
-.modal-body {padding: 2px 16px;\
-color: black;\
-}\
-.modal-footer {\
-    padding: 2px 16px;\
-    background-color: #5cb85c;\
-    color: white;\
-}\
-.modal-button {\
-    background-color: #4CAF50; /* Green */\
-    border: none;\
-    color: white;\
-    padding: 10px 23px;\
-    text-align: center;\
-    text-decoration: none;\
-    display: inline-block;\
-    font-size: 16px;\
-}\
-/* Click feedback animation */\
-@keyframes click-feedback {\
-    0%   { transform: scale(1); filter: brightness(100%); }\
-    50%  { transform: scale(1.15); filter: brightness(150%); }\
-    100% { transform: scale(1); filter: brightness(100%); }\
-}\
-.clicked-image-feedback {\
-    animation: click-feedback 0.3s ease-out;\
-}');
-
-
-insertCrawler();
-Notification.requestPermission();
-
-checkConfiguration();
-insertSettingsIcon();
-
-function addGlobalStyle(css) {
-    var head, style;
-    head = document.getElementsByTagName('head')[0];
-    if (!head) { return; }
-    style = document.createElement('style');
-    style.type = 'text/css';
-    style.innerHTML = css;
-    head.appendChild(style);
-}
-
-function insertModal() {
-    var modal = document.createElement('div');
-    modal.setAttribute('id', 'confirmModal');
-    modal.setAttribute('class', 'modal');
-    modal.innerHTML = '<div class="modal-content"><div class="modal-header"><span id="closeModal" class="close">×</span><h2>Confirm</h2></div><div class="modal-body"><p id="modalMessage">Message</p></div><div class="modal-footer"> <button id="ok-modal" class="modal-button">OK</button><button id="no-modal" class="modal-button">No</button><button id="cancel-modal" class="modal-button">Cancel</button></div></div>';
-    document.body.appendChild(modal);
-    modal = document.getElementById('confirmModal');
-    // Get the <span> element that closes the modal
-    var span = document.getElementById("closeModal");
-
-    // When the user clicks on <span> (x), close the modal
-    span.onclick = function () {
-        modal.style.display = "none";
-    };
-    // When the user clicks on Cancel, close the modal
-    document.getElementById('cancel-modal').onclick = function () {
-        modal.style.display = "none";
-    };
-    // When the user clicks anywhere outside the modal, close it
-    window.onclick = function (event) {
-        if (event.target === modal) {
-            modal.style.display = "none";
+    function getConfigModal() {
+        const existing = document.getElementById('pb-config-modal');
+        if (existing) {
+            return existing;
         }
-    };
-}
-
-function displayModalConfirm(message, cbOK, cbNO) {
-    var modal = document.getElementById('confirmModal');
-    document.getElementById('modalMessage').innerHTML = message;
-    document.getElementById('ok-modal').onclick = function () { cbOK(); modal.style.display = "none"; };
-    document.getElementById('no-modal').onclick = function () { cbNO(); modal.style.display = "none"; };
-    modal.style.display = "block";
-
-}
-
-function sendWebCrawlerAction(link, parentLink, action, reason, ignoreGlobalFilters = false) {
-
-    var data = { operation: 'webcrawler', args: { link: link, action: action } };
-
-    if (parentLink !== null) {
-        data.args.parentLink = parentLink;
+        const fields = [];
+        SETTINGS.forEach((setting) => {
+            fields.push(el('p', {}, el('label', { htmlFor: setting.input }, setting.label)));
+            fields.push(el('input', { type: 'text', id: setting.input, size: 60 }));
+        });
+        const modal = createModal('pb-config-modal', 'Configuration',
+            [el('p', {}, 'Enter the Token, Server URL, Icon URL and Download Reason you want to use for requests to ' +
+                'Panda Backup. You can manually reset these values by deleting activeUserToken, activeUserServerUrl, ' +
+                'activeUserIconUrl or activeUserDownloadReason from this script\'s data.')],
+            [...fields,
+                el('button', { type: 'button', className: 'pb-modal-button', onclick: saveConfiguration }, 'Save'),
+                el('button', { type: 'button', className: 'pb-modal-button', onclick: () => closeModal(modal) }, 'Cancel')]);
+        return modal;
     }
 
-    if (reason !== null) {
-        data.args.reason = reason;
+    function showConfigModal() {
+        const modal = getConfigModal();
+        SETTINGS.forEach((setting) => {
+            document.getElementById(setting.input).value = GM_getValue(setting.key, setting.fallback) || '';
+        });
+        openModal(modal);
+        document.getElementById(SETTINGS[0].input).focus();
     }
 
-    if (ignoreGlobalFilters) {
-        data.args.ignore_global_filters = true;
+    function saveConfiguration() {
+        SETTINGS.forEach((setting) => {
+            let value = document.getElementById(setting.input).value.trim();
+            if (setting.key === 'activeUserServerUrl') {
+                value = value.replace(/\/+$/, '');
+            }
+            GM_setValue(setting.key, value);
+        });
+        closeModal(getConfigModal());
+        notify('Settings saved.');
     }
 
-    const token = GM_getValue("activeUserToken", '');
+    function checkConfiguration() {
+        if (!GM_getValue('activeUserToken', null) || !GM_getValue('activeUserServerUrl', null)) {
+            showConfigModal();
+        }
+    }
 
-    GM_xmlhttpRequest({
-        method: 'POST',
-        url: GM_getValue("activeUserServerUrl", "") + "/api/v1/remote/",
-        data: JSON.stringify(data),
-        headers: {
-            'Content-Type': 'application/json',
-            "Authorization": "Bearer " + token
-        },
-        onload: function (response) {
-            var jsonResponse = JSON.parse(response.responseText);
-            if (jsonResponse.error) {
-                // API error envelope: {"error": {"code": "...", "message": "..."}}
-                if (Notification.permission === "granted") {
-                    spawnNotification("ERROR: " + jsonResponse.error.message, GM_getValue("activeUserIconUrl", ""), "Panda Backup");
+    function insertSettingsIcon() {
+        document.body.appendChild(el('button', {
+            type: 'button',
+            className: 'pb-settings',
+            title: TITLE + ' Settings',
+            onclick: showConfigModal,
+        }, '⚙️'));
+    }
+
+    // Asks whether the gallery should replace the parent gallery's archive (OK) or be queued next to it (No).
+    function displayModalConfirm(message, cbOK, cbNO) {
+        let modal = document.getElementById('pb-confirm-modal');
+        if (!modal) {
+            modal = createModal('pb-confirm-modal', 'Confirm',
+                [el('p', { id: 'pb-confirm-message' })],
+                [el('button', { type: 'button', id: 'pb-confirm-ok', className: 'pb-modal-button' }, 'OK'),
+                    el('button', { type: 'button', id: 'pb-confirm-no', className: 'pb-modal-button' }, 'No'),
+                    el('button', { type: 'button', className: 'pb-modal-button', onclick: () => closeModal(modal) }, 'Cancel')]);
+        }
+        document.getElementById('pb-confirm-message').textContent = message;
+        // Replaced on every call, so a previous gallery's callbacks don't run too.
+        document.getElementById('pb-confirm-ok').onclick = () => { closeModal(modal); cbOK(); };
+        document.getElementById('pb-confirm-no').onclick = () => { closeModal(modal); cbNO(); };
+        openModal(modal);
+    }
+
+    function canUseNotifications() {
+        return typeof Notification !== 'undefined';
+    }
+
+    function requestNotificationPermission() {
+        if (canUseNotifications() && Notification.permission === 'default') {
+            try {
+                const result = Notification.requestPermission();
+                if (result && typeof result.catch === 'function') {
+                    result.catch(() => {});
                 }
+            } catch (e) {
+                // Some browsers only allow asking from a user gesture: in-page messages are used instead.
             }
-            else if (jsonResponse.action === 'confirmDeletion') {
-                displayModalConfirm(
-                    jsonResponse.message,
-                    function () { sendWebCrawlerAction(link, parentLink, 'replaceFound', getDownloadReason()) },
-                    function () { sendWebCrawlerAction(link, parentLink, 'queueFound', getDownloadReason()) }
-                );
+        }
+    }
+
+    // A desktop notification when they're allowed, otherwise a message in the corner of the page.
+    function notify(message, isError) {
+        const text = isError ? 'ERROR: ' + message : message;
+        if (canUseNotifications() && Notification.permission === 'granted') {
+            try {
+                new Notification(TITLE, { body: text, icon: GM_getValue('activeUserIconUrl', '') || undefined });
+                return;
+            } catch (e) {
+                // e.g. Chrome on Android only allows notifications from a service worker.
             }
-            else {
-                if (Notification.permission === "granted") {
-                    spawnNotification(jsonResponse.message, GM_getValue("activeUserIconUrl", ""), "Panda Backup");
+        }
+        let container = document.getElementById('pb-toasts');
+        if (!container) {
+            container = el('div', { id: 'pb-toasts', className: 'pb-toasts', role: 'status' });
+            document.body.appendChild(container);
+        }
+        const toast = el('div', { className: 'pb-toast' + (isError ? ' pb-error' : '') }, TITLE + ': ' + text);
+        container.appendChild(toast);
+        setTimeout(() => toast.remove(), isError ? 8000 : 4000);
+    }
+
+    function parseJSON(text) {
+        try {
+            return JSON.parse(text);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function sendWebCrawlerAction(link, parentLink, action, reason, ignoreGlobalFilters = false) {
+        const serverUrl = GM_getValue('activeUserServerUrl', '');
+        if (!serverUrl) {
+            notify('Set the server URL first.', true);
+            showConfigModal();
+            return;
+        }
+
+        const data = { operation: 'webcrawler', args: { link: link, action: action } };
+        if (parentLink !== null) {
+            data.args.parentLink = parentLink;
+        }
+        if (reason !== null) {
+            data.args.reason = reason;
+        }
+        if (ignoreGlobalFilters) {
+            data.args.ignore_global_filters = true;
+        }
+
+        GM_xmlhttpRequest({
+            method: 'POST',
+            url: serverUrl.replace(/\/+$/, '') + '/api/v1/remote/',
+            data: JSON.stringify(data),
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ' + GM_getValue('activeUserToken', ''),
+            },
+            timeout: 30000,
+            onload: function (response) {
+                const jsonResponse = parseJSON(response.responseText);
+                if (!jsonResponse || typeof jsonResponse !== 'object') {
+                    notify('Could not parse the server response (HTTP ' + response.status + ').', true);
+                } else if (jsonResponse.error) {
+                    // API error envelope: {"error": {"code": "...", "message": "..."}}
+                    const error = jsonResponse.error;
+                    notify(typeof error === 'object' ? error.message : String(error), true);
+                } else if (jsonResponse.action === 'confirmDeletion') {
+                    displayModalConfirm(
+                        jsonResponse.message,
+                        () => sendWebCrawlerAction(link, parentLink, 'replaceFound', getDownloadReason()),
+                        () => sendWebCrawlerAction(link, parentLink, 'queueFound', getDownloadReason())
+                    );
+                } else {
+                    notify(jsonResponse.message || 'Sent.');
                 }
+            },
+            onerror: function () {
+                notify('Could not reach the server at ' + serverUrl + '.', true);
+            },
+            ontimeout: function () {
+                notify('The server took too long to answer.', true);
+            },
+        });
+    }
+
+    function getDownloadReason() {
+        return GM_getValue('activeUserDownloadReason', 'backup');
+    }
+
+    // Plays a short animation on the clicked crawl icon.
+    function addClickFeedback(element) {
+        const img = element.querySelector('img');
+        if (img) {
+            img.classList.remove('pb-clicked');
+            // Restart the animation when clicked again.
+            void img.offsetWidth;
+            img.classList.add('pb-clicked');
+            setTimeout(() => img.classList.remove('pb-clicked'), 300);
+        }
+    }
+
+    // The "T" icon that sends the gallery to Panda Backup.
+    function crawlButton(galleryLink, parentLink, imgProps, wrapperStyle) {
+        const wrapper = el('div', { className: 'pb-crawl', title: galleryLink },
+            el('img', Object.assign({ src: CRAWL_ICON, alt: 'T' }, imgProps)));
+        Object.assign(wrapper.style, wrapperStyle || {});
+        wrapper.addEventListener('click', function () {
+            addClickFeedback(wrapper);
+            sendWebCrawlerAction(galleryLink, parentLink, null, getDownloadReason());
+        });
+        return wrapper;
+    }
+
+    function hrefOf(node) {
+        return node ? node.getAttribute('href') : null;
+    }
+
+    // List mode: after each gallery's title.
+    function modifyDivList(currentDiv) {
+        const galleryLink = hrefOf(currentDiv.querySelector('a'));
+        if (galleryLink && currentDiv.parentNode) {
+            currentDiv.parentNode.appendChild(crawlButton(galleryLink, null, { className: 'n' }, { margin: '5px 0px 0px 0px' }));
+        }
+    }
+
+    // Thumbnail mode: next to the download icon.
+    function modifyDivThumbnail(currentDiv) {
+        const galleryLink = hrefOf(currentDiv.querySelector('.gl3t a'));
+        const rightBot = currentDiv.querySelector('.gl5t .gldown');
+        if (galleryLink && rightBot && rightBot.parentNode) {
+            rightBot.parentNode.appendChild(crawlButton(galleryLink, null, { className: 'tn' },
+                { cssFloat: 'right', margin: '5px -20px 0px 10px' }));
+        }
+    }
+
+    // Extended mode: next to the download icon.
+    function modifyDivExtended(currentDiv) {
+        const firstDiv = currentDiv.querySelector('div');
+        const galleryLink = firstDiv && hrefOf(firstDiv.children[1]);
+        const rightBot = firstDiv && firstDiv.querySelector('.gl3e .gldown');
+        if (galleryLink && rightBot && rightBot.parentNode) {
+            rightBot.parentNode.appendChild(crawlButton(galleryLink, null, { className: 'tn' }, { margin: '0px 0px 0px 2px' }));
+        }
+    }
+
+    // The parent gallery's link, from the "Parent:" row of a gallery page's details.
+    function findParentLink() {
+        for (const infoNode of document.getElementsByClassName('gdt1')) {
+            const value = infoNode.nextElementSibling;
+            const link = value && value.querySelector('a');
+            if (infoNode.textContent.includes('Parent:') && link) {
+                return link.href;
             }
         }
-    });
-
-}
-
-function getDownloadReason() {
-    return GM_getValue("activeUserDownloadReason", "backup");
-}
-
-/**
- * Applies a visual feedback animation to the image within the clicked element.
- * @param {HTMLElement} element The element that was clicked.
- */
-function addClickFeedback(element) {
-    const img = element.getElementsByTagName('img')[0];
-    if (img) {
-        img.classList.add('clicked-image-feedback');
-        // Remove the class after the animation is done (duration is 300ms in CSS)
-        setTimeout(() => {
-            img.classList.remove('clicked-image-feedback');
-        }, 300);
+        return null;
     }
-}
 
-function modifyDivList(currentDiv) {
-    var galleryLink = currentDiv.getElementsByTagName('a')[0].getAttribute('href');
-    var div2 = document.createElement('div');
-    div2.style.margin = '5px 0px 0px 0px';
-    div2.innerHTML = '<img class="n" src="https://ehgt.org/g/t.png" alt="T" title="' + galleryLink + '"/></img>';
-    div2.addEventListener('click', function () {
-        addClickFeedback(this);
-        sendWebCrawlerAction(galleryLink, null, null, getDownloadReason());
-    });
-    currentDiv.parentNode.appendChild(div2);
-}
-
-function modifyDivThumbnail(currentDiv) {
-    var galleryLink = currentDiv.getElementsByClassName('gl3t')[0].getElementsByTagName('a')[0].getAttribute('href');
-    var rightBot = currentDiv.getElementsByClassName('gl5t')[0].getElementsByClassName('gldown')[0];
-
-    var div2 = document.createElement('div');
-    div2.style.float = 'right';
-    div2.style.margin = '5px -20px 0px 10px';
-    div2.innerHTML = '<img class="tn" src="https://ehgt.org/g/t.png" alt="T" title="' + galleryLink + '"/></img>';
-    div2.addEventListener('click', function () {
-        addClickFeedback(this);
-        sendWebCrawlerAction(galleryLink, null, null, getDownloadReason());
-    });
-    rightBot.parentNode.appendChild(div2);
-}
-
-function modifyDivExtended(currentDiv) {
-    var galleryLink = currentDiv.getElementsByTagName('div')[0].children[1].getAttribute('href');
-    var rightBot = currentDiv.getElementsByTagName('div')[0].getElementsByClassName('gl3e')[0].getElementsByClassName('gldown')[0];
-
-    var div2 = document.createElement('div');
-    div2.style.margin = '0px 0px 0px 2px';
-    div2.innerHTML = '<img class="tn" src="https://ehgt.org/g/t.png" alt="T" title="' + galleryLink + '"/></img>';
-    div2.addEventListener('click', function () {
-        addClickFeedback(this);
-        sendWebCrawlerAction(galleryLink, null, null, getDownloadReason());
-    });
-    rightBot.parentNode.appendChild(div2);
-}
-
-function insertCrawler() {
-    //Gallery page
-    var container = document.getElementById('gd5');
-    if (container !== null) {
-
-        //get info nodes, check if parent info exists.
-        var infoNodes = document.getElementsByClassName('gdt1');
-        var parentLink = null;
-        if (infoNodes.length !== 0) {
-            for (var k = 0; k < infoNodes.length; k++) {
-                if (infoNodes[k].innerHTML.includes('Parent:') && infoNodes[k].nextSibling.getElementsByTagName('a').length > 0) {
-                    parentLink = infoNodes[k].nextSibling.getElementsByTagName('a')[0].href;
-
-                    insertModal();
-
-                }
+    function insertCrawler() {
+        // Gallery page
+        const container = document.getElementById('gd5');
+        if (container !== null) {
+            container.appendChild(crawlButton(document.URL, findParentLink(), { style: 'height: auto; width: auto' }));
+            return true;
+        }
+        // Main page: list, thumbnails or extended mode
+        const modes = [['gl3m', modifyDivList], ['gl1t', modifyDivThumbnail], ['gl2e', modifyDivExtended]];
+        for (const [className, modify] of modes) {
+            const items = document.getElementsByClassName(className);
+            if (items.length !== 0) {
+                Array.from(items).forEach(modify);
+                return true;
             }
         }
-        (function () {
-            var galleryLink = document.URL;
-            var div2 = document.createElement('div');
-            div2.innerHTML = '<img style="height: auto; width: auto" src="https://ehgt.org/g/t.png" alt="T" title="' + galleryLink + '"/></img>';
-            div2.addEventListener('click', function () {
-                addClickFeedback(this);
-                sendWebCrawlerAction(galleryLink, parentLink, null, getDownloadReason());
-            });
-            container.appendChild(div2);
-        }());
-        return true;
-    }
-    //Main page, list mode
-    var list = document.getElementsByClassName('gl3m');
-    if (list.length !== 0) {
-        for (var i = 0; i < list.length; i++) {
-            (modifyDivList(list[i]));
-        }
-        return true;
-    }
-    //Main page, thumbnails mode
-    var list2 = document.getElementsByClassName('gl1t');
-    if (list2.length !== 0) {
-        for (var j = 0; j < list2.length; j++) {
-            (modifyDivThumbnail(list2[j]));
-        }
-        return true;
-    }
-    //Main page, extended mode
-    var list3 = document.getElementsByClassName('gl2e');
-    if (list3.length !== 0) {
-        for (var jj = 0; jj < list3.length; jj++) {
-            (modifyDivExtended(list3[jj]));
-        }
-        return true;
+        return false;
     }
 
-}
-
-function spawnNotification(theBody, theIcon, theTitle) {
-    var options = {
-        body: theBody,
-        icon: theIcon
-    };
-    new Notification(theTitle, options);
-}
+    addGlobalStyle(CSS);
+    insertCrawler();
+    requestNotificationPermission();
+    checkConfiguration();
+    insertSettingsIcon();
+})();

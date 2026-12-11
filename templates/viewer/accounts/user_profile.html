@@ -127,10 +127,49 @@
           <label class="form-check-label" for="notify-private-archive">New private archives</label>
           <div class="pf-desc">When a new private archive is added. <span class="dm-dim">Not available yet.</span></div>
         </div>
+        <div class="dm-lbl px-3 pt-3 pb-1">Reading history</div>
+        {% if reading_history_available %}
+          <div class="form-check form-switch pf-switch">
+            <input class="form-check-input" type="checkbox" role="switch" name="{{ profile_form.track_reading_history.html_name }}" id="{{ profile_form.track_reading_history.id_for_label }}"{% if profile_form.track_reading_history.value %} checked{% endif %}>
+            <label class="form-check-label" for="{{ profile_form.track_reading_history.id_for_label }}">{{ profile_form.track_reading_history.label }}</label>
+            <div class="pf-desc">The image viewer records which archives you read, when, for how long, and which pages you view the most. Only you can see it, and you can pause it in the viewer (shift+r).</div>
+            {{ profile_form.track_reading_history.errors }}
+          </div>
+        {% else %}
+          <div class="form-check form-switch pf-switch pf-disabled" title="Disabled on this site">
+            <input class="form-check-input" type="checkbox" role="switch" id="track-reading-history-off" disabled{% if user.profile.track_reading_history %} checked{% endif %}>
+            <label class="form-check-label" for="track-reading-history-off">Record my reading history</label>
+            <div class="pf-desc">The image viewer can record what you read. <span class="dm-dim">Disabled on this site (<code class="dm-code">reading_history.enable</code>).</span></div>
+          </div>
+        {% endif %}
         <div class="p-3 border-top" style="border-color: var(--pg-border) !important;">
           <button class="btn btn-info btn-sm" type="submit"><i class="fas fa-save me-1"></i>Save account</button>
         </div>
       </form>
+
+      {% if reading_history_available or reading_history.sessions or reading_history.pages %}
+        <div class="dm-card" id="reading-history">
+          <div class="dm-card-header"><i class="fas fa-book-reader me-2"></i>Reading history</div>
+          <div class="p-3">
+            {% if reading_history.sessions or reading_history.pages %}
+              <div class="row g-2 mb-3 small">
+                <div class="col-4"><div class="dm-lbl">Archives</div><div class="fs-5 text-info">{{ reading_history.archives }}</div></div>
+                <div class="col-4"><div class="dm-lbl">Sessions</div><div class="fs-5 text-info">{{ reading_history.sessions }}</div></div>
+                <div class="col-4"><div class="dm-lbl">Hours</div><div class="fs-5 text-info">{{ reading_history.hours }}</div></div>
+              </div>
+              {% if reading_history.last %}
+                <p class="small dm-muted mb-3">Last read <span data-dm-reltime="{{ reading_history.last|date:'c' }}">{{ reading_history.last|date:"Y-m-d H:i" }}</span>.</p>
+              {% endif %}
+              <form action="{% url 'viewer:clear-reading-history' %}" method="POST">
+                {% csrf_token %}
+                <button class="btn btn-outline-danger btn-sm" type="submit" data-dm-confirm="Delete all your reading history? It can't be undone."><i class="fas fa-trash-alt me-1"></i>Delete my reading history</button>
+              </form>
+            {% else %}
+              <div class="dm-empty mb-0"><i class="fas fa-book-reader"></i>Nothing recorded yet.</div>
+            {% endif %}
+          </div>
+        </div>
+      {% endif %}
 
       <div class="dm-card">
         <div class="dm-card-header d-flex align-items-center justify-content-between">

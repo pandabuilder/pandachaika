@@ -119,9 +119,11 @@ class PhashSimilarityMarkTest(TestCase):
         archive.create_phash_similarity_mark()
 
         mark = ArchiveManageEntry.objects.get(archive=archive, mark_reason="images_phash_similarity")
-        self.assertIn("({})".format(same.pk), mark.mark_comment)
-        self.assertIn("2 matches, other has 3", mark.mark_comment)  # "a" and "b"; the repeated "a" counts once
-        self.assertEqual(mark.mark_comment.count("special-link"), 2)  # only "Same pages": not itself, not binned
+        # Only "Same pages": not itself, not binned. "a" and "b"; the repeated "a" counts once.
+        self.assertEqual(
+            mark.mark_comment,
+            "[[archive:{}]]: 2 matches, other has 3, [[compare:{},{}?algos=phash]]".format(same.pk, archive.pk, same.pk),
+        )
         self.assertAlmostEqual(mark.mark_priority, 2 / 4 * 3.0)
 
     def test_no_mark_when_only_own_images_share_phashes(self):

@@ -33,7 +33,6 @@ from viewer.models import (
     ItemProperties,
     UserArchivePrefs,
     ArchiveManageEntry,
-    ArchiveRecycleEntry,
     GalleryProviderData,
     ArchiveTag,
     ArchiveOption,
@@ -47,6 +46,7 @@ from viewer.utils.requests import double_check_auth, authenticate_by_token
 from viewer.views.head import render_error
 from viewer.services.archive_extraction import ArchiveExtractionService
 from viewer.services import cold_storage
+from viewer.services.archive_marks import ArchiveMarkService
 from viewer.services.compare import CompareObjectsService
 from viewer.services.content_index import ContentIndexService
 
@@ -240,7 +240,9 @@ def archive_details(request: HttpRequest, pk: int, mode: str = "view") -> HttpRe
 
     if request.user.has_perm("viewer.mark_archive") and request.user.is_authenticated:
         if request.POST.get("manage-archive"):
-            archive_manage_formset = ArchiveManageEditFormSet(request.POST, instance=archive)
+            archive_manage_formset = ArchiveManageEditFormSet(
+                request.POST, instance=archive, form_kwargs={"site_hosts": ArchiveMarkService.site_hosts(request)}
+            )
             # check whether it's valid:
             if archive_manage_formset.is_valid():
 
@@ -324,16 +326,17 @@ def archive_details(request: HttpRequest, pk: int, mode: str = "view") -> HttpRe
 def archive_update(
     request: HttpRequest, pk: int, tool: str | None = None, tool_use_id: str | None = None
 ) -> HttpResponse:
-    """Staff matching tools: select a possible match, or clear the possible matches.
+    """Archive matching tools: select a possible match, or clear the possible matches.
 
+    Accessible to staff and collaborators with ``viewer.match_archive``.
     Editing the archive's fields is done by the inline edit form of the archive page (``archive_details``).
     Called with fetch (X-Requested-With: XMLHttpRequest), answers JSON instead of redirecting.
     """
     is_ajax = request.headers.get("x-requested-with") == "XMLHttpRequest"
-    if not request.user.is_staff:
+    if not (request.user.is_staff or request.user.has_perm("viewer.match_archive")):
         if is_ajax:
-            return JsonResponse({"success": False, "error": "You need to be an admin to update an archive."}, status=403)
-        messages.error(request, "You need to be an admin to update an archive.")
+            return JsonResponse({"success": False, "error": "You don't have permission to update an archive."}, status=403)
+        messages.error(request, "You don't have permission to update an archive.")
         return safe_redirect_back(request, reverse("viewer:archive", args=[pk]))
     try:
         archive = Archive.objects.get(pk=pk)
@@ -359,12 +362,20 @@ def archive_update(
             archive.select_as_match(gallery_id)
             if archive.gallery:
                 logger.info(
-                    "Archive {} ({}) was matched with gallery {} ({}).".format(
+                    "User: {}: Archive {} ({}) was matched with gallery {} ({}).".format(
+                        request.user.username,
                         archive,
                         reverse("viewer:archive", args=(archive.pk,)),
                         archive.gallery,
                         reverse("viewer:gallery", args=(archive.gallery.pk,)),
                     )
+                )
+                event_log(
+                    request.user,
+                    "MATCH_ARCHIVE",
+                    data=reverse("viewer:gallery", args=(archive.gallery.pk,)),
+                    content_object=archive,
+                    result="matched",
                 )
         except ValueError:
             if is_ajax:
@@ -373,6 +384,13 @@ def archive_update(
         return done()
     elif tool == "clear-possible-matches":
         archive.possible_matches.clear()
+        logger.info(
+            "User: {}: Archive {} ({}) was cleared from its possible matches.".format(
+                request.user.username,
+                archive,
+                reverse("viewer:archive", args=(archive.pk,)),
+            )
+        )
         return done()
 
     if is_ajax:
@@ -480,46 +498,13 @@ def archive_enter_reason(request: HttpRequest, pk: int, tool: str | None = None)
 
             if request.user.has_perm("viewer.recycle_archive") and tool == "recycle":
 
-                if not archive.is_recycled():
-                    with transaction.atomic():
-                        r = ArchiveRecycleEntry(
-                            archive=archive,
-                            reason=user_reason,
-                            user=request.user,
-                            origin=ArchiveRecycleEntry.ORIGIN_USER,
-                        )
-
-                        r.save()
-                        archive.binned = True
-                        archive.simple_save()
-                        event_log(
-                            request.user,
-                            "MOVE_TO_RECYCLE_BIN",
-                            content_object=archive,
-                            result="recycled",
-                            reason=user_reason,
-                        )
-                        if archive.public:
-                            archive.set_private()
-                            event_log(request.user, "UNPUBLISH_ARCHIVE", content_object=archive, result="unpublished")
+                archive.move_to_recycle_bin(reason=user_reason, user=request.user)
 
                 return HttpResponseRedirect(archive.get_absolute_url())
 
             elif request.user.has_perm("viewer.recycle_archive") and tool == "unrecycle":
 
-                if archive.is_recycled():
-                    with transaction.atomic():
-                        r = archive.recycle_entry
-                        r.delete()
-                        archive.binned = False
-                        archive.simple_save()
-                        event_log(
-                            request.user,
-                            "RESTORE_FROM_RECYCLE_BIN",
-                            content_object=archive,
-                            result="restored",
-                            reason=user_reason,
-                        )
+                archive.restore_from_recycle_bin(reason=user_reason, user=request.user)
 
                 return HttpResponseRedirect(archive.get_absolute_url())
 
@@ -1505,10 +1490,10 @@ def rematch_archive(request: HttpRequest, pk: int) -> HttpResponse:
     if archive.gallery:
         archive.gallery.archive_set.remove(archive)
 
-    task = client.enqueue(
-        args=["-frm", archive.zipped.path],
-        task_type="folder_crawler",
-        override_options=crawler_settings,
+    from core.base.crawl_requests import FolderCrawlRequest
+
+    task = client.enqueue_folder_crawler(
+        FolderCrawlRequest(folders=[archive.zipped.path], force_rematch=True),
         user=request.user,
     )
 

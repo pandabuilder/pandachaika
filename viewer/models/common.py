@@ -71,7 +71,7 @@ class ItemProperties(models.Model):
         ]
 
     content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
-    object_id = models.PositiveIntegerField()
+    object_id = models.PositiveBigIntegerField()
     content_object = GenericForeignKey("content_type", "object_id")
     name = models.CharField(max_length=50)
     tag = models.SlugField()

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3.14
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 import argparse
 import os
@@ -8,96 +8,24 @@ import typing
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-import cherrypy
-from cherrypy.lib import static
-from cherrypy.process import plugins
-from cherrypy.process.wspbus import Bus
-
 try:
     from gunicorn.app.base import BaseApplication
 except ImportError:
     BaseApplication = None  # type: ignore[assignment,misc]
 
-from httplogger import HTTPLogger
+from django.contrib.staticfiles.handlers import StaticFilesHandler
 
 sys.path.append(os.path.dirname(__file__))
 
 from core.base.setup import Settings
 
-__all__ = ["DjangoAppPlugin", "MediaAndStaticFilesHandler", "GunicornApplication", "run_cherrypy", "run_gunicorn"]
-
-
-class DjangoAppPlugin(plugins.SimplePlugin):
-
-    def __init__(
-        self,
-        bus: Bus,
-        settings_module: str = "settings",
-        wsgi_http_logger: type = HTTPLogger,
-        local_settings: Settings | None = None,
-    ) -> None:
-        """CherryPy engine plugin to configure and mount
-        the Django application onto the CherryPy server.
-        """
-        plugins.SimplePlugin.__init__(self, bus)
-        self.settings_module = settings_module
-        self.wsgi_http_logger = wsgi_http_logger
-        if local_settings:
-            self.crawler_settings = local_settings
-        else:
-            self.crawler_settings = Settings(load_from_disk=True)
-
-    def start(self) -> None:
-        """When the bus starts, the plugin is also started,
-        and we load the Django application. We then mount it on
-        the CherryPy engine for serving as a WSGI application.
-        We let CherryPy serve the application's static files.
-        """
-        from pandabackup import settings
-
-        settings.crawler_settings = self.crawler_settings
-        settings.CRAWLER_SETTINGS = self.crawler_settings
-        if hasattr(settings, "configure_database"):
-            settings.configure_database(self.crawler_settings)
-
-        os.environ["DJANGO_SETTINGS_MODULE"] = self.settings_module
-
-        from django.core.wsgi import get_wsgi_application
-
-        def corsstaticdir(
-            section: str,
-            dir: str,
-            root: str = "",
-            match: str = "",
-            content_types: None = None,
-            index: str = "",
-            debug: bool = False,
-        ) -> bool:
-            cherrypy.response.headers["Access-Control-Allow-Origin"] = "*"
-            return static.staticdir(section, dir, root, match, content_types, index, debug)
-
-        cherrypy.tree.graft(self.wsgi_http_logger(get_wsgi_application(), self.crawler_settings))
-
-        settings.WORKERS.start_workers(self.crawler_settings)
-        self.crawler_settings.create_missing_directories()
-
-        tool = cherrypy._cptools.HandlerTool(corsstaticdir)
-        static_handler = tool.handler(
-            section="/",
-            dir=os.path.split(settings.STATIC_ROOT)[1],
-            root=os.path.abspath(os.path.split(settings.STATIC_ROOT)[0]),
-        )
-        cherrypy.tree.mount(static_handler, settings.STATIC_URL)
-
-        media_handler = tool.handler(
-            section="/",
-            dir=os.path.split(settings.MEDIA_ROOT)[1],
-            root=os.path.abspath(os.path.split(settings.MEDIA_ROOT)[0]),
-        )
-        cherrypy.tree.mount(media_handler, settings.MEDIA_URL)
-
-
-from django.contrib.staticfiles.handlers import StaticFilesHandler
+__all__ = [
+    "MediaAndStaticFilesHandler",
+    "GunicornApplication",
+    "resolve_backend",
+    "run_gunicorn",
+    "run_waitress",
+]
 
 
 class MediaAndStaticFilesHandler(StaticFilesHandler):
@@ -122,8 +50,8 @@ class MediaAndStaticFilesHandler(StaticFilesHandler):
         return serve(request, rel_path, document_root=self.media_root, show_indexes=False)
 
     def get_response(self, request: typing.Any) -> typing.Any:
-        from django.http import Http404
         from django.core.handlers.exception import response_for_exception
+        from django.http import Http404
 
         if self._should_handle_media(request.path_info):
             try:
@@ -171,10 +99,19 @@ else:
             raise RuntimeError("Gunicorn is not installed.")
 
 
-def run_gunicorn(crawler_settings: Settings, args: argparse.Namespace) -> None:
-    if BaseApplication is None:
-        raise RuntimeError("Gunicorn is not installed. Please install gunicorn or choose cherrypy backend.")
+def _close_pools_and_connections() -> None:
+    from django.db import connections
 
+    for conn in connections.all(initialized_only=False):
+        if hasattr(conn, "close_pool"):
+            try:
+                conn.close_pool()
+            except Exception:
+                pass
+    connections.close_all()
+
+
+def _prepare_wsgi_app(crawler_settings: Settings) -> MediaAndStaticFilesHandler:
     os.environ["DJANGO_SETTINGS_MODULE"] = "pandabackup.settings"
 
     from pandabackup import settings
@@ -190,7 +127,42 @@ def run_gunicorn(crawler_settings: Settings, args: argparse.Namespace) -> None:
     settings.WORKERS.start_workers(crawler_settings)
     crawler_settings.create_missing_directories()
 
-    app = MediaAndStaticFilesHandler(wsgi_app)
+    return MediaAndStaticFilesHandler(wsgi_app)
+
+
+def resolve_backend(
+    configured_backend: str | None,
+    cli_backend: str | None = None,
+    platform: str | None = None,
+) -> str:
+    """Resolve the WSGI server backend, applying platform and retirement fallbacks."""
+    plat = sys.platform if platform is None else platform
+    default_backend = "waitress" if plat == "win32" else "gunicorn"
+    backend = (cli_backend or configured_backend or default_backend).strip().lower()
+
+    if backend == "cherrypy":
+        print(
+            f"WARNING: The 'cherrypy' webserver backend has been retired. Falling back to '{default_backend}'. "
+            "Update webserver.backend in your settings.",
+            file=sys.stderr,
+        )
+        backend = default_backend
+
+    if backend == "gunicorn" and plat == "win32":
+        print("WARNING: Gunicorn is not supported on Windows. Falling back to Waitress backend.", file=sys.stderr)
+        backend = "waitress"
+
+    if backend not in ("gunicorn", "waitress"):
+        raise ValueError(f"Unsupported webserver backend: {backend!r}. Expected 'gunicorn' or 'waitress'.")
+
+    return backend
+
+
+def run_gunicorn(crawler_settings: Settings, args: argparse.Namespace) -> None:
+    if BaseApplication is None:
+        raise RuntimeError("Gunicorn is not installed. Please install gunicorn or choose the waitress backend.")
+
+    app = _prepare_wsgi_app(crawler_settings)
 
     port = args.port or crawler_settings.webserver.bind_port
     socket_file = args.socket_file or crawler_settings.webserver.socket_file
@@ -207,6 +179,7 @@ def run_gunicorn(crawler_settings: Settings, args: argparse.Namespace) -> None:
     workers = args.workers or crawler_settings.webserver.workers
     threads = args.threads or crawler_settings.webserver.threads
     timeout = getattr(args, "timeout", None) or crawler_settings.webserver.timeout
+    auto_reload = bool(getattr(args, "reload", False) or crawler_settings.webserver.auto_reload)
 
     def when_ready(server: typing.Any) -> None:
         if socket_file and os.path.exists(socket_file):
@@ -214,17 +187,6 @@ def run_gunicorn(crawler_settings: Settings, args: argparse.Namespace) -> None:
                 os.chmod(socket_file, 0o777)
             except OSError:
                 pass
-
-    def _close_pools_and_connections() -> None:
-        from django.db import connections
-
-        for conn in connections.all(initialized_only=False):
-            if hasattr(conn, "close_pool"):
-                try:
-                    conn.close_pool()
-                except Exception:
-                    pass
-        connections.close_all()
 
     def post_fork(server: typing.Any, worker: typing.Any) -> None:
         _close_pools_and_connections()
@@ -266,7 +228,7 @@ def run_gunicorn(crawler_settings: Settings, args: argparse.Namespace) -> None:
         "loglevel": log_level,
         "accesslog": access_log,
         "errorlog": error_log,
-        "reload": crawler_settings.cherrypy_auto_restart,
+        "reload": auto_reload,
         "when_ready": when_ready,
         "post_fork": post_fork,
         "worker_exit": worker_exit,
@@ -291,103 +253,73 @@ def run_gunicorn(crawler_settings: Settings, args: argparse.Namespace) -> None:
     GunicornApplication(app, options).run()
 
 
-def run_cherrypy(crawler_settings: Settings, args: argparse.Namespace) -> None:
-    if args.port:
-        cherrypy_port = args.port
-    else:
-        cherrypy_port = crawler_settings.webserver.bind_port
+def run_waitress(crawler_settings: Settings, args: argparse.Namespace) -> None:
+    try:
+        import waitress
+    except ImportError as exc:
+        raise RuntimeError(
+            "Waitress is not installed. Install it (e.g. 'uv add waitress' or 'pip install waitress') "
+            "or choose the 'gunicorn' backend."
+        ) from exc
 
-    if args.socket_file:
-        cherrypy_socket_file = args.socket_file
-    else:
-        cherrypy_socket_file = crawler_settings.webserver.socket_file
+    app = _prepare_wsgi_app(crawler_settings)
 
-    if args.socket_queue_size:
-        cherrypy_socket_queue_size = args.socket_queue_size
-    else:
-        cherrypy_socket_queue_size = crawler_settings.webserver.socket_queue_size
+    port = args.port or crawler_settings.webserver.bind_port
+    socket_file = args.socket_file or crawler_settings.webserver.socket_file
+    bind_address = crawler_settings.webserver.bind_address
+    backlog = args.socket_queue_size or crawler_settings.webserver.socket_queue_size
+    timeout = getattr(args, "timeout", None) or crawler_settings.webserver.timeout
 
-    if args.thread_pool:
-        cherrypy_thread_pool = args.thread_pool
+    if args.threads is not None:
+        threads = args.threads
+    elif crawler_settings.webserver.threads > 1:
+        threads = crawler_settings.webserver.threads
     else:
-        cherrypy_thread_pool = crawler_settings.webserver.thread_pool
-
-    cherrypy_settings = {
-        "server.socket_host": crawler_settings.webserver.bind_address,
-        "server.socket_port": cherrypy_port,
-        "server.socket_file": cherrypy_socket_file,
-        "server.socket_queue_size": cherrypy_socket_queue_size,
-        "server.thread_pool": cherrypy_thread_pool,
-        "checker.on": False,
-        "engine.autoreload.on": crawler_settings.cherrypy_auto_restart,
-        "log.screen": crawler_settings.webserver.log_to_screen,
-        "server.max_request_body_size": 0,
-    }
+        threads = max(4, crawler_settings.webserver.workers)
 
     if crawler_settings.webserver.enable_ssl:
-        cherrypy_settings.update(
-            {
-                "server.ssl_module": "builtin",
-                "server.ssl_certificate": crawler_settings.webserver.ssl_certificate,
-                "server.ssl_private_key": crawler_settings.webserver.ssl_private_key,
-                "response.timeout": 600,
-            }
+        print(
+            "WARNING: Waitress does not support direct SSL termination. Use a reverse proxy (e.g. Nginx) for TLS.",
+            file=sys.stderr,
         )
-
-    cherrypy.config.update(cherrypy_settings)
-
-    def stop_process() -> None:
-        cherrypy.engine.exit()
-
-    def restart_process() -> None:
-        cherrypy.engine.restart()
-
-    user_handler = cherrypy.process.plugins.SignalHandler(cherrypy.engine)
-    user_handler.handlers["SIGUSR2"] = restart_process
-    user_handler.handlers["SIGTERM"] = stop_process
-
-    # SIGTERM exits, SIGUSR2 forces restart.
-    cherrypy.engine.signal_handler = user_handler
-
-    if args.pidfile:
-        plugins.PIDFile(cherrypy.engine, args.pidfile).subscribe()
-
+    if getattr(args, "reload", False) or crawler_settings.webserver.auto_reload:
+        print(
+            "WARNING: Waitress does not support auto_reload. Use 'manage.py runserver' for development auto-reload.",
+            file=sys.stderr,
+        )
     if args.daemonize:
-        # TODO: Daemonizing is stopping the start_workers method form starting workers on startup.
-        cherrypy.config.update({"log.screen": False})
-        plugins.Daemonizer(cherrypy.engine).subscribe()
+        print("WARNING: Waitress does not support --daemonize; running in the foreground.", file=sys.stderr)
 
-    DjangoAppPlugin(
-        cherrypy.engine,
-        settings_module="pandabackup.settings",
-        local_settings=crawler_settings,
-    ).subscribe()
-
-    if cherrypy_socket_file:
-        listening_on_message = "socket file {}".format(cherrypy_socket_file)
+    serve_kwargs: dict[str, typing.Any] = {
+        "threads": threads,
+        "backlog": backlog,
+        "channel_timeout": timeout,
+    }
+    if socket_file:
+        serve_kwargs["unix_socket"] = socket_file
+        serve_kwargs["unix_socket_perms"] = "777"
+        listening_on_message = f"socket file {socket_file}"
     else:
-        listening_on_message = "{}:{}".format(crawler_settings.webserver.bind_address, str(cherrypy_port))
+        serve_kwargs["host"] = bind_address
+        serve_kwargs["port"] = port
+        listening_on_message = f"{bind_address}:{port}"
 
-    cherrypy.log("Loading and serving Panda Backup with CherryPy. Listening on {}".format(listening_on_message))
+    pidfile_written = False
+    if args.pidfile:
+        with open(args.pidfile, "w", encoding="utf-8") as pid_handle:
+            pid_handle.write(f"{os.getpid()}\n")
+        pidfile_written = True
 
-    def _cherrypy_close_pools() -> None:
-        from django.db import connections
-
-        for conn in connections.all(initialized_only=False):
-            if hasattr(conn, "close_pool"):
-                try:
-                    conn.close_pool()
-                except Exception:
-                    pass
-        connections.close_all()
-
-    cherrypy.engine.subscribe("stop", _cherrypy_close_pools)
-
-    cherrypy.engine.signals.subscribe()
-    cherrypy.engine.start()
-    if cherrypy_socket_file:
-        os.chmod(cherrypy_socket_file, 0o777)  # The fchmod in cherrypy is not working properly.
-    cherrypy.engine.block()
+    print(f"Loading and serving Panda Backup with Waitress. Listening on {listening_on_message}")
+    try:
+        waitress.serve(app, **serve_kwargs)
+    finally:
+        _close_pools_and_connections()
+        if pidfile_written and args.pidfile and os.path.exists(args.pidfile):
+            try:
+                os.remove(args.pidfile)
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":
@@ -418,7 +350,7 @@ if __name__ == "__main__":
         required=False,
         action="store_true",
         default=False,
-        help="Run the server as a daemon.",
+        help="Run the server as a daemon (Gunicorn only).",
     )
 
     parser.add_argument(
@@ -439,20 +371,12 @@ if __name__ == "__main__":
     )
 
     parser.add_argument(
-        "--thread-pool",
-        type=int,
-        required=False,
-        action="store",
-        help="Override thread pool size (CherryPy).",
-    )
-
-    parser.add_argument(
         "--backend",
         "--server",
-        choices=["cherrypy", "gunicorn"],
+        choices=["gunicorn", "waitress"],
         required=False,
         action="store",
-        help="Override webserver backend (cherrypy or gunicorn).",
+        help="Override webserver backend (gunicorn or waitress).",
     )
 
     parser.add_argument(
@@ -470,7 +394,7 @@ if __name__ == "__main__":
         type=int,
         required=False,
         action="store",
-        help="Override number of threads per worker (Gunicorn).",
+        help="Override number of threads per worker (Gunicorn) or worker thread count (Waitress).",
     )
 
     parser.add_argument(
@@ -478,7 +402,15 @@ if __name__ == "__main__":
         type=int,
         required=False,
         action="store",
-        help="Override worker timeout in seconds (Gunicorn).",
+        help="Override worker/channel timeout in seconds.",
+    )
+
+    parser.add_argument(
+        "--reload",
+        required=False,
+        action="store_true",
+        default=False,
+        help="Reload the web server when Python files change (Gunicorn only).",
     )
 
     args = parser.parse_args()
@@ -489,15 +421,9 @@ if __name__ == "__main__":
     else:
         crawler_settings = Settings(load_from_disk=True)
 
-    backend = args.backend or crawler_settings.webserver.backend or "cherrypy"
-    backend = backend.lower()
-
-    if backend == "gunicorn" and sys.platform == "win32":
-        print("WARNING: Gunicorn is not supported on Windows. Falling back to CherryPy backend.", file=sys.stderr)
-        backend = "cherrypy"
+    backend = resolve_backend(crawler_settings.webserver.backend, args.backend)
 
     if backend == "gunicorn":
         run_gunicorn(crawler_settings, args)
     else:
-        run_cherrypy(crawler_settings, args)
-
+        run_waitress(crawler_settings, args)

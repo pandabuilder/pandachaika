@@ -95,7 +95,7 @@ def get_entity_definitions() -> list[dict[str, Any]]:
     """Return entity definitions specifying model, date fields, and query builders."""
     from django.contrib.sessions.models import Session
     from django_db_logger.models import StatusLog
-    from viewer.models import DownloadEvent, EventLog, MonitoredLinkRun, ProcessedLinks
+    from viewer.models import ArchiveReadSession, DownloadEvent, EventLog, MonitoredLinkRun, ProcessedLinks
     from viewer.models.change_log import ArchiveChange, GalleryChange
     from workers.models import TaskQueue
 
@@ -224,6 +224,20 @@ def get_entity_definitions() -> list[dict[str, Any]]:
             "policy": "Expired sessions past expiry grace period",
             "build_prunable_qs": lambda cutoff: Session.objects.filter(expire_date__lt=cutoff),
             "get_active_count": lambda: Session.objects.filter(expire_date__gte=timezone.now()).count(),
+        },
+        {
+            "key": "reading_sessions",
+            "label": "Reading Sessions",
+            "model_name": "ArchiveReadSession",
+            "app_label": "viewer",
+            "model": ArchiveReadSession,
+            "description": "Reading sessions recorded by the image viewer (the per page totals are kept)",
+            "date_field": "last_activity",
+            "fallback_date_field": None,
+            "config_field": "reading_history_days",
+            "policy": "Sessions last read before the retention period",
+            "build_prunable_qs": lambda cutoff: ArchiveReadSession.objects.filter(last_activity__lt=cutoff),
+            "get_active_count": None,
         },
     ]
 

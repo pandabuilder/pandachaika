@@ -1,8 +1,7 @@
 import logging
-import threading
 import traceback
 from typing import Any
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
@@ -313,51 +312,4 @@ def match_gallery_group_internal(
                             match_type="hash_thumbnail_{}".format(hash_result.name),
                             match_accuracy=1,
                         )
-
-
-class MatchingThread(threading.Thread):
-    """Thread subclass that executes matching tasks locally or dispatches them to TaskQueue if in web process."""
-
-    def __init__(
-        self,
-        name: str,
-        target: Callable,
-        args: Iterable = (),
-        kwargs: dict[str, Any] | None = None,
-        user: Any = None,
-        settings: Any | None = None,
-    ) -> None:
-        super().__init__(name=name)
-        self.target = target
-        self.target_args = tuple(args)
-        self.target_kwargs = kwargs or {}
-        self.user = user
-        self.settings = settings
-
-    def start(self, force_local: bool = False) -> None:
-        from django.conf import settings as django_settings
-        c_settings = self.settings or getattr(django_settings, "CRAWLER_SETTINGS", None)
-        if force_local:
-            super().start()
-        else:
-            from workers.client import enqueue_matching_task
-            first_arg = self.target_args[0] if self.target_args else None
-            provider = self.target_args[1] if len(self.target_args) > 1 and isinstance(self.target_args[1], str) else None
-            user_obj = self.user
-            if not user_obj and c_settings and getattr(c_settings, "archive_user", None):
-                user_obj = c_settings.archive_user
-            enqueue_matching_task(
-                task_type=self.name,
-                args=first_arg,
-                matching_kwargs=self.target_kwargs,
-                provider=provider,
-                user=user_obj,
-            )
-            logger.info("Enqueued matching task '%s' to worker process", self.name)
-
-    def run(self) -> None:
-        try:
-            self.target(*self.target_args, **self.target_kwargs)
-        except BaseException:
-            logger.critical(traceback.format_exc())
 

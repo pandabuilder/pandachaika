@@ -44,40 +44,40 @@ class CoreTest(TestCase):
         settings = Settings(load_from_disk=False)
         self.assertEqual(settings.webserver.backend, "gunicorn")
         self.assertEqual(settings.webserver.socket_queue_size, 5)
-        self.assertEqual(settings.webserver.thread_pool, 10)
         self.assertEqual(settings.webserver.workers, 4)
         self.assertEqual(settings.webserver.threads, 1)
         self.assertEqual(settings.webserver.timeout, 60)
+        self.assertFalse(settings.webserver.auto_reload)
 
     def test_webserver_settings_from_config(self):
         config = {
             "webserver": {
-                "backend": "cherrypy",
+                "backend": "waitress",
                 "socket_queue_size": 128,
-                "thread_pool": 30,
                 "workers": 8,
                 "threads": 2,
                 "timeout": 120,
+                "auto_reload": True,
             },
             "providers": {},
         }
         settings = Settings(load_from_config=config)
-        self.assertEqual(settings.webserver.backend, "cherrypy")
+        self.assertEqual(settings.webserver.backend, "waitress")
         self.assertEqual(settings.webserver.socket_queue_size, 128)
-        self.assertEqual(settings.webserver.thread_pool, 30)
         self.assertEqual(settings.webserver.workers, 8)
         self.assertEqual(settings.webserver.threads, 2)
         self.assertEqual(settings.webserver.timeout, 120)
+        self.assertTrue(settings.webserver.auto_reload)
 
     def test_webserver_settings_from_config_aliases(self):
         config_engine = {
             "webserver": {
-                "engine": "cherrypy",
+                "engine": "waitress",
             },
             "providers": {},
         }
         settings = Settings(load_from_config=config_engine)
-        self.assertEqual(settings.webserver.backend, "cherrypy")
+        self.assertEqual(settings.webserver.backend, "waitress")
 
         config_type = {
             "webserver": {
@@ -93,20 +93,38 @@ class CoreTest(TestCase):
             "webserver": {
                 "backend": "GUNICORN",
                 "socket_queue_size": "256",
-                "thread_pool": "50",
                 "workers": "6",
                 "threads": "3",
                 "timeout": "90",
+                "auto_reload": "true",
             },
             "providers": {},
         }
         settings = Settings(load_from_config=config)
         self.assertEqual(settings.webserver.backend, "gunicorn")
         self.assertEqual(settings.webserver.socket_queue_size, 256)
-        self.assertEqual(settings.webserver.thread_pool, 50)
         self.assertEqual(settings.webserver.workers, 6)
         self.assertEqual(settings.webserver.threads, 3)
         self.assertEqual(settings.webserver.timeout, 90)
+        self.assertTrue(settings.webserver.auto_reload)
+
+    def test_legacy_cherrypy_auto_restart_maps_to_webserver_auto_reload(self):
+        legacy_only = Settings(
+            load_from_config={
+                "general": {"cherrypy_auto_restart": True},
+                "providers": {},
+            }
+        )
+        self.assertTrue(legacy_only.webserver.auto_reload)
+
+        explicit_wins = Settings(
+            load_from_config={
+                "general": {"cherrypy_auto_restart": True},
+                "webserver": {"auto_reload": False},
+                "providers": {},
+            }
+        )
+        self.assertFalse(explicit_wins.webserver.auto_reload)
 
     def test_webserver_settings_from_environment(self):
         import os
@@ -114,11 +132,13 @@ class CoreTest(TestCase):
         old_workers = os.environ.get("WEBSERVER_WORKERS")
         old_threads = os.environ.get("WEBSERVER_THREADS")
         old_timeout = os.environ.get("WEBSERVER_TIMEOUT")
+        old_auto_reload = os.environ.get("WEBSERVER_AUTO_RELOAD")
         try:
-            os.environ["WEBSERVER_BACKEND"] = "cherrypy"
+            os.environ["WEBSERVER_BACKEND"] = "waitress"
             os.environ["WEBSERVER_WORKERS"] = "12"
             os.environ["WEBSERVER_THREADS"] = "4"
             os.environ["WEBSERVER_TIMEOUT"] = "45"
+            os.environ["WEBSERVER_AUTO_RELOAD"] = "true"
 
             config = {
                 "webserver": {
@@ -126,31 +146,28 @@ class CoreTest(TestCase):
                     "workers": 2,
                     "threads": 1,
                     "timeout": 30,
+                    "auto_reload": False,
                 },
                 "providers": {},
             }
             settings = Settings(load_from_config=config)
-            self.assertEqual(settings.webserver.backend, "cherrypy")
+            self.assertEqual(settings.webserver.backend, "waitress")
             self.assertEqual(settings.webserver.workers, 12)
             self.assertEqual(settings.webserver.threads, 4)
             self.assertEqual(settings.webserver.timeout, 45)
+            self.assertTrue(settings.webserver.auto_reload)
         finally:
-            if old_backend is not None:
-                os.environ["WEBSERVER_BACKEND"] = old_backend
-            else:
-                os.environ.pop("WEBSERVER_BACKEND", None)
-            if old_workers is not None:
-                os.environ["WEBSERVER_WORKERS"] = old_workers
-            else:
-                os.environ.pop("WEBSERVER_WORKERS", None)
-            if old_threads is not None:
-                os.environ["WEBSERVER_THREADS"] = old_threads
-            else:
-                os.environ.pop("WEBSERVER_THREADS", None)
-            if old_timeout is not None:
-                os.environ["WEBSERVER_TIMEOUT"] = old_timeout
-            else:
-                os.environ.pop("WEBSERVER_TIMEOUT", None)
+            for key, old_val in (
+                ("WEBSERVER_BACKEND", old_backend),
+                ("WEBSERVER_WORKERS", old_workers),
+                ("WEBSERVER_THREADS", old_threads),
+                ("WEBSERVER_TIMEOUT", old_timeout),
+                ("WEBSERVER_AUTO_RELOAD", old_auto_reload),
+            ):
+                if old_val is not None:
+                    os.environ[key] = old_val
+                else:
+                    os.environ.pop(key, None)
 
     def test_type_safe_config_sections(self):
         from core.base.setup import (
@@ -374,6 +391,7 @@ class CoreTest(TestCase):
             daemonize=False,
         )
         settings = Settings(load_from_disk=False)
+        settings.webserver.auto_reload = True
         with (
             patch("server.GunicornApplication") as mock_gapp,
             patch("pandabackup.settings.WORKERS.start_workers"),
@@ -383,6 +401,7 @@ class CoreTest(TestCase):
             run_gunicorn(settings, args)
             mock_gapp.assert_called_once()
             call_options = mock_gapp.call_args[0][1]
+            self.assertTrue(call_options["reload"])
             self.assertNotIn("on_exit", call_options)
             self.assertIn("post_fork", call_options)
             self.assertTrue(callable(call_options["post_fork"]))
@@ -391,6 +410,77 @@ class CoreTest(TestCase):
             call_options["post_fork"](None, None)
             mock_close_all.assert_called_once()
             mock_create_dirs.assert_called_once()
+
+    def test_resolve_backend_and_run_waitress(self):
+        import argparse
+        import io
+        import os
+        import sys
+        import tempfile
+        import types
+        from server import resolve_backend, run_waitress
+
+        self.assertEqual(resolve_backend(None, platform="linux"), "gunicorn")
+        self.assertEqual(resolve_backend("gunicorn", platform="linux"), "gunicorn")
+        self.assertEqual(resolve_backend("waitress", platform="linux"), "waitress")
+        self.assertEqual(resolve_backend(None, platform="win32"), "waitress")
+
+        stderr_buf = io.StringIO()
+        with patch("sys.stderr", stderr_buf):
+            self.assertEqual(resolve_backend("gunicorn", platform="win32"), "waitress")
+            self.assertIn("Waitress", stderr_buf.getvalue())
+
+        stderr_buf = io.StringIO()
+        with patch("sys.stderr", stderr_buf):
+            self.assertEqual(resolve_backend("cherrypy", platform="linux"), "gunicorn")
+            self.assertIn("retired", stderr_buf.getvalue())
+
+        stderr_buf = io.StringIO()
+        with patch("sys.stderr", stderr_buf):
+            self.assertEqual(resolve_backend("cherrypy", platform="win32"), "waitress")
+
+        with self.assertRaises(ValueError):
+            resolve_backend("unknown", platform="linux")
+
+        fake_waitress = types.ModuleType("waitress")
+        serve_calls: list[tuple[tuple, dict]] = []
+
+        def fake_serve(*s_args, **s_kwargs):
+            serve_calls.append((s_args, s_kwargs))
+
+        fake_waitress.serve = fake_serve  # type: ignore[attr-defined]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pidfile = os.path.join(tmpdir, "panda.pid")
+            args = argparse.Namespace(
+                port=8091,
+                socket_file=None,
+                socket_queue_size=32,
+                workers=None,
+                threads=None,
+                timeout=45,
+                pidfile=pidfile,
+                daemonize=False,
+                reload=False,
+            )
+            settings = Settings(load_from_disk=False)
+            with (
+                patch.dict(sys.modules, {"waitress": fake_waitress}),
+                patch("pandabackup.settings.WORKERS.start_workers"),
+                patch("django.db.connections.close_all") as mock_close_all,
+                patch.object(Settings, "create_missing_directories") as mock_create_dirs,
+            ):
+                run_waitress(settings, args)
+            self.assertEqual(len(serve_calls), 1)
+            _, kwargs = serve_calls[0]
+            self.assertEqual(kwargs["host"], "0.0.0.0")
+            self.assertEqual(kwargs["port"], 8091)
+            self.assertEqual(kwargs["backlog"], 32)
+            self.assertEqual(kwargs["threads"], 4)
+            self.assertEqual(kwargs["channel_timeout"], 45)
+            mock_close_all.assert_called_once()
+            mock_create_dirs.assert_called_once()
+            self.assertFalse(os.path.exists(pidfile))
 
     def test_api_url_resolution(self):
         from django.urls import resolve

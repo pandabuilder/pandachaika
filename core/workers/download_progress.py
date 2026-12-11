@@ -4,6 +4,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from enum import StrEnum
+from typing import Any
 
 import django.utils.timezone as django_tz
 from django.db import close_old_connections, connection
@@ -190,54 +191,45 @@ class DownloadProgressChecker(BaseScheduler):
 
                 # Requeue with torrent disabled
                 if hasattr(self, "web_queue") and self.web_queue and gallery_link:
-                    config = getattr(self.settings, "config", None)
-                    temp_settings = Settings(load_from_config=config) if config else Settings(load_from_disk=False)
-                    if hasattr(self.settings, "custom_downloaders") and self.settings.custom_downloaders:
-                        temp_settings.custom_downloaders.update(self.settings.custom_downloaders)
-                    if hasattr(self.settings, "custom_downloader_providers") and self.settings.custom_downloader_providers:
-                        temp_settings.custom_downloader_providers.update(self.settings.custom_downloader_providers)
-                    if hasattr(self.settings, "downloaders") and self.settings.downloaders:
-                        for k, v in self.settings.downloaders.items():
-                            temp_settings.downloaders.setdefault(k, v)
+                    from core.base.crawl_requests import WebCrawlRequest
 
-                    if hasattr(temp_settings, "config") and isinstance(temp_settings.config, dict) and "downloaders" in temp_settings.config:
-                        temp_settings.config["downloaders"]["panda_torrent"] = -1
-                        temp_settings.config["downloaders"]["panda_torrent_api"] = -1
-                    if hasattr(temp_settings, "downloaders"):
-                        temp_settings.downloaders["panda_torrent"] = -1
-                        temp_settings.downloaders["panda_torrent_api"] = -1
+                    base_dls = dict(getattr(self.settings, "downloaders", {}) or {})
+                    dl_overrides: dict[str, int] = {
+                        "panda_torrent": -1,
+                        "panda_torrent_api": -1,
+                    }
 
                     # Disable any custom downloaders that wrap torrent downloaders
-                    if hasattr(temp_settings, "custom_downloaders") and temp_settings.custom_downloaders:
-                        for custom_name, targets in temp_settings.custom_downloaders.items():
-                            if any("torrent" in t for t in targets.keys()):
-                                temp_settings.downloaders[custom_name] = -1
-                                if hasattr(temp_settings, "config") and isinstance(temp_settings.config, dict) and "downloaders" in temp_settings.config:
-                                    temp_settings.config["downloaders"][custom_name] = -1
+                    custom_dls = getattr(self.settings, "custom_downloaders", None) or {}
+                    for custom_name, targets in custom_dls.items():
+                        if any("torrent" in t for t in targets.keys()):
+                            dl_overrides[custom_name] = -1
 
+                    effective_dls = {**base_dls, **dl_overrides}
                     # Ensure at least one non-torrent downloader is enabled
                     fallback_dl = (
                         getattr(self.settings, "failed_download_downloader", None)
                         or getattr(self.settings, "requeue_downloader", None)
                         or "panda_archive"
                     )
-                    has_enabled_dl = any(v > 0 for k, v in temp_settings.downloaders.items() if "torrent" not in k)
+                    has_enabled_dl = any(v > 0 for k, v in effective_dls.items() if "torrent" not in k)
                     if not has_enabled_dl:
-                        temp_settings.downloaders[fallback_dl] = 1
-                        if hasattr(temp_settings, "config") and isinstance(temp_settings.config, dict) and "downloaders" in temp_settings.config:
-                            temp_settings.config["downloaders"][fallback_dl] = 1
+                        dl_overrides[fallback_dl] = 1
 
-                    temp_settings.redownload = True
-                    temp_settings.replace_metadata = True
-                    temp_settings.retry_failed = True
+                    overrides: dict[str, Any] = {
+                        "downloaders": dl_overrides,
+                        "redownload": True,
+                        "replace_metadata": True,
+                        "retry_failed": True,
+                    }
                     if archive_reason:
-                        temp_settings.archive_reason = archive_reason
+                        overrides["archive_reason"] = archive_reason
                     if archive_user:
-                        temp_settings.archive_user = archive_user
+                        overrides["archive_user"] = archive_user
                     try:
-                        self.web_queue.enqueue_args_list(
-                            (gallery_link,),
-                            override_options=temp_settings,
+                        self.web_queue.enqueue_request(
+                            WebCrawlRequest(urls=[gallery_link]),
+                            override_options=overrides,
                         )
                         logger.info(f"Requeued {download_event.name} because of a dead torrent.")
                     except Exception as e:

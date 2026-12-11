@@ -22,6 +22,7 @@ from viewer.forms import (
     UserTokenCreateForm,
 )
 from viewer.models import Archive, EventLog, Profile, UserArchivePrefs, UserLongLivedToken
+from viewer.services import reading_history
 from viewer.utils.general import get_safe_referer, safe_redirect_back
 from viewer.utils.task_actions import htmx_redirect, is_htmx
 from viewer.utils.types import AuthenticatedHttpRequest
@@ -108,9 +109,15 @@ NEW_TOKEN_SESSION_KEY = "new_user_token"
 def change_profile(request: AuthenticatedHttpRequest) -> HttpResponse:
     if not hasattr(request.user, "profile"):
         Profile.objects.create(user=request.user)
+    reading_history_available = reading_history.instance_enabled()
     if request.method == "POST":
         user_form = UserChangeForm(request.POST, instance=request.user, error_class=DivErrorList)
-        profile_form = ProfileChangeForm(request.POST, instance=request.user.profile, error_class=DivErrorList)
+        profile_form = ProfileChangeForm(
+            request.POST,
+            instance=request.user.profile,
+            error_class=DivErrorList,
+            reading_history_available=reading_history_available,
+        )
         if all((user_form.is_valid(), profile_form.is_valid())):
             user = user_form.save()
             profile = profile_form.save(commit=False)
@@ -122,7 +129,11 @@ def change_profile(request: AuthenticatedHttpRequest) -> HttpResponse:
             messages.error(request, "Please correct the error below.")
     else:
         user_form = UserChangeForm(instance=request.user, error_class=DivErrorList)
-        profile_form = ProfileChangeForm(instance=request.user.profile, error_class=DivErrorList)
+        profile_form = ProfileChangeForm(
+            instance=request.user.profile,
+            error_class=DivErrorList,
+            reading_history_available=reading_history_available,
+        )
 
     # A token created on the previous request: its secret is shown on this page load only.
     new_token = request.session.pop(NEW_TOKEN_SESSION_KEY, None)
@@ -151,12 +162,26 @@ def change_profile(request: AuthenticatedHttpRequest) -> HttpResponse:
         "recent_events": own_events.prefetch_related("content_object", "content_type")[:6],
         "events_last_month": own_events.filter(create_date__gte=now - timedelta(days=30)).count(),
         "notification_channel_count": request.user.notification_channels.filter(enabled=True).count(),
+        "reading_history_available": reading_history_available,
+        "reading_history": reading_history.history_summary(request.user),
     }
     response = render(request, "viewer/accounts/user_profile.html", context)
     if new_token:
         # Keep the page with the secret out of the browser and back/forward caches.
         add_never_cache_headers(response)
     return response
+
+
+@login_required
+@require_POST
+def clear_reading_history(request: AuthenticatedHttpRequest) -> HttpResponse:
+    """Delete everything the image viewer recorded of what the user read."""
+    sessions, pages = reading_history.clear_history(request.user)
+    if sessions or pages:
+        messages.success(request, f"Your reading history was deleted ({sessions} session{'s' if sessions != 1 else ''}).")
+    else:
+        messages.info(request, "Your reading history was already empty.")
+    return redirect(reverse("viewer:change-profile") + "#reading-history")
 
 
 def session_settings(request: HttpRequest) -> HttpResponse:

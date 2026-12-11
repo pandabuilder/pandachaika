@@ -536,6 +536,7 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             alt_gallery.save()
 
     def delete_all_files(self, create_mark: bool = False, preserve_image_data: bool = False) -> None:
+        from viewer.services.archive_marks import ArchiveMarkService
 
         # First, so that if the bucket can't be reached nothing is deleted and the archive isn't marked as deleted.
         if self.is_cold_stored:
@@ -555,18 +556,12 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             self.image_set.all().delete()
         self.extracted = False
         if create_mark:
-            manager_entry, _ = ArchiveManageEntry.objects.update_or_create(
-                archive=self,
-                mark_reason="deleted_file",
-                defaults={
-                    "mark_comment": "This Archive's file has been deleted",
-                    "mark_priority": 5.0,
-                    "mark_check": True,
-                    "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                },
-            )
+            ArchiveMarkService.set_system_mark(self, "deleted_file", "This Archive's file has been deleted", 5.0)
+        file_was_deleted = self.file_deleted
         self.file_deleted = True
         self.simple_save()
+        if not file_was_deleted:
+            ArchiveMarkService.schedule_archive_refresh(self.pk)
 
     def delete_cold_stored_file(self) -> None:
         """Delete an offloaded file from the bucket. Raises ColdStorageError (and deletes nothing) if the cold
@@ -729,6 +724,9 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         ArchiveIngestionService.sync_gallery_metadata(self)
 
     def create_mark_if_parent_gallery(self):
+        from viewer.services.archive_marks import ArchiveMarkService
+        from viewer.services.mark_markup import gallery_ref
+
         if (
             self.gallery
             and self.gallery.parent_gallery
@@ -737,43 +735,28 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
                 or self.gallery.parent_gallery.alternative_sources.filter(binned=True).count() > 0
             )
         ):
-            mark_comment = (
-                "Linked gallery: (special-link):({})({}), has a parent gallery: (special-link):({})({})".format(
-                    self.gallery.id,
-                    self.gallery.get_absolute_url(),
-                    self.gallery.parent_gallery.id,
-                    self.gallery.parent_gallery.get_absolute_url(),
-                )
+            mark_comment = "Linked gallery: {}, has a parent gallery: {}".format(
+                gallery_ref(self.gallery.id), gallery_ref(self.gallery.parent_gallery.id)
             )
-            manager_entry, _ = ArchiveManageEntry.objects.update_or_create(
-                archive=self,
-                mark_reason="gallery_with_parent",
-                defaults={
-                    "mark_comment": mark_comment,
-                    "mark_priority": 1.0,
-                    "mark_check": True,
-                    "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                },
-            )
+            ArchiveMarkService.set_system_mark(self, "gallery_with_parent", mark_comment, 1.0)
         else:
-            ArchiveManageEntry.objects.filter(
-                archive=self, mark_reason="gallery_with_parent", mark_user__isnull=True
-            ).delete()
+            ArchiveMarkService.clear_system_mark(self, "gallery_with_parent")
 
-    def create_or_update_thumbnail_hash(self, algorithm: str):
-
-        if self.thumbnail:
+    def create_or_update_thumbnail_hash(self, algorithm: str) -> str | None:
+        if self.thumbnail and os.path.isfile(self.thumbnail.path):
             archive_type = ContentType.objects.get_for_model(Archive)
 
             hash_result = CompareObjectsService.hash_thumbnail(self.thumbnail.path, algorithm)
             if hash_result:
-                hash_object, _ = ItemProperties.objects.update_or_create(
+                ItemProperties.objects.update_or_create(
                     content_type=archive_type,
                     object_id=self.pk,
                     tag="hash-compare",
                     name=algorithm,
                     defaults={"value": hash_result},
                 )
+                return hash_result
+        return None
 
     def fill_other_file_data(self, other_file_datas: list[ArchiveGenericFile] | None):
         self.archivefileentry_set.all().delete()
@@ -968,11 +951,12 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         return ArchiveThumbnailService.get_image_data_from_position(self, position)
 
     def release_gallery(self):
+        from viewer.services.archive_marks import ArchiveMarkService
 
         if self.gallery:
             self.gallery.archive_set.remove(self)
 
-            ArchiveManageEntry.objects.filter(archive=self, mark_reason="wrong_file", mark_user__isnull=True).delete()
+            ArchiveMarkService.clear_system_mark(self, "wrong_file")
 
     def select_as_match(self, gallery_id: int) -> None:
         try:
@@ -1000,6 +984,8 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         self.simple_save()
 
     def mark_if_different_size_from_gallery(self):
+        from viewer.services.archive_marks import ArchiveMarkService
+
         if (
             self.gallery
             and self.gallery.filesize is not None
@@ -1011,18 +997,9 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
                 " (different filesize or filecount). This file must be replaced if the correct one"
                 " is found."
             )
-            manager_entry, _ = ArchiveManageEntry.objects.update_or_create(
-                archive=self,
-                mark_reason="wrong_file",
-                defaults={
-                    "mark_comment": mark_comment,
-                    "mark_priority": 4.3,
-                    "mark_check": True,
-                    "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                },
-            )
+            ArchiveMarkService.set_system_mark(self, "wrong_file", mark_comment, 4.3)
         else:
-            ArchiveManageEntry.objects.filter(archive=self, mark_reason="wrong_file", mark_user__isnull=True).delete()
+            ArchiveMarkService.clear_system_mark(self, "wrong_file")
 
     def similar_archives(self, num_common_tags: int = 0, **kwargs: typing.Any) -> "QuerySet[Archive]":
         return Archive.objects.filter(tags__in=self.tags.all(), **kwargs)\
@@ -1092,20 +1069,47 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
 
         ArchiveSimilarityService.create_phash_gallery_similarity_mark(self)
 
-    def move_to_recycle_bin(self, reason=""):
+    def move_to_recycle_bin(self, reason: str = "", user: User | None = None, origin: int | None = None) -> bool:
+        """Bin the archive (and unpublish it). With a user, the actions are logged as theirs. The marks of other
+        archives pointing at it are updated after the transaction. Returns whether it was binned now."""
+        from viewer.services.archive_marks import ArchiveMarkService
+        from viewer.utils.actions import event_log
+
+        if self.is_recycled():
+            return False
+        if origin is None:
+            origin = ArchiveRecycleEntry.ORIGIN_USER if user else ArchiveRecycleEntry.ORIGIN_SYSTEM
+        with transaction.atomic():
+            ArchiveRecycleEntry.objects.update_or_create(
+                archive=self,
+                defaults={"reason": reason, "user": user, "origin": origin},
+            )
+            self.binned = True
+            self.simple_save()
+            if user:
+                event_log(user, "MOVE_TO_RECYCLE_BIN", content_object=self, result="recycled", reason=reason)
+            if self.public:
+                self.set_private()
+                if user:
+                    event_log(user, "UNPUBLISH_ARCHIVE", content_object=self, result="unpublished")
+            ArchiveMarkService.schedule_archive_refresh(self.pk)
+        return True
+
+    def restore_from_recycle_bin(self, reason: str = "", user: User | None = None) -> bool:
+        """Take the archive out of the recycle bin. Returns whether it was restored now."""
+        from viewer.services.archive_marks import ArchiveMarkService
+        from viewer.utils.actions import event_log
+
         if not self.is_recycled():
-            with transaction.atomic():
-                ArchiveRecycleEntry.objects.update_or_create(
-                    archive=self,
-                    defaults={
-                        "reason": reason,
-                        "origin": ArchiveRecycleEntry.ORIGIN_SYSTEM,
-                    },
-                )
-                self.binned = True
-                self.simple_save()
-                if self.public:
-                    self.set_private()
+            return False
+        with transaction.atomic():
+            ArchiveRecycleEntry.objects.filter(archive=self).delete()
+            self.binned = False
+            self.simple_save()
+            if user:
+                event_log(user, "RESTORE_FROM_RECYCLE_BIN", content_object=self, result="restored", reason=reason)
+            ArchiveMarkService.schedule_archive_refresh(self.pk)
+        return True
 
 
 
@@ -1169,6 +1173,53 @@ class ArchiveManageEntry(models.Model):
     )
     resolve_comment = models.TextField(blank=True, null=True, default="")
 
+    # mark_comment rendered when the mark is saved (see viewer.services.mark_markup), with the renderer's version.
+    mark_comment_html = models.TextField(blank=True, default="")
+    render_version = models.PositiveSmallIntegerField(default=0)
+    # The comment is built from the references (one line each, see viewer.services.mark_kinds) and rebuilt when they
+    # change: edit the references, not the comment.
+    generated = models.BooleanField(default=False)
+
+    # The comment as loaded, to render it again only when it changed.
+    _loaded_comment: str | None = None
+
+    @classmethod
+    def from_db(
+        cls,
+        db: str | None,
+        field_names: typing.Collection[str],
+        values: typing.Collection[typing.Any],
+        *,
+        fetch_mode: typing.Any = None,
+    ) -> typing.Self:
+        instance = super().from_db(db, field_names, values, fetch_mode=fetch_mode)  # type: ignore[call-arg]
+        instance._loaded_comment = instance.__dict__.get("mark_comment")
+        return instance
+
+    def save(self, *args: typing.Any, **kwargs: typing.Any) -> None:
+        """Render the comment and, for comments written as text, sync its references, when it changed."""
+        from viewer.services.archive_marks import ArchiveMarkService
+
+        update_fields = kwargs.get("update_fields")
+        created = self._state.adding
+        comment_loaded = "mark_comment" in self.__dict__
+        changed = comment_loaded and (
+            created
+            or self.mark_comment != getattr(self, "_loaded_comment", None)
+            or self.render_version != ArchiveMarkService.render_version()
+        )
+        if update_fields is not None and "mark_comment" not in update_fields:
+            changed = False
+        if changed:
+            ArchiveMarkService.render(self)
+            if update_fields is not None:
+                kwargs["update_fields"] = {*update_fields, "mark_comment_html", "render_version"}
+        super().save(*args, **kwargs)
+        if changed and not self.generated:
+            ArchiveMarkService.sync_text_references(self, created=created)
+        if comment_loaded:
+            self._loaded_comment = self.mark_comment
+
     def is_indexed(self):
         return self.status == self.StatusChoices.NORMAL
 
@@ -1180,6 +1231,53 @@ class ArchiveManageEntry(models.Model):
             "mark_date": self.mark_date.timestamp(),
         }
         return json.dumps(data)
+
+
+class ArchiveMarkReference(models.Model):
+    """An object a mark's comment points at. The reverse lookup ("which marks point at this archive") is what lets a
+    change to an archive update the marks of other archives. Exactly one target is set.
+
+    Deleting the target deletes the reference: ``ArchiveMarkService`` then rebuilds or renders the marks that had it.
+    """
+
+    class Meta:
+        ordering = ["mark", "position"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(target_archive__isnull=False, target_gallery__isnull=True, target_wanted_gallery__isnull=True)
+                    | models.Q(target_archive__isnull=True, target_gallery__isnull=False, target_wanted_gallery__isnull=True)
+                    | models.Q(target_archive__isnull=True, target_gallery__isnull=True, target_wanted_gallery__isnull=False)
+                ),
+                name="archive_mark_reference_one_target",
+            ),
+        ]
+
+    mark = models.ForeignKey(ArchiveManageEntry, on_delete=models.CASCADE, related_name="references")
+    target_archive = models.ForeignKey(
+        Archive, on_delete=models.CASCADE, null=True, blank=True, related_name="mark_references"
+    )
+    target_gallery = models.ForeignKey(
+        "viewer.Gallery", on_delete=models.CASCADE, null=True, blank=True, related_name="mark_references"
+    )
+    target_wanted_gallery = models.ForeignKey(
+        "viewer.WantedGallery", on_delete=models.CASCADE, null=True, blank=True, related_name="mark_references"
+    )
+    # The line's position, for generated marks.
+    position = models.PositiveIntegerField(default=0)
+    # The line's values, for generated marks (match counts, whether binned archives were included).
+    data = models.JSONField(default=dict, blank=True)
+
+    @property
+    def target_id(self) -> int:
+        return typing.cast(int, self.target_archive_id or self.target_gallery_id or self.target_wanted_gallery_id)
+
+    def __str__(self) -> str:
+        if self.target_archive_id:
+            return "archive:{}".format(self.target_archive_id)
+        if self.target_gallery_id:
+            return "gallery:{}".format(self.target_gallery_id)
+        return "wanted-gallery:{}".format(self.target_wanted_gallery_id)
 
 
 class ArchiveOption(models.Model):
@@ -1349,14 +1447,15 @@ class Image(models.Model):
 
     def fetch_image_data(self, use_original_image=False) -> bytes | None:
         if self.extracted:
-            if use_original_image:
-                with self.image.open() as fp:
+            field = self.image if use_original_image else self.thumbnail
+            if not field:
+                return None
+            try:
+                with field.open() as fp:
                     image_data = fp.read()
                     return image_data
-            else:
-                with self.thumbnail.open() as fp:
-                    image_data = fp.read()
-                    return image_data
+            except FileNotFoundError:
+                return None
         else:
             full_image = self.archive.get_image_data_from_position(self.position)
             if use_original_image:
@@ -1373,22 +1472,23 @@ class Image(models.Model):
                 else:
                     return None
 
-    def create_or_update_thumbnail_hash(self, algorithm: str):
+    def create_or_update_thumbnail_hash(self, algorithm: str) -> str | None:
         image_type = ContentType.objects.get_for_model(Image)
 
         image_data = self.fetch_image_data()
 
         if image_data:
-
             hash_result = CompareObjectsService.hash_thumbnail(io.BytesIO(image_data), algorithm)
             if hash_result:
-                hash_object, _ = ItemProperties.objects.update_or_create(
+                ItemProperties.objects.update_or_create(
                     content_type=image_type,
                     object_id=self.pk,
                     tag="hash-compare",
                     name=algorithm,
                     defaults={"value": hash_result},
                 )
+                return hash_result
+        return None
 
     def get_absolute_url(self) -> str:
         return reverse("viewer:image", args=[str(self.id)])

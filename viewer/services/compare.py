@@ -7,7 +7,7 @@ from core.base import hashing
 from core.base.image_ops import wide_grayscale_to_l
 
 if typing.TYPE_CHECKING:
-    from viewer.models import Archive, Image
+    from viewer.models import Archive, Gallery, Image
 
 
 class CompareObjectsService:
@@ -106,13 +106,12 @@ class CompareObjectsService:
         return results
 
     @classmethod
+    def available_hash_algorithms(cls) -> tuple[str, ...]:
+        """Return all supported thumbnail/file hash algorithm names."""
+        return tuple(dict.fromkeys((*cls.image_hash_functions.keys(), *cls.file_hash_functions.keys())))
+
+    @classmethod
     def hash_thumbnail(cls, fp: typing.IO | str, algorithm: str) -> str | None:
-
-        if isinstance(fp, str):
-            file_object: typing.IO | typing.BinaryIO = open(fp, "rb")
-        else:
-            file_object = fp
-
         chosen_algo = None
 
         if algorithm in cls.file_hash_functions:
@@ -124,8 +123,51 @@ class CompareObjectsService:
         if not chosen_algo:
             return None
 
-        result = chosen_algo(file_object)
-        return result
+        if isinstance(fp, str):
+            with open(fp, "rb") as file_object:
+                return chosen_algo(file_object)
+        return chosen_algo(fp)
+
+    @classmethod
+    def batch_hash_thumbnails(
+        cls,
+        model: "type[Archive] | type[Gallery] | type[Image]",
+        algorithm: str,
+        *,
+        force: bool = False,
+        progress: typing.Callable[[int, int], None] | None = None,
+    ) -> dict[str, int]:
+        """Compute and persist ``hash-compare`` thumbnail hashes for ``model`` rows."""
+        if algorithm not in cls.available_hash_algorithms():
+            available = ", ".join(cls.available_hash_algorithms())
+            raise ValueError(f"Unknown hash algorithm '{algorithm}'. Available: {available}.")
+
+        from django.contrib.contenttypes.models import ContentType
+        from viewer.models import Archive, Gallery, ItemProperties
+
+        qs: typing.Any = model.objects.all()
+        if model in (Archive, Gallery):
+            qs = qs.exclude(thumbnail="")
+
+        if not force:
+            content_type = ContentType.objects.get_for_model(model)
+            existing_ids = ItemProperties.objects.filter(
+                content_type=content_type, tag="hash-compare", name=algorithm
+            ).values_list("object_id", flat=True)
+            qs = qs.exclude(pk__in=existing_ids)
+
+        total = qs.count()
+        hashed = 0
+        skipped = 0
+        for idx, obj in enumerate(qs.iterator(chunk_size=200), start=1):
+            if obj.create_or_update_thumbnail_hash(algorithm):
+                hashed += 1
+            else:
+                skipped += 1
+            if progress is not None:
+                progress(idx, total)
+
+        return {"total": total, "hashed": hashed, "skipped": skipped}
 
     @classmethod
     def calculate_phash_for_zip_member(

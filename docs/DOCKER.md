@@ -103,7 +103,7 @@ docker compose -f docker-compose.build.yml up -d --build
 docker compose exec -e PANDA_CONFIG_DIR=/config/ -e DJANGO_SUPERUSER_USERNAME=pandauser -e DJANGO_SUPERUSER_PASSWORD=SECRET_PASSWORD pandachaika python manage.py createsuperuser --email some@email.com --noinput
 
 # Push search indexes to Elasticsearch (if running Elasticsearch):
-docker compose exec -e PANDA_CONFIG_DIR=/config/ pandachaika python manage.py push-to-index -r -rg -rm
+docker compose exec -e PANDA_CONFIG_DIR=/config/ pandachaika python manage.py push_to_index -r -rg -rm
 ```
 
 Build Image (If you know what you're doing)

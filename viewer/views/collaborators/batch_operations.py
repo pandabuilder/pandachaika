@@ -14,7 +14,6 @@ from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
-from core.base.setup import Settings
 from core.base.utilities import thread_exists_in_db, clamp
 from viewer.utils.functions import (
     galleries_update_metadata,
@@ -30,7 +29,6 @@ from viewer.forms import (
     GallerySearchFields,
 )
 from viewer.models import (
-    Archive,
     Gallery,
     Tag,
     GalleryMatchGroup,
@@ -193,26 +191,24 @@ def manage_galleries(request: HttpRequest) -> HttpResponse:
                 messages.success(request, message)
 
                 # Force replace_metadata when queueing from this list, since it's mostly used to download non used.
-                current_settings = Settings(load_from_config=crawler_settings.config)
+                from core.base.crawl_requests import WebCrawlRequest
 
-                current_settings.replace_metadata = True
-                current_settings.retry_failed = True
-
+                overrides: dict[str, Any] = {
+                    "replace_metadata": True,
+                    "retry_failed": True,
+                    "archive_user": request.user,
+                    "event_action": "DOWNLOAD",
+                }
                 if reason:
-                    # Force limit string length (reason field max_length)
-                    current_settings.archive_reason = reason[:200]
-                    current_settings.archive_details = gallery.reason or ""
-                    current_settings.gallery_reason = reason[:200]
+                    overrides["archive_reason"] = reason[:200]
+                    overrides["archive_details"] = gallery.reason or ""
+                    overrides["gallery_reason"] = reason[:200]
                 elif gallery.reason:
-                    current_settings.archive_reason = gallery.reason
+                    overrides["archive_reason"] = gallery.reason
 
-                current_settings.archive_user = request.user
-                current_settings.event_action = "DOWNLOAD"
-
-                client.enqueue(
-                    args=[gallery.get_link()],
-                    task_type="web_crawler",
-                    override_options=current_settings,
+                client.enqueue_web_crawler(
+                    WebCrawlRequest(urls=[gallery.get_link()]),
+                    override_options=overrides,
                     user=request.user,
                     reason=reason,
                     event_action="DOWNLOAD",
@@ -611,75 +607,6 @@ def gallery_match_groups_possibles(request: HttpRequest) -> HttpResponse:
     return render(request, "viewer/collaborators/gallery_match_group_tool.html", d)
 
 
-
-@login_required
-@require_POST
-def archive_update(
-    request: HttpRequest, pk: int, tool: str | None = None, tool_use_id: str | None = None
-) -> HttpResponse:
-    """Archive matching tools. Called with fetch (X-Requested-With: XMLHttpRequest), answers JSON instead of redirecting."""
-    is_ajax = request.headers.get("x-requested-with") == "XMLHttpRequest"
-
-    def done() -> HttpResponse:
-        if is_ajax:
-            return JsonResponse(
-                {
-                    "success": True,
-                    "archive": archive.pk,
-                    "gallery": archive.gallery_id,
-                    "gallery_url": archive.gallery.get_absolute_url() if archive.gallery else None,
-                    "gallery_title": archive.gallery.title if archive.gallery else None,
-                }
-            )
-        return safe_redirect_back(request, reverse("viewer:archive", args=[pk]))
-
-    try:
-        archive = Archive.objects.get(pk=pk)
-    except Archive.DoesNotExist:
-        raise Http404("Archive does not exist")
-
-    if tool == "select-as-match" and tool_use_id and request.user.has_perm("viewer.match_archive"):
-        try:
-            gallery_id = int(tool_use_id)
-            archive.select_as_match(gallery_id)
-            if archive.gallery:
-                logger.info(
-                    "User: {}: Archive {} ({}) was matched with gallery {} ({}).".format(
-                        request.user.username,
-                        archive,
-                        reverse("viewer:archive", args=(archive.pk,)),
-                        archive.gallery,
-                        reverse("viewer:gallery", args=(archive.gallery.pk,)),
-                    )
-                )
-                event_log(
-                    request.user,
-                    "MATCH_ARCHIVE",
-                    # reason=user_reason,
-                    data=reverse("viewer:gallery", args=(archive.gallery.pk,)),
-                    content_object=archive,
-                    result="matched",
-                )
-        except ValueError:
-            if is_ajax:
-                return JsonResponse({"success": False, "error": "Invalid gallery."}, status=400)
-        return done()
-    elif tool == "clear-possible-matches" and request.user.has_perm("viewer.match_archive"):
-        archive.possible_matches.clear()
-        logger.info(
-            "User: {}: Archive {} ({}) was cleared from its possible matches.".format(
-                request.user.username,
-                archive,
-                reverse("viewer:archive", args=(archive.pk,)),
-            )
-        )
-        return done()
-    else:
-        if is_ajax:
-            return JsonResponse({"success": False, "error": "Unrecognized command or missing permission."}, status=400)
-        return render_error(request, "Unrecognized command")
-
-
 @login_required
 @require_POST
 def gallery_update(
@@ -857,26 +784,24 @@ def missing_archives_for_galleries(request: HttpRequest) -> HttpResponse:
                 messages.success(request, message)
 
                 # Force replace_metadata when queueing from this list, since it's mostly used to download non used.
-                current_settings = Settings(load_from_config=crawler_settings.config)
+                from core.base.crawl_requests import WebCrawlRequest
 
-                current_settings.replace_metadata = True
-                current_settings.retry_failed = True
-
+                overrides: dict[str, Any] = {
+                    "replace_metadata": True,
+                    "retry_failed": True,
+                    "archive_user": request.user,
+                    "event_action": "DOWNLOAD",
+                }
                 if reason:
-                    # Force limit string length (reason field max_length)
-                    current_settings.archive_reason = reason[:200]
-                    current_settings.archive_details = gallery.reason or ""
-                    current_settings.gallery_reason = reason[:200]
+                    overrides["archive_reason"] = reason[:200]
+                    overrides["archive_details"] = gallery.reason or ""
+                    overrides["gallery_reason"] = reason[:200]
                 elif gallery.reason:
-                    current_settings.archive_reason = gallery.reason
+                    overrides["archive_reason"] = gallery.reason
 
-                current_settings.archive_user = request.user
-                current_settings.event_action = "DOWNLOAD"
-
-                client.enqueue(
-                    args=[gallery.get_link()],
-                    task_type="web_crawler",
-                    override_options=current_settings,
+                client.enqueue_web_crawler(
+                    WebCrawlRequest(urls=[gallery.get_link()]),
+                    override_options=overrides,
                     user=request.user,
                     reason=reason,
                     event_action="DOWNLOAD",

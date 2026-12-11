@@ -50,7 +50,8 @@ class ArchiveIngestionService:
     @classmethod
     def ingest(cls, archive: "Archive", save: bool = True, skip_zip_check: bool = False) -> bool:
         """Ingest an archive's zip file: verify integrity, create image set, compute hashes/stats, and generate cover."""
-        from viewer.models.archive import Archive, ArchiveManageEntry, thumb_path_handler
+        from viewer.models.archive import Archive, thumb_path_handler
+        from viewer.services.archive_marks import ArchiveMarkService
         from viewer.services.archive_hashing import ArchiveHashingService
         from viewer.services.archive_thumbnail import ArchiveThumbnailService
 
@@ -108,16 +109,7 @@ class ArchiveIngestionService:
                 c = Counter(nested_image[1] for nested_image in nested_images)
                 mark_comment_list = ["File: {} has: {} images".format(x, c[x]) for x in c.keys()]
                 mark_comment = "\n".join(mark_comment_list)
-                ArchiveManageEntry.objects.update_or_create(
-                    archive=archive,
-                    mark_reason="found_nested_files",
-                    defaults={
-                        "mark_comment": mark_comment,
-                        "mark_priority": 1.0,
-                        "mark_check": True,
-                        "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                    },
-                )
+                ArchiveMarkService.set_system_mark(archive, "found_nested_files", mark_comment, 1.0)
 
             if not image_set_present and filtered_files:
                 archive.create_images(len(filtered_files))

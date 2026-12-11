@@ -3,7 +3,7 @@ import typing
 from datetime import datetime, timezone
 
 import re
-from html.parser import HTMLParser
+from dataclasses import dataclass
 
 import bs4
 from bs4 import BeautifulSoup
@@ -115,80 +115,80 @@ def request_data_from_gid_token_iterable(api_token_iterable: typing.Iterable[tup
     return {"method": "gdata", "namespace": "1", "gidlist": api_token_iterable}
 
 
-type AttrList = list[tuple[str, str | None]]
+GALLERY_LINK_ROOTS = (constants.ex_page + "/g/", constants.ge_page + "/g/")
 
 
-class OrderedSet(list[str]):
-    def add(self, item: str) -> None:
-        if item not in self:
-            self.append(item)
+def is_gallery_link(href: str | None) -> bool:
+    return href is not None and any(root in href for root in GALLERY_LINK_ROOTS)
 
 
-# TODO: This parsers should be migrated to bs4, they were written before using bs4 in the project.
-class SearchHTMLParser(HTMLParser):
-
-    def __init__(self) -> None:
-        HTMLParser.__init__(self)
-        self.galleries: OrderedSet = OrderedSet()
-        self.stop_at_favorites: int = 0
-
-    def error(self, message: str) -> None:
-        pass
-
-    def handle_starttag(self, tag: str, attrs: AttrList) -> None:
-        if tag == "a" and self.stop_at_favorites != 1:
-            for attr in attrs:
-                if attr[0] == "href" and (
-                    constants.ex_page + "/g/" in str(attr[1]) or constants.ge_page + "/g/" in str(attr[1])
-                ):
-                    self.galleries.add(str(attr[1]))
-        else:
-            self.stop_at_favorites = 0
-
-    def handle_data(self, data: str) -> None:
-        if data == "Popular Right Now":
-            self.stop_at_favorites = 1
+def get_gallery_links_from_search_page(page_text: str) -> list[str]:
+    """Gallery links of a search results page, in page order and without duplicates."""
+    soup = BeautifulSoup(page_text, "html.parser")
+    links = (str(anchor["href"]) for anchor in soup.find_all("a", href=is_gallery_link))
+    return list(dict.fromkeys(links))
 
 
-class TorrentHTMLParser(HTMLParser):
+TORRENT_ROOT_URL = "/ehtracker.org/"
+SIZE_UNITS = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4}
 
-    def __init__(self) -> None:
-        HTMLParser.__init__(self, convert_charrefs=True)
-        self.torrent = ""
-        self.found_seed_data = 0
-        self.found_posted_data = 0
-        self.posted_date = ""
-        self.seeds = 0
 
-    def error(self, message: str) -> None:
-        pass
+@dataclass(frozen=True)
+class PandaTorrent:
+    link: str
+    posted: datetime | None
+    size: int | None
+    seeds: int
 
-    torrent_root_url = "/ehtracker.org/"
 
-    def handle_starttag(self, tag: str, attrs: AttrList) -> None:
-        if tag == "a":
-            for attr in attrs:
-                if attr[0] == "href" and self.torrent_root_url in str(attr[1]) and self.seeds > 0:
-                    self.torrent = str(attr[1])
+def contains_torrent_root(href: str | None) -> bool:
+    return href is not None and TORRENT_ROOT_URL in href
 
-    def handle_data(self, data: str) -> None:
-        if "Seeds:" == data:
-            self.found_seed_data = 1
-        elif "Peers:" == data:
-            self.found_seed_data = 0
-        elif self.found_seed_data == 1:
-            m = re.search(r"(\d+)", data)
-            if m:
-                self.seeds = int(m.group(1))
 
-        if "Posted:" == data:
-            self.found_posted_data = 1
-        elif "Size:" == data:
-            self.found_posted_data = 0
-        elif self.found_posted_data == 1:
-            m = re.search(r"^ (.+)", data)
-            if m:
-                self.posted_date = m.group(1) + " +0000"
+def _labelled_value(block: bs4.element.Tag, label: str) -> str:
+    """Text next to a bold label like ``<span>Seeds:</span> 7``, from the label's cell."""
+    label_tag = block.find("span", string=label)
+    if label_tag is None or label_tag.parent is None:
+        return ""
+    return label_tag.parent.get_text(" ", strip=True).removeprefix(label).strip()
+
+
+def _parse_torrent_posted(value: str) -> datetime | None:
+    try:
+        return datetime.strptime(value, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _parse_torrent_size(value: str) -> int | None:
+    m = re.match(r"([\d.]+)\s*([KMGT]?i?B)$", value)
+    if not m or m.group(2) not in SIZE_UNITS:
+        return None
+    return int(float(m.group(1)) * SIZE_UNITS[m.group(2)])
+
+
+def _parse_torrent_seeds(value: str) -> int:
+    m = re.search(r"\d+", value)
+    return int(m.group()) if m else 0
+
+
+def get_torrents_from_html_page(page_text: str) -> list[PandaTorrent]:
+    """Every torrent listed on a gallerytorrents.php page, each one read from its own block."""
+    soup = BeautifulSoup(page_text, "html.parser")
+    torrents = []
+    for block in soup.find_all("form"):
+        link = block.find("a", href=contains_torrent_root)
+        if not isinstance(link, bs4.element.Tag):
+            continue
+        torrents.append(
+            PandaTorrent(
+                link=str(link["href"]),
+                posted=_parse_torrent_posted(_labelled_value(block, "Posted:")),
+                size=_parse_torrent_size(_labelled_value(block, "Size:")),
+                seeds=_parse_torrent_seeds(_labelled_value(block, "Seeds:")),
+            )
+        )
+    return torrents
 
 
 ARCHIVE_ROOT_URL = "/archive/"

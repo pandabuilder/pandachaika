@@ -46,6 +46,7 @@ from viewer.models.archive import (
     Archive,
     ArchiveFileEntry,
     ArchiveManageEntry,
+    ArchiveMarkReference,
     ArchiveManager,
     ArchiveOption,
     ArchiveQuerySet,
@@ -71,12 +72,17 @@ from viewer.models.matching import (
 from viewer.models.notifications import NotificationChannel, NotificationDelivery
 from viewer.models.user import (
     AdminReportSubscription,
+    ArchiveBookmark,
     Profile,
     UserArchivePrefs,
     UserLongLivedToken,
     create_profile,
     in_10_years,
     users_with_perm,
+)
+from viewer.models.reading_history import (
+    ArchivePageStat,
+    ArchiveReadSession,
 )
 from viewer.models.wanted import (
     FoundGallery,
@@ -96,6 +102,7 @@ from viewer.models.events import (
     MonitoredLinkRun,
 )
 
+from viewer.models.archive_analysis import ArchiveAnalysisResult, ArchiveAnalysisRun
 from viewer.models.file_check import ArchiveFileCheck, ArchiveFileCheckIssue
 from viewer.models.filter_preset import SavedFilterPreset
 from viewer.models.release_series import ReleaseSeries, ReleaseSeriesDismissal
@@ -103,6 +110,8 @@ from viewer.models.auto_wanted import AutoWantedSource
 from viewer.models.auto_updater import AutoUpdaterSchedule
 
 __all__ = [
+    "ArchiveAnalysisResult",
+    "ArchiveAnalysisRun",
     "ArchiveFileCheck",
     "AutoWantedSource",
     "AutoUpdaterSchedule",
@@ -151,9 +160,12 @@ __all__ = [
     "Archive",
     "ArchiveFileEntry",
     "ArchiveManageEntry",
+    "ArchiveMarkReference",
     "ArchiveManager",
     "ArchiveOption",
+    "ArchivePageStat",
     "ArchiveQuerySet",
+    "ArchiveReadSession",
     "ArchiveRecycleEntry",
     "ArchiveStatistics",
     "ArchiveTag",
@@ -180,6 +192,7 @@ __all__ = [
     "AdminReportSubscription",
     "Profile",
     "UserArchivePrefs",
+    "ArchiveBookmark",
     "UserLongLivedToken",
     "create_profile",
     "in_10_years",

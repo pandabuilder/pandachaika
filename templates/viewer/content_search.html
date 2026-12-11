@@ -70,7 +70,7 @@
     <div class="dm-card">
       <div class="dm-empty">
         <i class="fas fa-plug"></i>
-        Content Search needs Elasticsearch and the content index: set <code>elasticsearch.enable_content: true</code> (or <code>ELASTICSEARCH_ENABLE_CONTENT=true</code>), restart, then build the index with <code>manage.py push-to-index -rc -pc</code>.
+        Content Search needs Elasticsearch and the content index: set <code>elasticsearch.enable_content: true</code> (or <code>ELASTICSEARCH_ENABLE_CONTENT=true</code>), restart, then build the index with <code>manage.py push_to_index -rc -pc</code>.
       </div>
     </div>
   {% else %}
@@ -377,7 +377,7 @@
           {{ index_stats.pages_with_text }} pages with text ({{ index_stats.pages }} pages in all) from {{ index_stats.archives }} archives can be searched.
           Archives are added when their contextual info is extracted.
         {% elif index_stats is None %}
-          The content index doesn't exist yet: build it with <code>manage.py push-to-index -rc -pc</code>.
+          The content index doesn't exist yet: build it with <code>manage.py push_to_index -rc -pc</code>.
         {% else %}
           Nothing is indexed yet: extract the contextual info of some archives first (Manage archives, or the archive page).
         {% endif %}

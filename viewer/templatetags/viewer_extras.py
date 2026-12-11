@@ -213,50 +213,6 @@ def boolean_text(value: Any, arg: str | None = None) -> SafeText:
     return mark_safe(f'<span class="{text_class}">{escape(label)}</span>')
 
 
-_SENSITIVE_SETTING_SUBSTRINGS = (
-    "password",
-    "passwd",
-    "secret",
-    "pass_hash",
-    "api_key",
-    "passkey",
-    "token",
-    "cookie",
-)
-
-
-def _is_sensitive_setting_key(key: Any) -> bool:
-    if not isinstance(key, str):
-        return False
-    lowered = key.lower()
-    if lowered in ("config", "pass", "pass_"):
-        return True
-    return any(part in lowered for part in _SENSITIVE_SETTING_SUBSTRINGS)
-
-
-def _redact_setting_value(key: Any, val: Any) -> Any:
-    if _is_sensitive_setting_key(key):
-        return "***REDACTED***" if val else val
-    if isinstance(val, dict):
-        return {k: _redact_setting_value(k, v) for k, v in val.items()}
-    return val
-
-
-@register.filter
-def format_setting_value(value: Any) -> Any:
-    if isinstance(value, dict):
-        return [(k, _redact_setting_value(k, v)) for k, v in value.items()]
-    elif hasattr(value, "attribute_items"):
-        # Settings: include the attributes stored on its config section models.
-        return [(k, _redact_setting_value(k, v)) for k, v in value.attribute_items()]
-    elif hasattr(value, "__dict__"):
-        return [(k, _redact_setting_value(k, v)) for k, v in vars(value).items()]
-    elif hasattr(value, "__slots__"):
-        return [(k, _redact_setting_value(k, getattr(value, k))) for k in value.__slots__]
-    else:
-        return value
-
-
 SPECIAL_RE = re.compile(r"\(special-link\):\((.*?)\)?\((.*?)\)")
 SPECIAL_FINAL = r"<a href=\2>\1</a>"
 
@@ -267,6 +223,16 @@ POPOVER_IMG_RE = re.compile(r"\(popover-img\):\((.*?)\)?\((.*?)\)")
 POPOVER_IMG_FINAL = r'<a href="#" class="img-preview" data-image-url=\2 rel="popover">\1</a>'
 
 
+@register.filter
+def mark_html(mark: Any) -> SafeText:
+    """An archive mark's comment as HTML: the one rendered when it was saved (escaped by the renderer)."""
+    from viewer.services.archive_marks import ArchiveMarkService
+
+    return mark_safe(ArchiveMarkService.html(mark))
+
+
+# The old markup of mark comments (converted to viewer.services.mark_markup tokens by migration 0254), still found in
+# event log data.
 @register.filter(is_safe=True)
 @stringfilter
 def convert_special_urls(value: str) -> str:

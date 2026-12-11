@@ -52,13 +52,11 @@ class WantedBacklogSearchTests(TestCase):
         task = TaskQueue.objects.get(task_type="web_crawler")
         self.assertEqual(
             task.args,
-            [
-                "https://panda.chaika.moe/meta/es-gallery-json/?sort=posted_date&order=desc&q=title%3A%22COMIC+LO%22",
-                "-wanted",
-                "--restrict-wanted-galleries",
-                str(self.wanted.pk),
-            ],
+            ["https://panda.chaika.moe/meta/es-gallery-json/?sort=posted_date&order=desc&q=title%3A%22COMIC+LO%22"],
         )
+        crawl_req = task.options["crawl_request"]
+        self.assertTrue(crawl_req["wanted_only"])
+        self.assertEqual(crawl_req["restrict_wanted_gallery_ids"], [self.wanted.pk])
         self.assertEqual(self._messages(resp), ['Queued backlog search on chaika_backlog for: title:"COMIC LO"'])
 
     def test_no_query_reports_error(self):

@@ -28,7 +28,9 @@ class ArchiveSimilarityMarksTest(TestCase):
 
         marks = self.marks(archive)
         self.assertEqual(set(marks), {"same_crc32", "same_file_info", "same_title"})
-        self.assertEqual(marks["same_crc32"].mark_comment, "special-link:" + other.get_absolute_url())
+        self.assertEqual(marks["same_crc32"].mark_comment, "[[archive:{}]]".format(other.pk))
+        self.assertTrue(marks["same_crc32"].generated)
+        self.assertEqual(list(marks["same_crc32"].references.values_list("target_archive_id", flat=True)), [other.pk])
         self.assertEqual(marks["same_crc32"].mark_priority, 4.2)
         self.assertEqual(marks["same_file_info"].mark_priority, 4.1)
         self.assertEqual(marks["same_title"].mark_priority, 0.5)
@@ -38,7 +40,7 @@ class ArchiveSimilarityMarksTest(TestCase):
 
         self.assertEqual(
             self.marks(archive)["same_crc32"].mark_comment.split("\n"),
-            ["special-link:" + x.get_absolute_url() for x in Archive.objects.filter(pk__in=[other.pk, binned.pk])],
+            ["[[archive:{}]]".format(x.pk) for x in Archive.objects.filter(pk__in=[other.pk, binned.pk])],
         )
 
         other.delete()

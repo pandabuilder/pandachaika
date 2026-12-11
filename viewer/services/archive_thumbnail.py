@@ -86,7 +86,8 @@ class ArchiveThumbnailService:
                 my_zip.close()
             return False
 
-        from viewer.models import ArchiveManageEntry, thumb_path_handler
+        from viewer.models import thumb_path_handler
+        from viewer.services.archive_marks import ArchiveMarkService
 
         archive.thumbnail.delete(save=False)
 
@@ -100,16 +101,7 @@ class ArchiveThumbnailService:
             c = Counter(nested_image[1] for nested_image in nested_images)
             mark_comment_list = [f"File: {x} has: {c[x]} images" for x in c.keys()]
             mark_comment = "\n".join(mark_comment_list)
-            ArchiveManageEntry.objects.update_or_create(
-                archive=archive,
-                mark_reason="found_nested_files",
-                defaults={
-                    "mark_comment": mark_comment,
-                    "mark_priority": 1.0,
-                    "mark_check": True,
-                    "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                },
-            )
+            ArchiveMarkService.set_system_mark(archive, "found_nested_files", mark_comment, 1.0)
 
         images_from_archive = archive.image_set.all()
         if images_from_archive:

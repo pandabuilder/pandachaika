@@ -19,7 +19,13 @@
   <div class="dm-page-header">
     <div>
       <h2 class="h3 mb-1"><i class="fas fa-spider text-info me-2"></i>Web Crawler</h2>
-      <p class="mb-0 small">Queue URLs or commands for background crawling and track active tasks &amp; split batches live.</p>
+      <p class="mb-0 small">
+        {% if is_staff %}
+          Queue URLs or commands for background crawling and track active tasks &amp; split batches live.
+        {% else %}
+          Submit gallery URLs for crawling (one per line) and track your queued tasks in real time.
+        {% endif %}
+      </p>
     </div>
     <div class="d-flex flex-wrap align-items-center gap-2">
       <span class="dm-live{% if initial_snapshot.summary.active_tasks %} is-live{% endif %}" id="cw-live-indicator">
@@ -29,15 +35,26 @@
       <button type="button" class="btn btn-outline-secondary btn-sm" id="cw-refresh-btn" title="Refresh task status">
         <i class="fas fa-sync-alt"></i>
       </button>
-      <a href="{% url 'viewer:stats-workers' %}" class="btn btn-outline-info btn-sm">
-        <i class="fas fa-tasks me-1"></i>Workers Dashboard
-      </a>
-      <a href="{% url 'viewer:folder-crawler' %}" class="btn btn-outline-secondary btn-sm">
-        <i class="fas fa-folder-open me-1"></i>Folder Crawler
-      </a>
-      <a href="{% url 'viewer:logs' %}" class="btn btn-outline-secondary btn-sm">
-        <i class="fas fa-file-alt me-1"></i>Server Logs
-      </a>
+      {% if is_staff %}
+        <a href="{% url 'viewer:stats-workers' %}" class="btn btn-outline-info btn-sm">
+          <i class="fas fa-tasks me-1"></i>Workers Dashboard
+        </a>
+        <a href="{% url 'viewer:folder-crawler' %}" class="btn btn-outline-secondary btn-sm">
+          <i class="fas fa-folder-open me-1"></i>Folder Crawler
+        </a>
+        <a href="{% url 'viewer:logs' %}" class="btn btn-outline-secondary btn-sm">
+          <i class="fas fa-file-alt me-1"></i>Server Logs
+        </a>
+      {% else %}
+        <a href="{% url 'viewer:my-event-log' %}" class="btn btn-outline-info btn-sm">
+          <i class="fas fa-history me-1"></i>My Event Log
+        </a>
+        {% if perms.viewer.download_history %}
+          <a href="{% url 'viewer:download-history' %}" class="btn btn-outline-secondary btn-sm">
+            <i class="fas fa-download me-1"></i>Downloads
+          </a>
+        {% endif %}
+      {% endif %}
     </div>
   </div>
 
@@ -51,7 +68,7 @@
   <div class="row g-2 mb-3">
     <div class="col-6 col-md-3">
       <div class="dm-stat">
-        <div class="dm-lbl">Active Tasks</div>
+        <div class="dm-lbl">{% if is_staff %}Active Tasks{% else %}My Active Tasks{% endif %}</div>
         <div class="dm-val text-info cw-num" id="cw-kpi-active">{{ initial_snapshot.summary.active_tasks|default:"0" }}</div>
         <div class="dm-stat-sub cw-num">
           <span id="cw-kpi-processing">{{ initial_snapshot.summary.processing_tasks|default:"0" }}</span> running ·
@@ -59,13 +76,15 @@
         </div>
       </div>
     </div>
-    <div class="col-6 col-md-3">
-      <div class="dm-stat">
-        <div class="dm-lbl">Active Split Batches</div>
-        <div class="dm-val text-warning cw-num" id="cw-kpi-batches">{{ initial_snapshot.summary.active_batches|default:"0" }}</div>
-        <div class="dm-stat-sub">grouped chunk runs</div>
+    {% if is_staff %}
+      <div class="col-6 col-md-3">
+        <div class="dm-stat">
+          <div class="dm-lbl">Active Split Batches</div>
+          <div class="dm-val text-warning cw-num" id="cw-kpi-batches">{{ initial_snapshot.summary.active_batches|default:"0" }}</div>
+          <div class="dm-stat-sub">grouped chunk runs</div>
+        </div>
       </div>
-    </div>
+    {% endif %}
     <div class="col-6 col-md-3">
       <div class="dm-stat">
         <div class="dm-lbl">Completed (24h)</div>
@@ -80,6 +99,15 @@
         <div class="dm-stat-sub">check details below</div>
       </div>
     </div>
+    {% if not is_staff %}
+      <div class="col-6 col-md-3">
+        <div class="dm-stat">
+          <div class="dm-lbl">Tracked Runs</div>
+          <div class="dm-val text-light cw-num">{{ initial_snapshot.items|length }}</div>
+          <div class="dm-stat-sub">your recent submissions</div>
+        </div>
+      </div>
+    {% endif %}
   </div>
 
   <!-- Dynamic Feedback Slot -->
@@ -110,18 +138,25 @@
 
           <!-- URLs / Commands Textarea -->
           <div class="mb-3">
-            <label for="urls" class="form-label dm-lbl">Links / Commands (one per line)</label>
+            <label for="urls" class="form-label dm-lbl">{% if is_staff %}Links / Commands (one per line){% else %}Gallery URLs (one per line){% endif %}</label>
             <div class="cw-dropzone" id="cw-dropzone">
               <textarea name="urls" class="form-control font-monospace cw-textarea" id="urls" rows="5"
-                        placeholder="https://e-hentai.org/g/123456/abcdef1234/&#10;Enter URLs or CLI flags, one per line, or drop a .txt file…"
+                        placeholder="{% if is_staff %}https://e-hentai.org/g/123456/abcdef1234/&#10;Enter URLs or CLI flags, one per line, or drop a .txt file…{% else %}https://e-hentai.org/g/123456/abcdef1234/&#10;Paste one or more gallery URLs, or drop a .txt file…{% endif %}"
                         spellcheck="false"></textarea>
               <div class="cw-drop-overlay">
                 <span><i class="fas fa-file-import text-info me-2"></i>Drop URLs or a .txt file</span>
               </div>
             </div>
-            <div class="form-text">Enter URLs or commands directly, one per line.</div>
+            <div class="form-text">
+              {% if is_staff %}
+                Enter URLs or commands directly, one per line.
+              {% else %}
+                CLI flags starting with <code class="dm-code">-</code> are ignored automatically.
+              {% endif %}
+            </div>
           </div>
 
+          {% if is_staff %}
           <!-- Optional Text File Upload -->
           <div class="mb-3">
             <label for="urls_file" class="form-label dm-lbl">Or upload a text file with links / commands</label>
@@ -130,23 +165,31 @@
               Upload a text file (e.g. <code class="dm-code">.txt</code>) containing links or commands, one per line. You can submit links via the text area, by uploading a file, or both.
             </div>
           </div>
+          {% endif %}
 
           <!-- Core Parameters Row -->
           <div class="row g-2 mb-3">
-            <div class="col-sm-4">
+            {% if is_staff %}
+            <div class="col-sm-3">
               <label class="form-label dm-lbl" for="crawler_priority">Priority (1-10)</label>
               <input type="number" id="crawler_priority" class="form-control form-control-sm" name="priority" min="1" max="10" value="10">
               <div class="form-text">1 highest · 10 lowest</div>
             </div>
-            <div class="col-sm-4">
+            <div class="col-sm-3">
               <label class="form-label dm-lbl" for="crawler_split_size">Split into groups</label>
               <input type="number" id="crawler_split_size" class="form-control form-control-sm" name="split_size" min="1" placeholder="e.g. 50">
               <div class="form-text">Links per worker task</div>
             </div>
-            <div class="col-sm-4">
+            {% endif %}
+            <div class="{% if is_staff %}col-sm-3{% else %}col-md-6{% endif %}">
               <label class="form-label dm-lbl" for="crawler_reason">Reason</label>
               <input id="crawler_reason" class="form-control form-control-sm" name="reason" value="" placeholder="Reason for crawling" maxlength="200">
               <div class="form-text">Optional audit label</div>
+            </div>
+            <div class="{% if is_staff %}col-sm-3{% else %}col-md-6{% endif %}">
+              <label class="form-label dm-lbl" for="crawler_source">Override Source Type</label>
+              <input id="crawler_source" class="form-control form-control-sm" name="source" value="" placeholder="Optional source override" maxlength="50">
+              <div class="form-text">Optional archive source</div>
             </div>
           </div>
 
@@ -154,6 +197,7 @@
           <div class="cw-inset-box mb-3">
             <div class="dm-lbl mb-2"><i class="fas fa-sliders-h text-info me-1"></i>Options</div>
             <div class="row g-2 small">
+              {% if is_staff %}
               <div class="col-md-6">
                 <div class="form-check">
                   <input id="checkbox1" type="checkbox" class="form-check-input" name="replace_metadata" value="1"{% if settings.replace_metadata %} checked{% endif %}>
@@ -161,20 +205,38 @@
                   <div class="form-text mt-0">Re-fetches and overwrites existing gallery metadata (tags, title, details) from the provider if already crawled.</div>
                 </div>
               </div>
+              {% endif %}
               <div class="col-md-6">
                 <div class="form-check">
-                  <input id="checkbox5" type="checkbox" class="form-check-input" name="skip-non-current" value="1"{% if settings.non_current_links_as_deleted %} checked{% endif %}>
+                  <input id="checkbox5" type="checkbox" class="form-check-input" name="skip-non-current" value="1"{% if is_staff and settings.non_current_links_as_deleted %} checked{% endif %}>
                   <label class="form-check-label fw-semibold" for="checkbox5">Add non-current galleries as deleted</label>
                   <div class="form-text mt-0">Marks galleries that are not the latest revision in a parent/child chain as deleted.</div>
                 </div>
               </div>
               <div class="col-md-6">
                 <div class="form-check">
-                  <input id="checkbox-ignore-global-filters" type="checkbox" class="form-check-input" name="ignore_global_filters" value="1"{% if settings.ignore_global_filters %} checked{% endif %}>
+                  <input id="checkbox-ignore-global-filters" type="checkbox" class="form-check-input" name="ignore_global_filters" value="1"{% if is_staff and settings.ignore_global_filters %} checked{% endif %}>
                   <label class="form-check-label fw-semibold" for="checkbox-ignore-global-filters">Ignore global filters</label>
                   <div class="form-text mt-0">Bypasses banned tags, uploaders, and search queries for this crawl.</div>
                 </div>
               </div>
+              {% if can_add_deleted %}
+              <div class="col-md-6">
+                <div class="form-check">
+                  <input id="checkbox-as-deleted" type="checkbox" class="form-check-input" name="as-deleted" value="1">
+                  <label class="form-check-label fw-semibold" for="checkbox-as-deleted">Add as deleted</label>
+                  <div class="form-text mt-0">Skips file downloads and creates a Gallery marked as deleted.</div>
+                </div>
+              </div>
+              <div class="col-md-6">
+                <div class="form-check">
+                  <input id="checkbox-process-parents-first" type="checkbox" class="form-check-input" name="process-parents-first" value="1">
+                  <label class="form-check-label fw-semibold" for="checkbox-process-parents-first">Crawl parent and first galleries</label>
+                  <div class="form-text mt-0">For panda links in a chain, also crawls parent and first galleries.</div>
+                </div>
+              </div>
+              {% endif %}
+              {% if is_staff %}
               <div class="col-md-6">
                 <div class="form-check">
                   <input id="checkbox-silent-processing" type="checkbox" class="form-check-input" name="silent_processing" value="1"{% if settings.silent_processing %} checked{% endif %}>
@@ -204,9 +266,11 @@
                   </div>
                 </div>
               </div>
+              {% endif %}
             </div>
           </div>
 
+          {% if is_staff %}
           <!-- Downloader Priorities (Collapsible) -->
           <div class="mb-3">
             <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
@@ -234,10 +298,28 @@
               </div>
             </div>
           </div>
+          {% else %}
+          <!-- Generic Downloader Selector -->
+          <div class="mb-3">
+            <button type="button" class="btn btn-outline-info btn-sm" data-bs-toggle="collapse" data-bs-target="#downloaders" aria-expanded="false">
+              <i class="fas fa-download me-1"></i>Select generic downloader (careful!)
+            </button>
+            <div id="downloaders" class="collapse mt-2">
+              <label for="downloader" class="form-label dm-lbl">Generic Downloader</label>
+              <select id="downloader" name="downloader" class="form-select form-select-sm" title="downloader" aria-label="choose_downloader">
+                <option value="no-generic" selected>Auto select downloader (provider-based)</option>
+                {% for name in generic_downloaders %}
+                  <option value="{{ name }}">{{ name|capfirst }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+          {% endif %}
 
           <!-- Browser Local Storage Presets + Submit -->
           <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-2 border-top" style="border-color: var(--pg-border-subtle) !important;">
             <div class="d-flex flex-wrap align-items-center gap-2">
+              {% if is_staff %}
               <button type="button" class="btn btn-outline-secondary btn-sm" id="btn-save-local-settings" title="Save form options to browser localStorage">
                 <i class="fas fa-save me-1"></i>Save current settings
               </button>
@@ -245,6 +327,7 @@
                 <i class="fas fa-trash-alt me-1"></i>Clear saved settings
               </button>
               <span id="local-settings-status" class="small" style="display: none;"></span>
+              {% endif %}
             </div>
             <button type="submit" class="btn btn-info btn-sm fw-semibold" id="cw-submit-btn">
               <i class="fas fa-play me-1"></i>Submit to Web Crawler
@@ -271,13 +354,15 @@
   <!-- Active & Recent Tasks Table -->
   <div class="dm-card mt-3">
     <div class="dm-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-      <span><i class="fas fa-history text-info me-2"></i>Active &amp; Recent Web Crawler Runs</span>
+      <span><i class="fas fa-history text-info me-2"></i>{% if is_staff %}Active &amp; Recent Web Crawler Runs{% else %}My Recent Crawler Tasks{% endif %}</span>
       <div class="d-flex flex-wrap align-items-center gap-2">
+        {% if is_staff %}
         <div class="btn-group btn-group-sm" role="group" aria-label="Filter crawler tasks">
           <button type="button" class="btn btn-outline-info{% if scope_filter == 'all' %} active{% endif %}" data-cw-scope="all">All</button>
           <button type="button" class="btn btn-outline-info{% if scope_filter == 'active' %} active{% endif %}" data-cw-scope="active">Active</button>
           <button type="button" class="btn btn-outline-info{% if scope_filter == 'mine' %} active{% endif %}" data-cw-scope="mine">Mine</button>
         </div>
+        {% endif %}
         <span class="small dm-muted d-none d-sm-inline">Click a row to inspect live progress</span>
       </div>
     </div>
@@ -285,18 +370,20 @@
       <table class="table table-dm table-hover table-sm mb-0">
         <thead>
           <tr>
-            <th>Run</th>
+            <th>{% if is_staff %}Run{% else %}Task{% endif %}</th>
             <th>Status</th>
             <th>Volume</th>
             <th>Reason / Preview</th>
+            {% if is_staff %}
             <th class="text-center">Priority</th>
             <th>User</th>
+            {% endif %}
             <th>Created</th>
             <th class="text-end">Elapsed</th>
           </tr>
         </thead>
         <tbody id="cw-recent-tbody">
-          <tr><td colspan="8" class="dm-empty"><i class="fas fa-spinner fa-spin"></i>Loading…</td></tr>
+          <tr><td colspan="{% if is_staff %}8{% else %}6{% endif %}" class="dm-empty"><i class="fas fa-spinner fa-spin"></i>Loading…</td></tr>
         </tbody>
       </table>
     </div>
@@ -394,7 +481,7 @@
     CrawlerTracker.init({
       noun: 'web crawler',
       taskType: 'web_crawler',
-      isStaff: true,
+      isStaff: {{ is_staff|yesno:'true,false' }},
       statusUrl: '{% url "viewer:api-web-crawler-status" %}',
       actionUrl: '{% url "viewer:api-web-crawler-action" %}',
       initialTaskId: {% if selected_task_id %}{{ selected_task_id }}{% else %}null{% endif %},

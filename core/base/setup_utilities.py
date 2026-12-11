@@ -81,16 +81,62 @@ class GeneralUtils:
             return base64.encodebytes(r.content).decode("utf-8")
 
 
-def get_thread_status() -> list[tuple[tuple[str, str, str], bool]]:
-    info_list = []
-    thread_names = set()
+KNOWN_WORKERS: tuple[tuple[str, str, str], ...] = (
+    ("match_unmatched_worker", "Matches unmatched galleries", "processor"),
+    ("web_search_worker", "Matches unmatched galleries with web providers", "processor"),
+    ("wanted_local_search_worker", "Matches unmatched wanted galleries with the internal database", "processor"),
+    ("thumbnails_worker", "Generates thumbnails for every gallery", "processor"),
+    ("fileinfo_worker", "Generates file information for every gallery", "processor"),
+    ("extract_worker", "Extracts images from archives in the background", "processor"),
+    ("publish_worker", "Publishes archives in the background", "processor"),
+    ("contextual_extractor_worker", "Extracts contextual metrics from archives via manga-extractor", "processor"),
+    ("web_queue", "Queue that processes gallery links, one at a time", "queue"),
+    ("webcrawler", "Processes gallery links, can coexist with web_queue", "processor"),
+    ("foldercrawler", "Processes galleries on the filesystem", "processor"),
+    (
+        "download_progress_checker",
+        "Follows download progress, and transfers archives downloaded with other programs (torrent, hath)",
+        "processor",
+    ),
+    ("archive_download_queue", "Downloads queued archives in background", "scheduler"),
+    ("auto_wanted", "Parses providers for new galleries to create wanted galleries entries", "scheduler"),
+    ("auto_updater", "Queues metadata updates of galleries, on each provider's auto updater schedule", "scheduler"),
+    ("timed_database_pruner", "Prunes old logs and transient records on schedule", "scheduler"),
+    ("timed_admin_reporter", "Emails the admin report to the staff users who enabled it", "scheduler"),
+    ("notification_dispatcher", "Sends the queued notifications (Pushover, webhooks, email)", "scheduler"),
+)
 
+
+def _known_worker_descriptors() -> list[tuple[str, str, str]]:
+    descriptors = list(KNOWN_WORKERS)
+    try:
+        from viewer.models import MonitoredLink
+
+        for pk, name in MonitoredLink.objects.values_list("pk", "name").order_by("pk"):
+            descriptors.append(
+                (
+                    f"link_monitor_{pk}",
+                    f"Used as input for WantedGalleries to match against. Name: {name}",
+                    "scheduler",
+                )
+            )
+    except Exception:
+        pass
+    return descriptors
+
+
+def _collect_worker_statuses() -> tuple[list[tuple[tuple[str, str, str], bool]], list[threading.Thread]]:
     thread_list = threading.enumerate()
+    live_local_names = {t.name for t in thread_list if t.is_alive()}
     scheduler_statuses: dict[str, bool] = {}
     active_tasks: set[str] = set()
     worker_running = False
+    get_aliases = lambda name: {name}  # noqa: E731
     try:
+        from workers.client import get_task_type_aliases
         from workers.models import SchedulerState, TaskQueue, WorkerProcess
+
+        get_aliases = get_task_type_aliases
         scheduler_statuses = SchedulerState.get_all_statuses()
         active_tasks = set(
             TaskQueue.objects.filter(status=TaskQueue.Status.PROCESSING).values_list("task_type", flat=True)
@@ -99,92 +145,20 @@ def get_thread_status() -> list[tuple[tuple[str, str, str], bool]]:
     except Exception:
         pass
 
-    alias_map = {
-        "foldercrawler": "folder_crawler",
-        "folder_crawler": "foldercrawler",
-        "webcrawler": "web_crawler",
-        "web_crawler": "webcrawler",
-        "fileinfo_worker": "recalc_all_file_info",
-        "calculate_missing_info": "fileinfo_worker",
-        "thumbnails_worker": "regenerate_all_thumbs",
-        "generate_missing_thumbs": "thumbnails_worker",
-        "extract_worker": "extract_archives",
-        "publish_worker": "publish_archives",
-        "set_all_hidden_as_public": "publish_worker",
-    }
-
-    for thread_info in setup.GlobalInfo.worker_threads:
-        tname = thread_info[0]
-        is_local = any([tname == thread.name for thread in thread_list])
-        alias = alias_map.get(tname, "")
+    statuses: list[tuple[tuple[str, str, str], bool]] = []
+    for worker_info in _known_worker_descriptors():
+        name = worker_info[0]
+        names = get_aliases(name)
         is_active = (
-            is_local
-            or scheduler_statuses.get(tname, False)
-            or scheduler_statuses.get(alias, False)
-            or (tname == "web_queue" and worker_running)
-            or (tname in active_tasks)
-            or (alias in active_tasks)
+            name in live_local_names
+            or any(scheduler_statuses.get(n, False) for n in names)
+            or (name == "web_queue" and worker_running)
+            or bool(names & active_tasks)
         )
-        info_list.append((thread_info, is_active))
-        thread_names.add(tname)
-
-    for thread_data in thread_list:
-        if thread_data.name not in thread_names:
-            info_list.append(((thread_data.name, "None", "other"), thread_data.is_alive()))
-
-    return info_list
+        statuses.append((worker_info, is_active))
+    return statuses, thread_list
 
 
 def get_thread_status_bool() -> dict[str, bool]:
-    info_dict = {}
-
-    thread_list = threading.enumerate()
-    scheduler_statuses: dict[str, bool] = {}
-    active_tasks: set[str] = set()
-    worker_running = False
-    try:
-        from workers.models import SchedulerState, TaskQueue, WorkerProcess
-        scheduler_statuses = SchedulerState.get_all_statuses()
-        active_tasks = set(
-            TaskQueue.objects.filter(status=TaskQueue.Status.PROCESSING).values_list("task_type", flat=True)
-        )
-        worker_running = WorkerProcess.is_any_worker_running()
-    except Exception:
-        pass
-
-    alias_map = {
-        "foldercrawler": "folder_crawler",
-        "folder_crawler": "foldercrawler",
-        "webcrawler": "web_crawler",
-        "web_crawler": "webcrawler",
-        "fileinfo_worker": "recalc_all_file_info",
-        "calculate_missing_info": "fileinfo_worker",
-        "thumbnails_worker": "regenerate_all_thumbs",
-        "generate_missing_thumbs": "thumbnails_worker",
-        "extract_worker": "extract_archives",
-        "publish_worker": "publish_archives",
-        "set_all_hidden_as_public": "publish_worker",
-    }
-
-    for thread_info in setup.GlobalInfo.worker_threads:
-        tname = thread_info[0]
-        is_local = any([tname == thread.name for thread in thread_list])
-        alias = alias_map.get(tname, "")
-        info_dict[tname] = (
-            is_local
-            or scheduler_statuses.get(tname, False)
-            or scheduler_statuses.get(alias, False)
-            or (tname == "web_queue" and worker_running)
-            or (tname in active_tasks)
-            or (alias in active_tasks)
-        )
-
-    return info_dict
-
-
-def check_for_running_threads() -> bool:
-    thread_list = threading.enumerate()
-    for thread_name in setup.GlobalInfo.worker_threads:
-        if any([thread_name[0] == thread.name for thread in thread_list]):
-            return True
-    return False
+    info_list, _ = _collect_worker_statuses()
+    return {worker_info[0]: is_active for worker_info, is_active in info_list}

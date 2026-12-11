@@ -30,7 +30,7 @@ from .utilities import (
     map_external_gallery_data_to_internal,
     get_gid_token_from_link,
     root_gid_token_from_link,
-    SearchHTMLParser,
+    get_gallery_links_from_search_page,
 )
 from . import constants
 from . import utilities
@@ -270,11 +270,10 @@ class Parser(BaseParser):
                     "Got content on search page {}, looking for galleries and jumping "
                     "to the next page. Link: {}".format(current_page, url)
                 )
-                main_page_parser = SearchHTMLParser()
-                main_page_parser.feed(response.text)
-                logger.info("Number of galleries found: {}".format(len(main_page_parser.galleries)))
-                if len(main_page_parser.galleries) >= 1:
-                    should_stop = self._record_and_check_processed_links(main_page_parser.galleries, unique_urls)
+                gallery_links = get_gallery_links_from_search_page(response.text)
+                logger.info("Number of galleries found: {}".format(len(gallery_links)))
+                if gallery_links:
+                    should_stop = self._record_and_check_processed_links(gallery_links, unique_urls)
                     if should_stop:
                         break
                 else:
@@ -290,7 +289,7 @@ class Parser(BaseParser):
                         self._note_run_stop(MonitoredLinkRun.StopReason.STOP_PAGE)
                         break
 
-                last_gallery = main_page_parser.galleries[-1]
+                last_gallery = gallery_links[-1]
                 last_gid, _ = get_gid_token_from_link(last_gallery)
                 if not last_gid:
                     logger.warning("Could not extract gid from last gallery {}, ending".format(last_gallery))
@@ -319,9 +318,7 @@ class Parser(BaseParser):
         response.encoding = "utf-8"
         if "No hits found" in response.text:
             return []
-        main_page_parser = SearchHTMLParser()
-        main_page_parser.feed(response.text)
-        return list(main_page_parser.galleries)
+        return get_gallery_links_from_search_page(response.text)
 
     def get_galleries_from_lofi_page_link(self, url: str) -> set[str]:
 
@@ -901,9 +898,6 @@ class Parser(BaseParser):
 
                 if banned_result:
                     banned_count += 1
-                    if self.gallery_callback:
-                        self.gallery_callback(None, internal_gallery_data.link, "banned_data")
-
                     if not self.settings.silent_processing:
                         logger.info("Skipping gallery link {}, discarded reasons: {}".format(link, banned_reasons))
                     continue
@@ -954,7 +948,7 @@ class Parser(BaseParser):
 
         extra_gal_data = gallery_data.extra_data
 
-        galleries_to_add: dict[str, list[str]] = defaultdict(list)
+        galleries_to_add: dict[str, dict[str, str]] = {}
         entry_needs_save = False
 
         if self.own_settings.auto_process_newer:
@@ -983,7 +977,7 @@ class Parser(BaseParser):
                                 gallery_entry.get_absolute_url(), current_url
                             )
                         )
-                        galleries_to_add[current_url] = []
+                        galleries_to_add.setdefault(current_url, {})
 
         if self.own_settings.auto_process_first:
             if "first_gid" in extra_gal_data and "first_key" in extra_gal_data:
@@ -1008,7 +1002,7 @@ class Parser(BaseParser):
                         logger.info(
                             "Gallery: {} has first in: {}, adding to queue".format(gallery_entry.get_absolute_url(), first_url)
                         )
-                        galleries_to_add[first_url].extend(["--link-newer", str(gallery_entry.gid)])
+                        galleries_to_add.setdefault(first_url, {})["link_newer"] = str(gallery_entry.gid)
 
         if self.own_settings.auto_process_parent:
             if "parent_gid" in extra_gal_data and "parent_key" in extra_gal_data:
@@ -1035,19 +1029,22 @@ class Parser(BaseParser):
                                 gallery_entry.get_absolute_url(), parent_url
                             )
                         )
-                        galleries_to_add[parent_url].extend(["--link-child", str(gallery_entry.gid)])
+                        galleries_to_add.setdefault(parent_url, {})["link_child"] = str(gallery_entry.gid)
 
         if entry_needs_save and hasattr(gallery_entry, "save"):
             gallery_entry.save()
 
         if self.settings.workers.web_queue and galleries_to_add:
-            list_galleries_to_add = [[x] + galleries_to_add[x] for x in galleries_to_add.keys()]
-            for gallery_to_add in list_galleries_to_add:
-                self.settings.workers.web_queue.enqueue_args_list(
-                    gallery_to_add,
+            from core.base.crawl_requests import WebCrawlRequest
+
+            for url_to_add, link_opts in galleries_to_add.items():
+                self.settings.workers.web_queue.enqueue_request(
+                    WebCrawlRequest(
+                        urls=[url_to_add],
+                        link_newer=link_opts.get("link_newer"),
+                        link_child=link_opts.get("link_child"),
+                    ),
                     override_options=self.settings,
-                    gallery_callback=self.gallery_callback,
-                    archive_callback=self.archive_callback
                 )
 
     def is_current_link_non_current(self, gallery_data: "GalleryData") -> bool:

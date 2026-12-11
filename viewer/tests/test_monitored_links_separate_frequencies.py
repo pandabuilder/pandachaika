@@ -45,8 +45,16 @@ def run_one_cycle(monitor: LinkMonitor) -> None:
         monitor.job()
 
 
-def enqueued_args(web_queue: MagicMock) -> list[list[str]]:
-    return [call.args[0] for call in web_queue.enqueue_args_list.call_args_list]
+def enqueued_requests(web_queue: MagicMock):
+    return [call.args[0] for call in web_queue.enqueue_request.call_args_list]
+
+
+def _phase_label(req) -> str:
+    if req.capture_links_only:
+        return "--capture-links-only"
+    if req.skip_link_capture:
+        return "--skip-link-capture"
+    return "combined"
 
 
 class SeparateFrequenciesModelTests(TestCase):
@@ -126,19 +134,20 @@ class SeparateFrequenciesSchedulerTests(TestCase):
         link = make_link(separate_frequencies=False)
         web_queue = MagicMock()
         run_one_cycle(make_monitor(link, web_queue))
-        self.assertEqual(enqueued_args(web_queue), [[link.url, "-wanted"]])
+        reqs = enqueued_requests(web_queue)
+        self.assertEqual(len(reqs), 1)
+        self.assertEqual(reqs[0].urls, [link.url])
+        self.assertTrue(reqs[0].wanted_only)
+        self.assertFalse(reqs[0].capture_links_only)
+        self.assertFalse(reqs[0].skip_link_capture)
 
     def test_separate_mode_first_cycle_captures_then_processes(self):
         link = make_link()
         web_queue = MagicMock()
         run_one_cycle(make_monitor(link, web_queue))
-        self.assertEqual(
-            enqueued_args(web_queue),
-            [
-                [link.url, "-wanted", "--capture-links-only"],
-                [link.url, "-wanted", "--skip-link-capture"],
-            ],
-        )
+        reqs = enqueued_requests(web_queue)
+        self.assertEqual([_phase_label(r) for r in reqs], ["--capture-links-only", "--skip-link-capture"])
+        self.assertTrue(all(r.urls == [link.url] and r.wanted_only for r in reqs))
         link.refresh_from_db()
         self.assertIsNotNone(link.last_capture_run)
         self.assertIsNotNone(link.last_process_run)
@@ -156,7 +165,9 @@ class SeparateFrequenciesSchedulerTests(TestCase):
         # Wakes up for the shorter timer.
         self.assertEqual(monitor.wait_until_next_run(), 0)
         run_one_cycle(monitor)
-        self.assertEqual(enqueued_args(web_queue), [[link.url, "-wanted", "--skip-link-capture"]])
+        reqs = enqueued_requests(web_queue)
+        self.assertEqual([_phase_label(r) for r in reqs], ["--skip-link-capture"])
+        self.assertEqual(reqs[0].urls, [link.url])
         link.refresh_from_db()
         self.assertEqual(link.last_capture_run, now - timedelta(minutes=10))
         self.assertGreater(link.last_process_run, now - timedelta(minutes=1))
@@ -168,7 +179,7 @@ class SeparateFrequenciesSchedulerTests(TestCase):
         monitor = make_monitor(link, web_queue)
         monitor.force_run_once = True
         run_one_cycle(monitor)
-        self.assertEqual(len(enqueued_args(web_queue)), 2)
+        self.assertEqual(len(enqueued_requests(web_queue)), 2)
 
     def test_switching_from_combined_does_not_fire_both_phases_at_once(self):
         link = make_link(separate_frequencies=False)
@@ -197,7 +208,7 @@ class SeparateFrequenciesSchedulerTests(TestCase):
                 clock["now"] += timedelta(seconds=monitor.wait_until_next_run())
                 web_queue.reset_mock()
                 run_one_cycle(monitor)
-                runs.extend((clock["now"] - t0, args[-1]) for args in enqueued_args(web_queue))
+                runs.extend((clock["now"] - t0, _phase_label(req)) for req in enqueued_requests(web_queue))
         return runs
 
     def test_shorter_capture_does_not_starve_processing_after_switch(self):
@@ -229,10 +240,11 @@ class SeparateFrequenciesSchedulerTests(TestCase):
         link = make_link(proxy="socks5://127.0.0.1:9050", priority=4)
         web_queue = MagicMock()
         run_one_cycle(make_monitor(link, web_queue))
-        for call in web_queue.enqueue_args_list.call_args_list:
+        self.assertEqual(len(web_queue.enqueue_request.call_args_list), 2)
+        for call in web_queue.enqueue_request.call_args_list:
             self.assertEqual(call.kwargs["priority"], 4)
-            self.assertEqual(call.kwargs["override_options"].proxy, "socks5://127.0.0.1:9050")
-            self.assertEqual(call.kwargs["override_options"].monitored_link, link)
+            self.assertEqual(call.kwargs["override_options"]["proxy"], "socks5://127.0.0.1:9050")
+            self.assertEqual(call.kwargs["override_options"]["monitored_link_id"], link.pk)
 
 
 class SeparateFrequenciesCrawlerArgsTests(TestCase):

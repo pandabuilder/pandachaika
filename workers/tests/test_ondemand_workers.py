@@ -52,19 +52,17 @@ class OnDemandWorkerTests(TestCase):
         self.assertEqual(task.status, TaskQueue.Status.COMPLETED)
         self.assertIsNone(task.result)
 
-    def test_folder_crawler_thread_enqueue_and_execution(self):
+    def test_folder_crawler_enqueue_and_execution(self):
         from unittest.mock import patch
-        from core.local.foldercrawlerthread import FolderCrawlerThread
 
-        self.settings.archive_user = self.user
-        self.settings.archive_reason = "testing folder crawl"
-        fct = FolderCrawlerThread(
-            settings=self.settings,
-            argv=["/test/folder"],
+        task = client.enqueue(
+            args=["/test/folder"],
+            task_type="folder_crawler",
+            override_options=self.settings,
+            user=self.user,
+            reason="testing folder crawl",
         )
-        fct.start()
 
-        task = TaskQueue.objects.latest("pk")
         self.assertEqual(task.status, TaskQueue.Status.PENDING)
         self.assertEqual(task.task_type, "folder_crawler")
         self.assertEqual(task.args, ["/test/folder"])
@@ -80,19 +78,17 @@ class OnDemandWorkerTests(TestCase):
         claimed.refresh_from_db()
         self.assertEqual(claimed.status, TaskQueue.Status.COMPLETED)
 
-    def test_web_crawler_thread_enqueue_and_execution(self):
+    def test_web_crawler_enqueue_and_execution(self):
         from unittest.mock import patch
-        from core.web.crawlerthread import CrawlerThread
 
-        self.settings.archive_user = self.user
-        self.settings.archive_reason = "crawl gallery"
-        ct = CrawlerThread(
-            settings=self.settings,
-            argv=["https://example.com/gallery/123"],
+        task = client.enqueue(
+            args=["https://example.com/gallery/123"],
+            task_type="web_crawler",
+            override_options=self.settings,
+            user=self.user,
+            reason="crawl gallery",
         )
-        ct.start()
 
-        task = TaskQueue.objects.latest("pk")
         self.assertEqual(task.status, TaskQueue.Status.PENDING)
         self.assertEqual(task.task_type, "web_crawler")
         self.assertEqual(task.args, ["https://example.com/gallery/123"])
@@ -241,30 +237,18 @@ class OnDemandWorkerTests(TestCase):
             ).exists()
         )
 
-    def test_matching_thread_targets_enqueue_and_execution(self):
+    def test_matching_targets_enqueue_and_execution(self):
         from unittest.mock import patch
-        from viewer.utils.matching import (
-            MatchingThread,
-            generate_possible_matches_for_archives,
-            create_matches_wanted_galleries_from_providers,
-            create_matches_wanted_galleries_from_providers_internal,
-            generate_possible_matches_for_gallery_match_groups,
-        )
 
         a1 = Archive.objects.create(title="Archive Match", crc32="44444444", user=self.user)
 
         # 1. match_unmatched_worker
-        mt = MatchingThread(
-            name="match_unmatched_worker",
-            target=generate_possible_matches_for_archives,
-            args=([a1],),
-            kwargs={"fast_mode": True},
-            settings=self.settings,
+        task = client.enqueue_matching_task(
+            task_type="match_unmatched_worker",
+            args=[a1],
+            matching_kwargs={"fast_mode": True},
             user=self.user,
         )
-        mt.start()
-
-        task = TaskQueue.objects.latest("pk")
         self.assertEqual(task.task_type, "match_unmatched_worker")
         self.assertEqual(task.args, [a1.pk])
         self.assertTrue(task.options.get("matching_kwargs", {}).get("fast_mode"))
@@ -278,15 +262,13 @@ class OnDemandWorkerTests(TestCase):
         self.assertEqual(claimed.status, TaskQueue.Status.COMPLETED)
 
         # 2. web_search_worker
-        mt2 = MatchingThread(
-            name="web_search_worker",
-            target=create_matches_wanted_galleries_from_providers,
-            args=([], "panda"),
-            kwargs={},
-            settings=self.settings,
+        client.enqueue_matching_task(
+            task_type="web_search_worker",
+            args=[],
+            provider="panda",
+            matching_kwargs={},
             user=self.user,
         )
-        mt2.start()
         claimed2 = self.runner.claim_next_job()
         self.assertIsNotNone(claimed2)
         self.assertEqual(claimed2.task_type, "web_search_worker")
@@ -297,15 +279,13 @@ class OnDemandWorkerTests(TestCase):
         self.assertEqual(claimed2.status, TaskQueue.Status.COMPLETED)
 
         # 3. wanted_local_search_worker
-        mt3 = MatchingThread(
-            name="wanted_local_search_worker",
-            target=create_matches_wanted_galleries_from_providers_internal,
-            args=([], "internal"),
-            kwargs={},
-            settings=self.settings,
+        client.enqueue_matching_task(
+            task_type="wanted_local_search_worker",
+            args=[],
+            provider="internal",
+            matching_kwargs={},
             user=self.user,
         )
-        mt3.start()
         claimed3 = self.runner.claim_next_job()
         self.assertIsNotNone(claimed3)
         self.assertEqual(claimed3.task_type, "wanted_local_search_worker")
@@ -316,15 +296,12 @@ class OnDemandWorkerTests(TestCase):
         self.assertEqual(claimed3.status, TaskQueue.Status.COMPLETED)
 
         # 4. match_unmatched_gallery_groups_worker
-        mt4 = MatchingThread(
-            name="match_unmatched_gallery_groups_worker",
-            target=generate_possible_matches_for_gallery_match_groups,
-            args=([],),
-            kwargs={"mode": "groups"},
-            settings=self.settings,
+        client.enqueue_matching_task(
+            task_type="match_unmatched_gallery_groups_worker",
+            args=[],
+            matching_kwargs={"mode": "groups"},
             user=self.user,
         )
-        mt4.start()
         claimed4 = self.runner.claim_next_job()
         self.assertIsNotNone(claimed4)
         self.assertEqual(claimed4.task_type, "match_unmatched_gallery_groups_worker")
@@ -377,11 +354,29 @@ class OnDemandWorkerTests(TestCase):
 
         context = WorkerContext()
         self.assertIsNone(context.archive_worker)
-        self.assertIsNone(context.folder_crawler)
+        self.assertFalse(hasattr(context, "folder_crawler"))
 
         context.start_workers(self.settings)
         self.assertIsNotNone(context.archive_worker)
         self.assertIsInstance(context.archive_worker, ArchiveWorker)
+
+        # Each WorkerContext instance owns its own timed_link_monitors list (no shared class-level state).
+        other_context = WorkerContext()
+        self.assertIsNot(context.timed_link_monitors, other_context.timed_link_monitors)
+
+    def test_archive_worker_pool_counts_processed_and_failed(self):
+        from unittest.mock import MagicMock
+        from core.workers.archive_work import ArchiveWorker
+
+        ok_archive = MagicMock()
+        bad_archive = MagicMock()
+        bad_archive.recalc_fileinfo.side_effect = RuntimeError("boom")
+
+        aw = ArchiveWorker(self.settings, 2)
+        result = aw._run_in_pool([ok_archive, bad_archive], lambda a: a.recalc_fileinfo(), "test_fi")
+        self.assertEqual(result, {"processed": 1, "failed": 1})
+        ok_archive.recalc_fileinfo.assert_called_once()
+        bad_archive.recalc_fileinfo.assert_called_once()
 
     def test_enqueue_matching_task_helper(self):
         from unittest.mock import patch

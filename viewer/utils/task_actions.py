@@ -61,12 +61,16 @@ TASK_LABELS: dict[str, tuple[str, str]] = {
 
 def task_labels(task_type: str, task: TaskQueue | None = None) -> tuple[str, str]:
     aliases = client.get_task_type_aliases(task_type)
-    if "web_crawler" in aliases and task is not None and isinstance(task.args, list):
-        if "--retry-failed" in task.args:
+    if "web_crawler" in aliases and task is not None:
+        opts = task.options if isinstance(task.options, dict) else {}
+        raw_crawl_req = opts.get("crawl_request")
+        crawl_req: dict[str, Any] = raw_crawl_req if isinstance(raw_crawl_req, dict) else {}
+        args = task.args if isinstance(task.args, list) else []
+        if crawl_req.get("retry_failed") or "--retry-failed" in args:
             return ("Retrying failed", "Failed retried")
-        if "-unt" in task.args:
+        if crawl_req.get("update_newer_than") or "-unt" in args:
             return ("Updating galleries", "Galleries updated")
-        if "-umt" in task.args:
+        if crawl_req.get("update_missing_thumbnails") is not None or "-umt" in args:
             return ("Updating thumbnails", "Thumbnails updated")
     if task_type == "elasticsearch_maintenance" and task is not None and isinstance(task.options, dict):
         verbs = {str(op).partition("_")[0] for op in task.options.get("es_operations") or []}

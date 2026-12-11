@@ -46,6 +46,7 @@ __pycache__/
 .coverage
 /cover/
 /venv*/
+/.venv/
 .dmypy.json
 /.vscode/
 aux_*.py
@@ -61,4 +62,3 @@ docker-compose.build.yml
 sample.env
 .stylelintrc
 renovate.json
-set_db_engine.sh

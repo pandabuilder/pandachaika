@@ -1,82 +1,67 @@
+from __future__ import annotations
+
+import argparse
 import time
+from typing import Any
 
-from django.contrib.contenttypes.models import ContentType
-from django.core.management.base import BaseCommand
-from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 
-from viewer.models import Gallery, Archive, Image, ItemProperties
-
-crawler_settings = settings.CRAWLER_SETTINGS
+from viewer.models import Archive, Gallery, Image
+from viewer.services.compare import CompareObjectsService
 
 
 class Command(BaseCommand):
-    help = "Batch process thumbnail hashes."
+    help = "Batch process thumbnail hashes via CompareObjectsService."
 
-    def add_arguments(self, parser):
-        parser.add_argument("-a", "--archive", required=False, action="store_true", help=("Create for Archives. "))
-
-        parser.add_argument("-g", "--gallery", required=False, action="store_true", help=("Create for Galleries. "))
-
-        parser.add_argument("-i", "--image", required=False, action="store_true", help=("Create for Images. "))
-
+    def add_arguments(self, parser: argparse.ArgumentParser) -> None:
+        parser.add_argument("-a", "--archive", required=False, action="store_true", help="Create for Archives.")
+        parser.add_argument("-g", "--gallery", required=False, action="store_true", help="Create for Galleries.")
+        parser.add_argument("-i", "--image", required=False, action="store_true", help="Create for Images.")
         parser.add_argument(
-            "-f", "--force", required=False, action="store_true", help=("Force all. If not, run for missing only. ")
+            "-f",
+            "--force",
+            required=False,
+            action="store_true",
+            help="Force recalculation for all rows. Otherwise run for missing hashes only.",
+        )
+        parser.add_argument(
+            "-al",
+            "--algorithm",
+            required=True,
+            action="store",
+            help="Algorithm to hash ({}).".format(", ".join(CompareObjectsService.available_hash_algorithms())),
         )
 
-        parser.add_argument("-al", "--algorithm", required=True, action="store", help=("Algorithm to hash. "))
-
-    def handle(self, *args, **options):
+    def handle(self, *args: Any, **options: Any) -> None:
         start = time.perf_counter()
 
-        algorithm = options["algorithm"]
+        algorithm: str = options["algorithm"]
+        force = bool(options["force"])
 
+        if algorithm not in CompareObjectsService.available_hash_algorithms():
+            available = ", ".join(CompareObjectsService.available_hash_algorithms())
+            raise CommandError(f"Unknown hash algorithm '{algorithm}'. Available: {available}.")
+
+        targets: list[tuple[str, type[Archive] | type[Gallery] | type[Image]]] = []
         if options["archive"]:
-            if not options["force"]:
-                archive_type = ContentType.objects.get_for_model(Archive)
-                current_archives = ItemProperties.objects.filter(
-                    content_type=archive_type, tag="hash-compare", name=algorithm
-                ).values_list("object_id", flat=True)
-                archives = Archive.objects.exclude(pk__in=current_archives).exclude(thumbnail="")
-            else:
-                archives = Archive.objects.exclude(thumbnail="")
-
-            self.stdout.write("Create hashes for {} Archives using hash: {}".format(archives.count(), algorithm))
-
-            for archive in archives:
-                archive.create_or_update_thumbnail_hash(algorithm)
-
+            targets.append(("Archives", Archive))
         if options["gallery"]:
-            if not options["force"]:
-                gallery_type = ContentType.objects.get_for_model(Gallery)
-                current_galleries = ItemProperties.objects.filter(
-                    content_type=gallery_type, tag="hash-compare", name=algorithm
-                ).values_list("object_id", flat=True)
-                galleries = Gallery.objects.exclude(pk__in=current_galleries).exclude(thumbnail="")
-            else:
-                galleries = Gallery.objects.exclude(thumbnail="")
-
-            self.stdout.write("Create hashes for {} Galleries using hash: {}".format(galleries.count(), algorithm))
-
-            for gallery in galleries:
-                gallery.create_or_update_thumbnail_hash(algorithm)
-
+            targets.append(("Galleries", Gallery))
         if options["image"]:
-            if not options["force"]:
-                image_type = ContentType.objects.get_for_model(Image)
-                current_images = ItemProperties.objects.filter(
-                    content_type=image_type, tag="hash-compare", name=algorithm
-                ).values_list("object_id", flat=True)
-                images = Image.objects.exclude(pk__in=current_images)
-            else:
-                images = Image.objects.all()
+            targets.append(("Images", Image))
 
-            self.stdout.write("Create hashes for {} Images using hash: {}".format(images.count(), algorithm))
+        if not targets:
+            self.stdout.write("Nothing to do, pass at least one target flag (--archive, --gallery, --image).")
+            return
 
-            for image in images:
-                image.create_or_update_thumbnail_hash(algorithm)
+        for label, model in targets:
+            stats = CompareObjectsService.batch_hash_thumbnails(model, algorithm, force=force)
+            self.stdout.write(
+                f"Create hashes for {stats['total']} {label} using hash: {algorithm} "
+                f"(hashed: {stats['hashed']}, skipped: {stats['skipped']})"
+            )
 
         end = time.perf_counter()
-
         self.stdout.write(
             self.style.SUCCESS(
                 "Time taken (seconds, minutes): {0:.2f}, {1:.2f}".format(end - start, (end - start) / 60)

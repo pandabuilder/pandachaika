@@ -277,7 +277,7 @@
                   {% if not mark.mark_user or mark.mark_user.pk == 1 %}ServiceAccount{% else %}{{ mark.mark_user }}{% endif %}, {{ mark.mark_date|date:"y-m-d H:i:s" }}
                 </div>
                 <div class="dt-mark-body">
-                  {{ mark.mark_comment|urlize_all_rel|convert_special_urls|linebreaks }}
+                  {{ mark|mark_html }}
                   {% if mark.mark_extra %}<div class="font-monospace dm-muted">{{ mark.mark_extra }}</div>{% endif %}
                 </div>
                 <div class="dt-mark-actions">
@@ -671,8 +671,6 @@
 {% if user.is_staff %}
   <script type="text/javascript" src="{% static 'js/admin.js' %}"></script>
   <script type="text/javascript" src="{% static 'js/archive_images_edit.js' %}"></script>
-  <script type="text/javascript" src="{% static 'js/vendor/keys.min.js' %}"></script>
-  <script type="text/javascript" src="{% static 'js/archnav.js' %}"></script>
   {% include "viewer/include/viewer_modal.html" %}
 {% endif %}
 {% endblock %}

@@ -75,7 +75,7 @@ class RequeueFailedDownloadTest(TestCase):
                 post_downloader.process_downloaded_archive(archive)
 
             self.assertTrue(any("Check the file manually" in msg for msg in cm.output))
-            mock_web_queue.enqueue_args_list.assert_not_called()
+            mock_web_queue.enqueue_request.assert_not_called()
 
     @patch("core.downloaders.postdownload.ZipFile")
     def test_process_downloaded_archive_requeue_custom_downloader(self, mock_zipfile):
@@ -121,13 +121,16 @@ class RequeueFailedDownloadTest(TestCase):
                 post_downloader.process_downloaded_archive(archive)
 
             self.assertTrue(any("forcing download as panda_archive_then_hath to fix it" in msg for msg in cm.output))
-            mock_web_queue.enqueue_args_list.assert_called_once()
-            call_args, call_kwargs = mock_web_queue.enqueue_args_list.call_args
+            from workers.serialization import deserialize_settings_options
+
+            mock_web_queue.enqueue_request.assert_called_once()
+            _, call_kwargs = mock_web_queue.enqueue_request.call_args
             override_options = call_kwargs.get("override_options")
             self.assertIsNotNone(override_options)
-            self.assertEqual(override_options.downloaders["panda_archive"], 1)
-            self.assertEqual(override_options.downloaders["panda_hath"], 2)
-            self.assertEqual(override_options.downloaders.get("chaika_archive"), -1)
+            resolved = deserialize_settings_options(settings, override_options)
+            self.assertEqual(resolved.downloaders["panda_archive"], 1)
+            self.assertEqual(resolved.downloaders["panda_hath"], 2)
+            self.assertEqual(resolved.downloaders.get("chaika_archive"), -1)
 
     @patch("core.downloaders.postdownload.ZipFile")
     def test_process_downloaded_archive_requeue_error_still_recycles(self, mock_zipfile):
@@ -138,7 +141,7 @@ class RequeueFailedDownloadTest(TestCase):
         settings = Settings(load_from_disk=False)
         settings.recycle_failed_checks_downloads = True
         mock_web_queue = MagicMock()
-        mock_web_queue.enqueue_args_list.side_effect = RuntimeError("queue unavailable")
+        mock_web_queue.enqueue_request.side_effect = RuntimeError("queue unavailable")
         post_downloader = PostDownloader(settings=settings, web_queue=mock_web_queue)
 
         gallery = Gallery.objects.create(title="gallery panda", gid="2319433", provider="panda")
@@ -158,7 +161,7 @@ class RequeueFailedDownloadTest(TestCase):
                 result = post_downloader.process_downloaded_archive(archive)
 
         self.assertFalse(result)
-        mock_web_queue.enqueue_args_list.assert_called_once()
+        mock_web_queue.enqueue_request.assert_called_once()
         self.assertTrue(any("could not requeue the download: queue unavailable" in msg for msg in cm.output))
         archive.refresh_from_db()
         self.assertTrue(archive.is_recycled())
@@ -195,7 +198,7 @@ class RequeueFailedDownloadTest(TestCase):
                 post_downloader.process_downloaded_archive(archive)
 
             self.assertTrue(any("Check the file manually" in msg for msg in cm.output))
-            mock_web_queue.enqueue_args_list.assert_not_called()
+            mock_web_queue.enqueue_request.assert_not_called()
 
     @patch("core.downloaders.postdownload.ZipFile")
     def test_process_downloaded_archive_filesize_mismatch_custom_downloader(self, mock_zipfile):
@@ -242,12 +245,15 @@ class RequeueFailedDownloadTest(TestCase):
                 post_downloader.process_downloaded_archive(archive)
 
             self.assertTrue(any("downloading again from panda_archive_then_hath" in msg for msg in cm.output))
-            mock_web_queue.enqueue_args_list.assert_called_once()
-            call_args, call_kwargs = mock_web_queue.enqueue_args_list.call_args
+            from workers.serialization import deserialize_settings_options
+
+            mock_web_queue.enqueue_request.assert_called_once()
+            _, call_kwargs = mock_web_queue.enqueue_request.call_args
             override_options = call_kwargs.get("override_options")
             self.assertIsNotNone(override_options)
-            self.assertEqual(override_options.downloaders["panda_archive"], 1)
-            self.assertEqual(override_options.downloaders["panda_hath"], 2)
+            resolved = deserialize_settings_options(settings, override_options)
+            self.assertEqual(resolved.downloaders["panda_archive"], 1)
+            self.assertEqual(resolved.downloaders["panda_hath"], 2)
 
     @patch("core.downloaders.postdownload.ZipFile")
     def test_process_downloaded_archive_sha1_mismatch_custom_downloader(self, mock_zipfile):
@@ -304,12 +310,15 @@ class RequeueFailedDownloadTest(TestCase):
                 post_downloader.process_downloaded_archive(archive)
 
             self.assertTrue(any("forcing download as panda_archive_then_hath to fix it" in msg for msg in cm.output))
-            mock_web_queue.enqueue_args_list.assert_called_once()
-            call_args, call_kwargs = mock_web_queue.enqueue_args_list.call_args
+            from workers.serialization import deserialize_settings_options
+
+            mock_web_queue.enqueue_request.assert_called_once()
+            _, call_kwargs = mock_web_queue.enqueue_request.call_args
             override_options = call_kwargs.get("override_options")
             self.assertIsNotNone(override_options)
-            self.assertEqual(override_options.downloaders["panda_archive"], 1)
-            self.assertEqual(override_options.downloaders["panda_hath"], 2)
+            resolved = deserialize_settings_options(settings, override_options)
+            self.assertEqual(resolved.downloaders["panda_archive"], 1)
+            self.assertEqual(resolved.downloaders["panda_hath"], 2)
 
     @patch("core.downloaders.postdownload.ZipFile")
     def test_process_downloaded_archive_sha1_mismatch_requeue_disabled(self, mock_zipfile):
@@ -351,7 +360,7 @@ class RequeueFailedDownloadTest(TestCase):
                 post_downloader.process_downloaded_archive(archive)
 
             self.assertTrue(any("Check the file manually" in msg for msg in cm.output))
-            mock_web_queue.enqueue_args_list.assert_not_called()
+            mock_web_queue.enqueue_request.assert_not_called()
 
     @patch("core.downloaders.postdownload.ZipFile")
     def test_process_downloaded_archive_chaika_sha1_mismatch_with_links(self, mock_zipfile):
@@ -420,7 +429,7 @@ class RequeueFailedDownloadTest(TestCase):
                     for msg in cm.output
                 )
             )
-            mock_web_queue.enqueue_args_list.assert_called_once()
+            mock_web_queue.enqueue_request.assert_called_once()
 
     @patch("core.downloaders.postdownload.ZipFile")
     def test_process_downloaded_archive_chaika_sha1_match(self, mock_zipfile):
@@ -463,7 +472,7 @@ class RequeueFailedDownloadTest(TestCase):
 
             self.assertTrue(result)
             self.assertTrue(any("validation passes" in msg for msg in cm.output))
-            mock_web_queue.enqueue_args_list.assert_not_called()
+            mock_web_queue.enqueue_request.assert_not_called()
 
     @patch("core.providers.panda.downloaders.request_by_provider")
     @patch("core.downloaders.postdownload.ZipFile")

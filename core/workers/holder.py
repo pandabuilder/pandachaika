@@ -1,16 +1,11 @@
 import logging
 import typing
 from datetime import timedelta
-from time import sleep
 
 import django.utils.timezone as django_tz
 
-from core.base import setup
-from core.base.setup_utilities import check_for_running_threads
-
-logger = logging.getLogger(__name__)
-
 if typing.TYPE_CHECKING:
+    from core.base import setup
     from core.workers.download_progress import DownloadProgressChecker
     from core.workers.archive_download_queue import ArchiveDownloadQueue
     from core.workers.retention import TimedDatabasePruner
@@ -22,23 +17,24 @@ if typing.TYPE_CHECKING:
     from core.workers.webqueue import WebQueue
     from core.workers.link_monitor import LinkMonitor
     from core.workers.archive_work import ArchiveWorker
-    from core.local.foldercrawlerthread import FolderCrawlerThread
     from viewer.models import MonitoredLink
+
+logger = logging.getLogger(__name__)
 
 
 class WorkerContext:
-    crawler_settings: "setup.Settings | None" = None
-    web_queue: "WebQueue | None" = None
-    archive_worker: "ArchiveWorker | None" = None
-    folder_crawler: "FolderCrawlerThread | None" = None
-    timed_auto_wanted: "TimedAutoWanted | None" = None
-    download_progress_checker: "DownloadProgressChecker | None" = None
-    archive_download_queue: "ArchiveDownloadQueue | None" = None
-    timed_database_pruner: "TimedDatabasePruner | None" = None
-    timed_admin_reporter: "TimedAdminReporter | None" = None
-    notification_dispatcher: "NotificationDispatcher | None" = None
-    timed_auto_updater: "TimedAutoUpdater | None" = None
-    timed_link_monitors: list["LinkMonitor"] = []
+    def __init__(self) -> None:
+        self.crawler_settings: "setup.Settings | None" = None
+        self.web_queue: "WebQueue | None" = None
+        self.archive_worker: "ArchiveWorker | None" = None
+        self.timed_auto_wanted: "TimedAutoWanted | None" = None
+        self.download_progress_checker: "DownloadProgressChecker | None" = None
+        self.archive_download_queue: "ArchiveDownloadQueue | None" = None
+        self.timed_database_pruner: "TimedDatabasePruner | None" = None
+        self.timed_admin_reporter: "TimedAdminReporter | None" = None
+        self.notification_dispatcher: "NotificationDispatcher | None" = None
+        self.timed_auto_updater: "TimedAutoUpdater | None" = None
+        self.timed_link_monitors: list["LinkMonitor"] = []
 
     def get_active_initialized_workers(self) -> list["BaseScheduler"]:
         workers: list[BaseScheduler] = []
@@ -107,13 +103,6 @@ class WorkerContext:
                     existing.start_running(timer=existing.timer, force_local=True)
                 return existing
 
-        setup.GlobalInfo.worker_threads.append(
-            (
-                "link_monitor_" + str(monitored_link.pk),
-                "Used as input for WantedGalleries to match against. Name: {}".format(monitored_link.name),
-                "scheduler",
-            ),
-        )
         link_monitor = LinkMonitor(
             crawler_settings,
             monitored_link.pk,
@@ -149,13 +138,11 @@ class WorkerContext:
         from core.workers.link_monitor import LinkMonitor
         from core.workers.webqueue import WebQueue
         from core.workers.archive_work import ArchiveWorker
-        from core.local.foldercrawlerthread import FolderCrawlerThread
         from viewer.models import MonitoredLink
         from workers.models import SchedulerState
 
         self.web_queue = WebQueue(crawler_settings)
         self.archive_worker = ArchiveWorker(crawler_settings, 4)
-        self.folder_crawler = FolderCrawlerThread(crawler_settings, [])
         self.timed_auto_wanted = TimedAutoWanted(crawler_settings, timer=crawler_settings.auto_wanted.cycle_timer)
 
         self.timed_auto_updater = TimedAutoUpdater(crawler_settings, web_queue=self.web_queue)
@@ -164,13 +151,6 @@ class WorkerContext:
             monitored_links = MonitoredLink.objects.all()
 
             for monitored_link in monitored_links:
-                setup.GlobalInfo.worker_threads.append(
-                    (
-                        "link_monitor_" + str(monitored_link.pk),
-                        "Used as input for WantedGalleries to match against. Name: {}".format(monitored_link.name),
-                        "scheduler",
-                    ),
-                )
                 link_monitor = LinkMonitor(
                     crawler_settings,
                     monitored_link.pk,
@@ -365,22 +345,8 @@ class WorkerContext:
         if not (force_local or self.is_worker_process):
             return
 
-        if self.download_progress_checker:
-            self.download_progress_checker.stop_running(force_local=True)
-        if self.archive_download_queue:
-            self.archive_download_queue.stop_running(force_local=True)
-        if self.timed_database_pruner:
-            self.timed_database_pruner.stop_running(force_local=True)
-        if self.timed_admin_reporter:
-            self.timed_admin_reporter.stop_running(force_local=True)
-        if self.notification_dispatcher:
-            self.notification_dispatcher.stop_running(force_local=True)
-        if self.timed_auto_wanted:
-            self.timed_auto_wanted.stop_running(force_local=True)
-        if self.timed_auto_updater:
-            self.timed_auto_updater.stop_running(force_local=True)
-        for link_monitor in self.timed_link_monitors:
-            link_monitor.stop_running(force_local=True)
+        for worker in self.get_active_initialized_workers():
+            worker.stop_running(force_local=True)
 
     def stop_workers_and_wait(self, force_local: bool = False) -> None:
         if not (force_local or self.is_worker_process):
@@ -388,5 +354,7 @@ class WorkerContext:
 
         self.command_workers_to_stop(force_local=force_local)
 
-        while check_for_running_threads():
-            sleep(1)
+        for worker in self.get_active_initialized_workers():
+            thread = worker.job_thread
+            if thread is not None and thread.is_alive():
+                thread.join()

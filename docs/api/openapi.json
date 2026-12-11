@@ -389,7 +389,7 @@
           "Search"
         ],
         "summary": "Faceted search of the archive or gallery Elasticsearch index",
-        "description": "Search with facets (counts per value, ignoring the facet's own selection), range bounds and totals. The query is built by the server from these parameters only. Anonymous callers only match public items; authenticated callers match every indexed item and can filter and sort by public and create date. The schema key lists the facets, ranges and sorts available to the caller. Pages stop at the index's max_result_window. Answers 404 index_not_found when the index doesn't exist on this instance, and 503 search_unavailable when Elasticsearch is disabled or unreachable.\n\nAnonymous callers only see public data.",
+        "description": "Search with facets (counts per value, ignoring the facet's own selection), range bounds and totals. The query is built by the server from these parameters only. Anonymous callers only match public items; authenticated callers match every indexed item and can filter and sort by public and create date. The schema key lists the facets, ranges and sorts available to the caller. Pages stop at the index's max_result_window. Answers 404 index_not_found when the index doesn't exist on this instance, and 503 search_unavailable when Elasticsearch is disabled or unreachable. Counting the facets over a large index takes much longer than the hits: a client can ask for the hits with aggs=0 and the facets with es-facets, and show each as it arrives.\n\nAnonymous callers only see public data.",
         "parameters": [
           {
             "name": "es-search",
@@ -683,7 +683,16 @@
             "schema": {
               "type": "string"
             },
-            "description": "0 to skip the facets, range bounds and totals (faster paging)."
+            "description": "0 to skip the facets, range bounds and totals (faster: see es-facets)."
+          },
+          {
+            "name": "facet_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Number of values listed per facet, 1-200, default 10 (boolean facets list both)."
           },
           {
             "name": "tag_facet_size",
@@ -692,7 +701,7 @@
             "schema": {
               "type": "integer"
             },
-            "description": "Number of tags in the tag facet, 0-200, default 60."
+            "description": "Number of tags in the tag facet, 0-500, default 40."
           },
           {
             "name": "tag_filter",
@@ -702,6 +711,357 @@
               "type": "string"
             },
             "description": "Only list tags containing this text in the tag facet."
+          },
+          {
+            "name": "facets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Only count these facets (comma-separated names, tags for the tag facet), without the range bounds and totals: to list more values of one facet.",
+            "style": "form",
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": [
+                    "object",
+                    "array"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "read"
+      }
+    },
+    "/api/v1/?es-facets": {
+      "get": {
+        "operationId": "get_es_facets",
+        "tags": [
+          "Search"
+        ],
+        "summary": "Facets, range bounds and totals of an Elasticsearch search, without the hits",
+        "description": "The facets, ranges and totals keys of es-search for the same filters, plus facets_more (whether a facet has more values than listed, to ask for them with a larger facet_size or tag_facet_size). With facets, only those facets are counted. Elasticsearch keeps these answers cached until the index changes.\n\nAnonymous callers only see public data.",
+        "parameters": [
+          {
+            "name": "es-facets",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Index: archive or gallery."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Text searched in titles and tags (simple query syntax: \"phrase\", -exclude, a | b, prefix*)."
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Full tag (scope:name) the results must have; prefix with - to exclude. Comma-separated or repeated.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Facet value; repeat for several (OR-ed), prefix with - to exclude.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Facet value; repeat for several (OR-ed), prefix with - to exclude.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "source_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Archives only. Facet value; repeat for several, prefix with - to exclude.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Galleries only. Facet value; repeat for several, prefix with - to exclude.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "uploader",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Galleries only. Facet value; repeat for several, prefix with - to exclude.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "expunged",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Galleries only. true or false.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "disowned",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Galleries only. true or false.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "public",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Authenticated callers only. true or false.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "size_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "File size in bytes, inclusive."
+          },
+          {
+            "name": "size_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "File size in bytes, inclusive."
+          },
+          {
+            "name": "image_count_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "image_count_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "rating_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "description": "Galleries only."
+          },
+          {
+            "name": "rating_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "description": "Galleries only."
+          },
+          {
+            "name": "posted_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Date (YYYY-MM-DD) the gallery was posted."
+          },
+          {
+            "name": "posted_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Date (YYYY-MM-DD), inclusive."
+          },
+          {
+            "name": "published_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Archives only. Date (YYYY-MM-DD) the archive was made public."
+          },
+          {
+            "name": "published_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Archives only. Date (YYYY-MM-DD), inclusive."
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Authenticated callers only. Date (YYYY-MM-DD) the item was added."
+          },
+          {
+            "name": "created_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Authenticated callers only. Date (YYYY-MM-DD), inclusive."
+          },
+          {
+            "name": "facet_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Number of values listed per facet, 1-200, default 10 (boolean facets list both)."
+          },
+          {
+            "name": "tag_facet_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Number of tags in the tag facet, 0-500, default 40."
+          },
+          {
+            "name": "tag_filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only list tags containing this text in the tag facet."
+          },
+          {
+            "name": "facets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Only count these facets (comma-separated names, tags for the tag facet), without the range bounds and totals: to list more values of one facet.",
+            "style": "form",
+            "explode": true
           }
         ],
         "responses": {
@@ -891,6 +1251,414 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "read"
+      }
+    },
+    "/api/v1/?bookmarks": {
+      "get": {
+        "operationId": "get_bookmarks",
+        "tags": [
+          "User"
+        ],
+        "summary": "The authenticated user's bookmarked pages",
+        "description": "Most recently changed first, unless filtered by archive.\n\nToken scope: `read`.",
+        "parameters": [
+          {
+            "name": "bookmarks",
+            "in": "query",
+            "required": true,
+            "allowEmptyValue": true,
+            "description": "Command flag; its value is ignored.",
+            "schema": {
+              "type": "string",
+              "default": ""
+            }
+          },
+          {
+            "name": "archive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Only this archive's bookmarks, in page order."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Text in the bookmark's title or notes, or the archive's title."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "1-100, default 48."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "objects": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Bookmark"
+                      }
+                    },
+                    "has_previous": {
+                      "type": "boolean"
+                    },
+                    "has_next": {
+                      "type": "boolean"
+                    },
+                    "num_pages": {
+                      "type": "integer"
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "number": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "read"
+      }
+    },
+    "/api/v1/?reading-history": {
+      "get": {
+        "operationId": "get_reading_history",
+        "tags": [
+          "User"
+        ],
+        "summary": "The authenticated user's reading sessions in the image viewer",
+        "description": "Most recent first. 403 reading_history_disabled when the site has reading history off.\n\nToken scope: `read`.",
+        "parameters": [
+          {
+            "name": "reading-history",
+            "in": "query",
+            "required": true,
+            "allowEmptyValue": true,
+            "description": "Command flag; its value is ignored.",
+            "schema": {
+              "type": "string",
+              "default": ""
+            }
+          },
+          {
+            "name": "archive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Only this archive's sessions."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Text in the archive's title (or Japanese title)."
+          },
+          {
+            "name": "include_pages",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Include each session's sequence of page views."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "1-100, default 48."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "objects": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ReadingSession"
+                      }
+                    },
+                    "has_previous": {
+                      "type": "boolean"
+                    },
+                    "has_next": {
+                      "type": "boolean"
+                    },
+                    "num_pages": {
+                      "type": "integer"
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "number": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "read"
+      },
+      "delete": {
+        "operationId": "delete_reading_history",
+        "tags": [
+          "User"
+        ],
+        "summary": "Delete your reading history",
+        "description": "Deletes the sessions and the page totals.\n\nToken scope: `write`.",
+        "parameters": [
+          {
+            "name": "reading-history",
+            "in": "query",
+            "required": true,
+            "allowEmptyValue": true,
+            "description": "Command flag; its value is ignored.",
+            "schema": {
+              "type": "string",
+              "default": ""
+            }
+          },
+          {
+            "name": "archive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Only this archive's history."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "result": {
+                      "type": "string"
+                    },
+                    "deleted_sessions": {
+                      "type": "integer"
+                    },
+                    "deleted_pages": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "write"
+      }
+    },
+    "/api/v1/?reading-stats": {
+      "get": {
+        "operationId": "get_reading_stats",
+        "tags": [
+          "User"
+        ],
+        "summary": "The authenticated user's reading history of one archive",
+        "description": "Session totals, and how many times and how long each page was viewed (pages never viewed are left out). 403 reading_history_disabled when the site has reading history off.\n\nToken scope: `read`.",
+        "parameters": [
+          {
+            "name": "reading-stats",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Archive ID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "archive": {
+                      "type": "integer"
+                    },
+                    "sessions": {
+                      "type": "integer"
+                    },
+                    "active_ms": {
+                      "type": "integer"
+                    },
+                    "first_read": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "description": "Unix timestamp."
+                    },
+                    "last_read": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "description": "Unix timestamp."
+                    },
+                    "last_position": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "pages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "position": {
+                            "type": "integer"
+                          },
+                          "view_count": {
+                            "type": "integer"
+                          },
+                          "dwell_ms": {
+                            "type": "integer"
+                          },
+                          "last_viewed": {
+                            "type": "integer",
+                            "description": "Unix timestamp."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         },
         "security": [
@@ -7698,6 +8466,363 @@
         "x-token-scope": "read"
       }
     },
+    "/api/v1/?reading-progress": {
+      "post": {
+        "operationId": "post_reading_progress",
+        "tags": [
+          "User"
+        ],
+        "summary": "Record pages viewed in the image viewer",
+        "description": "Sent by the image viewer when the site (reading_history.enable) and the user's profile have reading history on; 403 reading_history_disabled otherwise. Tokens with the read scope are enough: it only records the caller's own history. The views continue the user's latest session of the archive unless reading_history.session_gap_minutes passed since it.\n\nToken scope: `write`.",
+        "parameters": [
+          {
+            "name": "reading-progress",
+            "in": "query",
+            "required": true,
+            "allowEmptyValue": true,
+            "description": "Command flag; its value is ignored.",
+            "schema": {
+              "type": "string",
+              "default": ""
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "result": {
+                      "type": "string"
+                    },
+                    "session": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "description": "The session the views were added to."
+                    },
+                    "recorded": {
+                      "type": "boolean",
+                      "description": "False when no view was long enough to count."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "write",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "archive",
+                  "views"
+                ],
+                "properties": {
+                  "archive": {
+                    "type": "integer",
+                    "description": "Archive ID."
+                  },
+                  "views": {
+                    "type": "array",
+                    "maxItems": 500,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "positions",
+                        "ago_ms",
+                        "duration_ms"
+                      ],
+                      "properties": {
+                        "positions": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "minItems": 1,
+                          "maxItems": 2,
+                          "description": "The pages shown together (two in double page mode)."
+                        },
+                        "ago_ms": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 86400000,
+                          "description": "Milliseconds since the view started, when sent."
+                        },
+                        "duration_ms": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Milliseconds on screen. Shorter than reading_history.min_view_seconds doesn't count; longer than max_view_seconds is capped."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/?bookmark": {
+      "post": {
+        "operationId": "post_bookmark",
+        "tags": [
+          "User"
+        ],
+        "summary": "Bookmark a page or range of pages of an archive",
+        "description": "Token scope: `write`.",
+        "parameters": [
+          {
+            "name": "bookmark",
+            "in": "query",
+            "required": true,
+            "allowEmptyValue": true,
+            "description": "Command flag; its value is ignored.",
+            "schema": {
+              "type": "string",
+              "default": ""
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bookmark"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "write",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "archive",
+                  "start_position"
+                ],
+                "properties": {
+                  "archive": {
+                    "type": "integer",
+                    "description": "Archive ID."
+                  },
+                  "start_position": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "end_position": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1,
+                    "description": "Defaults to start_position."
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "notes": {
+                    "type": "string",
+                    "maxLength": 10000
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_bookmark",
+        "tags": [
+          "User"
+        ],
+        "summary": "Update one of your bookmarks",
+        "description": "Token scope: `write`.",
+        "parameters": [
+          {
+            "name": "bookmark",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Bookmark ID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bookmark"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "write",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Fields to set; missing fields are left as they are. The archive can't be changed.",
+                "properties": {
+                  "start_position": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "end_position": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1,
+                    "description": "Defaults to start_position."
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "notes": {
+                    "type": "string",
+                    "maxLength": 10000
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_bookmark",
+        "tags": [
+          "User"
+        ],
+        "summary": "Delete one of your bookmarks",
+        "description": "Token scope: `write`.",
+        "parameters": [
+          {
+            "name": "bookmark",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Bookmark ID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": [
+                    "object",
+                    "array"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "write"
+      }
+    },
     "/api/v1/?update-metadata": {
       "post": {
         "operationId": "post_update_metadata",
@@ -8184,6 +9309,139 @@
             "examples": [
               "/api/v1/?task=42"
             ]
+          }
+        }
+      },
+      "Bookmark": {
+        "type": "object",
+        "description": "A page (start_position == end_position) or range of pages of an archive, bookmarked by the authenticated user. Positions are the reader's image positions.",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "archive": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "title": {
+                "type": "string"
+              },
+              "extracted": {
+                "type": "boolean"
+              },
+              "image": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Archive thumbnail URL."
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          },
+          "start_position": {
+            "type": "integer"
+          },
+          "end_position": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "thumbnail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Thumbnail of the start page when the archive is extracted, otherwise the archive's."
+          },
+          "create_date": {
+            "type": "integer",
+            "description": "Unix timestamp."
+          },
+          "last_modified": {
+            "type": "integer",
+            "description": "Unix timestamp."
+          }
+        }
+      },
+      "ReadingSession": {
+        "type": "object",
+        "description": "One sitting reading an archive in the image viewer, recorded for the authenticated user. Dates are Unix timestamps; positions are the reader's image positions.",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "archive": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "title": {
+                "type": "string"
+              },
+              "extracted": {
+                "type": "boolean"
+              },
+              "filecount": {
+                "type": "integer"
+              },
+              "image": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Archive thumbnail URL."
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          },
+          "thumbnail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Thumbnail of the page to resume at when the archive is extracted, otherwise the archive's."
+          },
+          "started": {
+            "type": "integer"
+          },
+          "last_activity": {
+            "type": "integer"
+          },
+          "last_position": {
+            "type": "integer",
+            "description": "The page of the latest view: where to resume."
+          },
+          "max_position": {
+            "type": "integer"
+          },
+          "active_ms": {
+            "type": "integer",
+            "description": "Time with pages on screen."
+          },
+          "views": {
+            "type": "integer"
+          },
+          "pages": {
+            "type": "array",
+            "description": "With include_pages only. The views in the order they started: [offset_ms from started, duration_ms, position, (second position in double page mode)].",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
           }
         }
       },

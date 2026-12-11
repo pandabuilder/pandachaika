@@ -2,6 +2,7 @@ import json
 import os
 from datetime import datetime, timedelta
 from typing import Any, cast
+from collections.abc import Iterable
 
 from django import forms
 from django.contrib.auth.forms import PasswordChangeForm
@@ -676,23 +677,6 @@ class WantedGallerySearchForm(forms.Form):
     )
 
 
-class WantedGalleryColSearchForm(WantedGallerySearchForm):
-    title = forms.CharField(
-        required=False,
-        widget=JalTextWidget(
-            url="col-wanted-gallery-autocomplete",
-            attrs={
-                "class": "form-control",
-                "placeholder": "Title, Japanese title or search title, mouse click on autocomplete opens it",
-                "data-autocomplete-minimum-characters": 3,
-                "data-autocomplete-xhr-wait": 50,
-                "data-autocomplete-auto-hilight-first": 0,
-                "data-autocomplete-bind-mouse-down": 0,
-            },
-        ),
-    )
-
-
 class EmptyChoiceField(forms.ChoiceField):
     def __init__(
         self,
@@ -1329,7 +1313,19 @@ class ArchiveManageEditForm(ModelForm):
         help_texts = {
             "mark_priority": "0 to 1, low priority. 1 to 4, mid priority. 4 to 5, high priority. "
             "Low priority is hidden on search results by default.",
+            "mark_comment": "Links to this site's archives, galleries and wanted galleries become references. "
+            "You can also write them: [[archive:123]], [[gallery:45]], [[wanted-gallery:6]], "
+            "[[compare:123,456]], with a label after a |: [[archive:123|the uncensored one]].",
         }
+
+    def __init__(self, *args: Any, site_hosts: Iterable[str] = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.site_hosts = set(site_hosts)
+
+    def clean_mark_comment(self) -> str:
+        from viewer.services.archive_marks import ArchiveMarkService
+
+        return ArchiveMarkService.convert_site_urls(self.cleaned_data.get("mark_comment") or "", self.site_hosts)
 
 
 ArchiveManageEditFormSet = inlineformset_factory(
@@ -1390,15 +1386,21 @@ class UserTokenCreateForm(forms.Form):
 
 
 class ProfileChangeForm(forms.ModelForm):
-    """The profile options of the account form. Notifications are set up on the notifications page instead."""
+    """The profile options of the account form. Notifications are set up on the notifications page instead.
 
-    def __init__(self, *args, **kwargs):
+    ``track_reading_history`` is left out while the site has reading history off, so saving the form keeps it.
+    """
+
+    def __init__(self, *args, reading_history_available: bool = False, **kwargs):
         super(ProfileChangeForm, self).__init__(*args, **kwargs)
         self.label_suffix = ""
+        if not reading_history_available:
+            del self.fields["track_reading_history"]
 
     class Meta:
         model = Profile
-        fields: list[str] = []
+        fields: list[str] = ["track_reading_history"]
+        labels = {"track_reading_history": "Record my reading history"}
 
 
 class AdminReportSubscriptionForm(forms.ModelForm):
@@ -1673,9 +1675,9 @@ class SplitArchiveForm(forms.ModelForm):
 
 class BaseSplitArchiveFormSet(BaseModelFormSet):
 
-    def __init__(self, *args, **kwargs):
-        self.filecount = kwargs.pop("filecount")
-        super(BaseSplitArchiveFormSet, self).__init__(*args, **kwargs)
+    def __init__(self, *args: Any, filecount: int | None, **kwargs: Any) -> None:
+        self.filecount: int = filecount or 0
+        super().__init__(*args, **kwargs)
 
     def clean(self) -> None:
         if any(self.errors):
@@ -1703,8 +1705,11 @@ class BaseSplitArchiveFormSet(BaseModelFormSet):
                 )
 
 
-SplitArchiveFormSet = modelformset_factory(
-    Archive, form=SplitArchiveForm, extra=5, formset=BaseSplitArchiveFormSet, can_delete=False
+SplitArchiveFormSet = cast(
+    type[BaseSplitArchiveFormSet],
+    modelformset_factory(
+        Archive, form=SplitArchiveForm, extra=5, formset=BaseSplitArchiveFormSet, can_delete=False
+    ),
 )
 
 

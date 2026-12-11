@@ -61,10 +61,22 @@ def _iso_sort_ts(iso_str: str | None) -> float:
         return 0.0
 
 
-def _split_args(task_args: Any) -> tuple[list[str], list[str]]:
-    if not isinstance(task_args, list):
-        return [], []
-    str_args = [str(a) for a in task_args]
+def _split_args(
+    task_args: Any, task_options: Any = None, task_type: str = "web_crawler"
+) -> tuple[list[str], list[str]]:
+    str_args = [str(a) for a in task_args] if isinstance(task_args, list) else []
+    opts = task_options if isinstance(task_options, dict) else {}
+    crawl_req = opts.get("crawl_request")
+    if isinstance(crawl_req, dict):
+        if task_type in ("folder_crawler", "foldercrawler"):
+            from core.base.crawl_requests import FolderCrawlRequest
+
+            flags = FolderCrawlRequest.from_payload(crawl_req, folders=str_args).summary_flags()
+        else:
+            from core.base.crawl_requests import WebCrawlRequest
+
+            flags = WebCrawlRequest.from_payload(crawl_req, urls=str_args).summary_flags()
+        return str_args, flags
     flags = [a for a in str_args if a.startswith("-")]
     links = [a for a in str_args if not a.startswith("-")]
     return links, flags
@@ -78,7 +90,7 @@ def _serialize_single_task(
     include_staff_fields: bool = False,
     can_reprioritize: bool = False,
 ) -> dict[str, Any]:
-    links, flags = _split_args(task.args)
+    links, flags = _split_args(task.args, task.options, task.task_type)
     is_active = task.status in ACTIVE_STATUSES
     is_delayed = bool(task.status == TaskQueue.Status.PENDING and task.not_before and task.not_before > now)
 
@@ -214,7 +226,7 @@ def _serialize_batch(
         if task.finished_at and (latest_finished is None or task.finished_at > latest_finished):
             latest_finished = task.finished_at
 
-        links, flags = _split_args(task.args)
+        links, flags = _split_args(task.args, task.options, task.task_type)
         counted_links += len(links)
         if len(preview_links) < (100 if detailed else 3):
             remaining_preview = (100 if detailed else 3) - len(preview_links)

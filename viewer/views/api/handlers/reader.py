@@ -16,7 +16,9 @@ from django.urls import reverse
 
 from core.base.types import DataDict
 from core.base.utilities import str_to_int, timestamp_or_zero
-from viewer.models import Archive, ArchiveTag, Image, UserArchivePrefs
+from viewer.models import Archive, ArchiveTag, Image
+from viewer.services.bookmarks import filter_favorite_archives
+from viewer.services.reading_history import instance_enabled, last_read, tracking_info
 from viewer.views.api.auth import get_api_context, require_user
 from viewer.views.api.common import _get_int, parse_bool_from_data_or_body
 from viewer.views.api.errors import ApiError, json_response
@@ -168,6 +170,14 @@ def handle_get_archive_reader(request: HttpRequest, data: QueryDict, user_is_aut
     except ValueError:
         raise ApiError.bad_request("Invalid position.") from None
 
+    # Where the user's latest reading session of the archive stopped, to offer resuming there.
+    last_read_info = None
+    user = get_api_context(request).user
+    if user is not None and instance_enabled():
+        latest = last_read(user, archive.pk)
+        if latest is not None:
+            last_read_info = {"position": latest.last_position, "date": int(timestamp_or_zero(latest.last_activity))}
+
     start_image = None
     if archive.extracted:
         image = archive.image_set.filter(position=position).first()
@@ -196,6 +206,7 @@ def handle_get_archive_reader(request: HttpRequest, data: QueryDict, user_is_aut
             "extracted": archive.extracted,
             "image": (request.build_absolute_uri(archive.thumbnail.url) if archive.thumbnail else None),
             "lastPosition": int(archive.image_set.count()) or archive.filecount,
+            "lastRead": last_read_info,
             "startImage": start_image,
         },
         sort_keys=True,
@@ -240,10 +251,7 @@ def handle_get_archives_quick(request: HttpRequest, data: QueryDict, user_is_aut
             favorite_group = int(data.get("favorites", ""))
         except ValueError:
             raise ApiError.bad_request("Invalid favorites group.") from None
-        user_arch_ids = UserArchivePrefs.objects.filter(user=user.pk, favorite_group=favorite_group).values_list(
-            "archive"
-        )
-        archives_list = archives_list.filter(id__in=user_arch_ids)
+        archives_list = filter_favorite_archives(archives_list, user.pk, favorite_group)
     return json_response(archives_page_to_json(archives_list, request, data))
 
 
@@ -312,7 +320,14 @@ def handle_get_archives_simple(request: HttpRequest, data: QueryDict, user_is_au
 def handle_get_me(request: HttpRequest, data: QueryDict, user_is_authenticated: bool) -> HttpResponse:
     """The authenticated user."""
     user = require_user(request)
-    return json_response({"id": user.pk, "username": user.username, "is_staff": user.is_staff})
+    return json_response(
+        {
+            "id": user.pk,
+            "username": user.username,
+            "is_staff": user.is_staff,
+            "reading_history": tracking_info(user),
+        }
+    )
 
 
 def _toggle_extraction(

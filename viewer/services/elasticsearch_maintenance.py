@@ -1,7 +1,7 @@
 """Elasticsearch index maintenance: recreate and fill the indices, and report on the cluster's health.
 
 Shared by the Elasticsearch Maintenance page (through the ``elasticsearch_maintenance`` worker task) and the
-``push-to-index`` management command, so both run the same operations.
+``push_to_index`` management command, so both run the same operations.
 """
 
 from collections.abc import Callable, Iterable

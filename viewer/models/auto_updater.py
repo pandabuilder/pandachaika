@@ -38,7 +38,7 @@ class AutoUpdaterSchedule(models.Model):
     last_run_status = models.CharField(max_length=10, choices=RunStatus.choices, blank=True, default="")
     last_run_message = models.TextField(blank=True, default="")
     last_run_queued = models.IntegerField(default=0, help_text="Galleries queued for update on the last run.")
-    last_run_task_id = models.IntegerField(null=True, blank=True)
+    last_run_task_id = models.BigIntegerField(null=True, blank=True)
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(default=django_tz.now)

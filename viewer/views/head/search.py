@@ -26,10 +26,10 @@ from viewer.models import (
     Image,
     SavedFilterPreset,
     Tag,
-    UserArchivePrefs,
     WantedGallery,
 )
 from viewer.models.archive import ArchiveQuerySet
+from viewer.services.bookmarks import filter_favorite_archives
 from viewer.utils.functions import archive_search_result_to_json
 from viewer.utils.general import valid_sha1_string
 from viewer.views.head.auth import render_error
@@ -380,10 +380,7 @@ def filter_archives(
         and authenticated
         and isinstance(request.user.id, int)
     ):
-        user_arch_ids = UserArchivePrefs.objects.filter(user=request.user.id, favorite_group__gt=0).values_list(
-            "archive"
-        )
-        results = results.filter(id__in=user_arch_ids)
+        results = filter_favorite_archives(results, request.user.id)
 
     if "archive-group" in request_filters and request_filters["archive-group"]:
         try:

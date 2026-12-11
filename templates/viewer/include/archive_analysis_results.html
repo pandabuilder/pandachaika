@@ -1,0 +1,195 @@
+<div id="results-container" data-result-count="{{ run.result_count }}">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 px-3">
+    <div>
+      <span class="text-light"><i class="fas fa-flag me-2"></i>Findings in analysis #{{ run.pk }}</span>
+      {% if filtered_savings_bytes %}
+        <span class="badge bg-info text-dark ms-2">~{{ filtered_savings_bytes|filesizeformat }} reclaimable in filter</span>
+      {% endif %}
+    </div>
+
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <!-- Category filter pills -->
+      <div class="btn-group btn-group-sm" role="group" aria-label="Filter by category">
+        <a href="?run={{ run.pk }}{% if sort != 'savings' %}&sort={{ sort }}{% endif %}"
+           class="btn {% if not category and not rec %}btn-info{% else %}btn-outline-info{% endif %}">
+          All <span class="badge bg-dark ms-1">{{ run.result_count }}</span>
+        </a>
+        {% for value, label, count, sav in category_choices %}
+          <a href="?run={{ run.pk }}&category={{ value }}{% if sort != 'savings' %}&sort={{ sort }}{% endif %}"
+             class="btn {% if category == value %}btn-info{% else %}btn-outline-info{% endif %}"
+             title="~{{ sav|filesizeformat }} reclaimable">
+            {{ label }} <span class="badge bg-dark ms-1">{{ count }}</span>
+          </a>
+        {% endfor %}
+      </div>
+
+      <!-- Sort selector -->
+      <div class="dropdown">
+        <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+          <i class="fas fa-sort me-1"></i>{% for k, lbl in sort_options %}{% if k == sort %}{{ lbl }}{% endif %}{% endfor %}
+        </button>
+        <ul class="dropdown-menu dropdown-menu-end">
+          {% for k, lbl in sort_options %}
+            <li>
+              <a class="dropdown-item{% if k == sort %} active{% endif %}"
+                 href="?run={{ run.pk }}{% if category %}&category={{ category }}{% endif %}{% if rec %}&rec={{ rec }}{% endif %}&sort={{ k }}">
+                {{ lbl }}
+              </a>
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  {% if rec_choices %}
+    <div class="px-3 py-2 border-bottom border-secondary d-flex flex-wrap align-items-center gap-2 small">
+      <span class="dm-lbl mb-0">Recommendation:</span>
+      {% for rec_val, rec_count, rec_sav in rec_choices %}
+        <a href="?run={{ run.pk }}{% if category %}&category={{ category }}{% endif %}&rec={{ rec_val }}{% if sort != 'savings' %}&sort={{ sort }}{% endif %}"
+           class="badge text-decoration-none {% if rec == rec_val %}bg-info text-dark{% else %}bg-dark border border-secondary text-light{% endif %}">
+          <code>{{ rec_val }}</code> ({{ rec_count }} · ~{{ rec_sav|filesizeformat }})
+        </a>
+      {% endfor %}
+      {% if rec %}
+        <a href="?run={{ run.pk }}{% if category %}&category={{ category }}{% endif %}{% if sort != 'savings' %}&sort={{ sort }}{% endif %}"
+           class="link-secondary small">Clear</a>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  {% if results and results.paginator.count %}
+    <form method="post" action="{% url 'viewer:archive-analysis' %}" id="results-form">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="results">
+      <input type="hidden" name="run" value="{{ run.pk }}">
+      <input type="hidden" name="category" value="{{ category }}">
+      <input type="hidden" name="rec" value="{{ rec }}">
+      <input type="hidden" name="sort" value="{{ sort }}">
+
+      <div class="d-flex flex-wrap align-items-center gap-2 px-3 py-2 border-bottom border-secondary">
+        <select name="result_action" class="form-select form-select-sm w-auto" required>
+          <option value="">Action for selected…</option>
+          <option value="write_marks">Write / update system marks</option>
+          <option value="reanalyze">Re-analyze archives</option>
+          <option value="dismiss">Dismiss results</option>
+        </select>
+        <div class="form-check form-check-inline mb-0 small">
+          <input class="form-check-input" type="checkbox" name="apply_to_all_filtered" value="1" id="apply-all-filtered">
+          <label class="form-check-label text-light" for="apply-all-filtered">
+            Apply to all {{ results.paginator.count }} result(s) in this filter, not only the selected
+          </label>
+        </div>
+        <button type="submit" class="btn btn-sm btn-warning" id="results-apply">
+          <i class="fas fa-play me-1"></i>Apply
+        </button>
+      </div>
+
+      <div class="table-responsive">
+        <table class="table table-dm table-hover mb-0">
+          <thead>
+            <tr>
+              <th style="width: 2rem;"><input type="checkbox" class="form-check-input" id="results-toggle-all" title="Select all on this page"></th>
+              <th>Archive</th>
+              <th>Category &amp; Rec</th>
+              <th class="text-end">Current</th>
+              <th class="text-end">Est. Reclaimable</th>
+              <th>Details &amp; Summary</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in results %}
+              {% with archive=item.archive %}
+              <tr>
+                <td><input type="checkbox" class="form-check-input result-checkbox" name="result" value="{{ item.pk }}"></td>
+                <td class="aa-archive-cell">
+                  <a href="{{ archive.get_absolute_url }}" class="text-info fw-semibold">#{{ archive.pk }}</a>
+                  <span class="text-light">{{ archive.title|default:"(no title)" }}</span>
+                  {% if item.marked %}<span class="badge bg-info text-dark ms-1" title="System mark written from this finding">Marked</span>{% endif %}
+                  {% if archive.binned %}<span class="badge bg-secondary ms-1">Binned</span>{% endif %}
+                  <div class="small text-muted text-break"><code>{{ archive.zipped.name|default:"(no file path)" }}</code></div>
+                  <div class="small text-muted">
+                    {% if archive.filecount %}{{ archive.filecount }}p{% endif %}
+                    {% if item.details.format %} · {{ item.details.format }}/{{ item.details.mode }}{% endif %}
+                    {% if item.details.median_width %} · {{ item.details.median_width }}×{{ item.details.median_height }}{% endif %}
+                    {% if item.details.median_bpp %} · {{ item.details.median_bpp }} BPP{% endif %}
+                  </div>
+                </td>
+                <td class="small">
+                  {% if item.category == "error" %}
+                    <span class="badge bg-danger">{{ item.get_category_display }}</span>
+                  {% elif item.category == "png_mode_bloat" or item.category == "container_bloat" %}
+                    <span class="badge bg-warning text-dark">{{ item.get_category_display }}</span>
+                  {% elif item.category == "fake_png" or item.category == "jpeg_overquality" %}
+                    <span class="badge bg-info text-dark">{{ item.get_category_display }}</span>
+                  {% elif item.category == "classical_upscale" or item.category == "extreme_resolution" %}
+                    <span class="badge bg-primary">{{ item.get_category_display }}</span>
+                  {% else %}
+                    <span class="badge bg-secondary">{{ item.get_category_display }}</span>
+                  {% endif %}
+                  {% if item.recommended_action %}
+                    <div class="mt-1"><code>{{ item.recommended_action }}</code></div>
+                  {% endif %}
+                  {% if item.severity %}
+                    <div class="text-muted">Severity {{ item.severity|floatformat:1 }}</div>
+                  {% endif %}
+                </td>
+                <td class="text-end font-monospace small">
+                  {{ item.current_size|filesizeformat }}
+                  {% if item.estimated_new_size is not None %}
+                    <div class="text-muted">→ {{ item.estimated_new_size|filesizeformat }}</div>
+                  {% endif %}
+                </td>
+                <td class="text-end font-monospace small">
+                  {% if item.estimated_savings_bytes %}
+                    <span class="text-info fw-semibold">{{ item.estimated_savings_bytes|filesizeformat }}</span>
+                    {% if item.estimated_savings_pct is not None %}
+                      <div class="text-success">-{{ item.estimated_savings_pct|floatformat:1 }}%</div>
+                    {% endif %}
+                  {% else %}
+                    <span class="text-muted">-</span>
+                  {% endif %}
+                </td>
+                <td class="small aa-summary">
+                  <div class="text-light">{{ item.summary }}</div>
+                  {% if item.mark_extra %}
+                    <div class="font-monospace text-muted mt-1">{{ item.mark_extra }}</div>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endwith %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </form>
+
+    {% if results.paginator.num_pages > 1 %}
+      <nav aria-label="Results pages" class="py-2">
+        <ul class="pagination pagination-sm justify-content-center my-0">
+          <li class="page-item{% if results.number == 1 %} disabled{% endif %}">
+            <a class="page-link" href="?{{ page_query }}&page=1" aria-label="First">&laquo;</a>
+          </li>
+          <li class="page-item{% if not results.has_previous %} disabled{% endif %}">
+            <a class="page-link" href="{% if results.has_previous %}?{{ page_query }}&page={{ results.previous_page_number }}{% else %}#{% endif %}">Previous</a>
+          </li>
+          <li class="page-item"><div class="mid-item">Page {{ results.number }} of {{ results.paginator.num_pages }}</div></li>
+          <li class="page-item{% if not results.has_next %} disabled{% endif %}">
+            <a class="page-link" href="{% if results.has_next %}?{{ page_query }}&page={{ results.next_page_number }}{% else %}#{% endif %}">Next</a>
+          </li>
+          <li class="page-item{% if results.number == results.paginator.num_pages %} disabled{% endif %}">
+            <a class="page-link" href="?{{ page_query }}&page={{ results.paginator.num_pages }}" aria-label="Last">&raquo;</a>
+          </li>
+        </ul>
+      </nav>
+    {% endif %}
+  {% else %}
+    <div class="text-center text-muted py-4">
+      {% if run.is_finished %}
+        {% if category or rec %}No findings match this filter.{% else %}No bloated or upscaled archives flagged. <i class="fas fa-check-circle text-success ms-1"></i>{% endif %}
+      {% else %}
+        No findings recorded so far. They appear here as the worker analyzes archives.
+      {% endif %}
+    </div>
+  {% endif %}
+</div>

@@ -1,4 +1,4 @@
-"""Elasticsearch Maintenance page: index health and the push-to-index operations, run in the background workers."""
+"""Elasticsearch Maintenance page: index health and the push_to_index operations, run in the background workers."""
 
 import logging
 

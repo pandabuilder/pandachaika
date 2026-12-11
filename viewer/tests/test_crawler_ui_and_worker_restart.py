@@ -201,19 +201,14 @@ class WebCrawlerViewTests(TestCase):
         self.assertEqual(resp.status_code, 302)
         self.assertEqual(mock_enqueue.call_count, 3)
         calls = mock_enqueue.call_args_list
-        # Each call must have --wanted-only at start, --ignore-global-filters at end, and chunk links in between
-        self.assertEqual(
-            calls[0].kwargs["args"],
-            ["--wanted-only", "https://example.com/t/1", "https://example.com/t/2", "--ignore-global-filters"],
-        )
-        self.assertEqual(
-            calls[1].kwargs["args"],
-            ["--wanted-only", "https://example.com/f/1", "https://example.com/f/2", "--ignore-global-filters"],
-        )
-        self.assertEqual(
-            calls[2].kwargs["args"],
-            ["--wanted-only", "https://example.com/f/3", "--ignore-global-filters"],
-        )
+        # Each call must have clean chunk links in args and wanted_only/ignore_global_filters in extra_options.crawl_request
+        self.assertEqual(calls[0].kwargs["args"], ["https://example.com/t/1", "https://example.com/t/2"])
+        self.assertEqual(calls[1].kwargs["args"], ["https://example.com/f/1", "https://example.com/f/2"])
+        self.assertEqual(calls[2].kwargs["args"], ["https://example.com/f/3"])
+        for call in calls:
+            crawl_req = call.kwargs["extra_options"]["crawl_request"]
+            self.assertTrue(crawl_req["wanted_only"])
+            self.assertTrue(crawl_req["ignore_global_filters"])
 
     @patch("workers.client.enqueue")
     def test_crawler_enqueue_split_size_zero_or_invalid_does_not_split(self, mock_enqueue):
@@ -311,10 +306,11 @@ class WebCrawlerViewTests(TestCase):
         # Non-transferable options like gallery_only / wanted_only modify job options, not settings.yaml
         mock_enqueue.assert_called_once()
         queued_options = mock_enqueue.call_args.kwargs["override_options"]
-        self.assertEqual(queued_options.archive_reason, "Test crawler reason")
-        self.assertTrue(queued_options.non_current_links_as_deleted)
-        self.assertTrue(queued_options.replace_metadata)
-        self.assertIn("--wanted-only", mock_enqueue.call_args.kwargs["args"])
+        self.assertEqual(queued_options["archive_reason"], "Test crawler reason")
+        self.assertTrue(queued_options["non_current_links_as_deleted"])
+        self.assertTrue(queued_options["replace_metadata"])
+        self.assertEqual(queued_options["allow_type_downloaders_only"], "info")
+        self.assertTrue(mock_enqueue.call_args.kwargs["extra_options"]["crawl_request"]["wanted_only"])
 
     def test_settings_load_from_config_non_current_links_as_deleted_precedence(self):
         """Ensure settings loaded from config preserve allowed.non_current_links_as_deleted even when general section exists."""
@@ -372,8 +368,8 @@ class WebCrawlerViewTests(TestCase):
         with patch("core.providers.panda.parsers.logger"):
             parser.post_gallery_processing(mock_gallery_entry, gallery_data)
 
-        self.assertEqual(mock_queue.enqueue_args_list.call_count, 2)
-        for call in mock_queue.enqueue_args_list.call_args_list:
+        self.assertEqual(mock_queue.enqueue_request.call_count, 2)
+        for call in mock_queue.enqueue_request.call_args_list:
             self.assertIn("override_options", call.kwargs)
             self.assertIs(call.kwargs["override_options"], settings)
 
@@ -483,18 +479,22 @@ class WebCrawlerViewTests(TestCase):
         self.assertEqual(resp.status_code, 302)
         mock_enqueue.assert_called_once()
         kwargs = mock_enqueue.call_args.kwargs
-        self.assertIn("--ignore-global-filters", kwargs["args"])
-        self.assertTrue(kwargs["override_options"].ignore_global_filters)
+        self.assertTrue(kwargs["extra_options"]["crawl_request"]["ignore_global_filters"])
+        self.assertTrue(kwargs["override_options"]["ignore_global_filters"])
 
     def test_user_crawler_page_renders_ignore_global_filters(self):
         from django.contrib.auth.models import Permission
         perm = Permission.objects.get(codename="crawler_adder")
         self.non_staff_user.user_permissions.add(perm)
         self.client.force_login(self.non_staff_user)
-        resp = self.client.get(reverse("viewer:user-crawler"))
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'name="ignore-global-filters"')
-        self.assertContains(resp, "Ignore global filters")
+        for route in ("viewer:user-crawler", "viewer:crawler"):
+            resp = self.client.get(reverse(route))
+            self.assertEqual(resp.status_code, 200)
+            self.assertTemplateUsed(resp, "viewer/crawler.html")
+            self.assertContains(resp, 'name="ignore_global_filters"')
+            self.assertContains(resp, "Ignore global filters")
+            self.assertNotContains(resp, 'name="keep_this_settings"')
+            self.assertNotContains(resp, 'name="replace_metadata"')
 
     @patch("workers.client.enqueue")
     def test_user_crawler_enqueue_with_ignore_global_filters(self, mock_enqueue):
@@ -513,8 +513,8 @@ class WebCrawlerViewTests(TestCase):
         self.assertEqual(resp.status_code, 302)
         mock_enqueue.assert_called_once()
         kwargs = mock_enqueue.call_args.kwargs
-        self.assertIn("--ignore-global-filters", kwargs["args"])
-        self.assertTrue(kwargs["override_options"].ignore_global_filters)
+        self.assertTrue(kwargs["extra_options"]["crawl_request"]["ignore_global_filters"])
+        self.assertTrue(kwargs["override_options"]["ignore_global_filters"])
 
     @patch("workers.client.enqueue")
     def test_user_crawler_add_as_deleted(self, mock_enqueue):
@@ -523,21 +523,27 @@ class WebCrawlerViewTests(TestCase):
         self.client.force_login(self.non_staff_user)
         data = {"urls": "https://e-hentai.org/g/123/abc", "as-deleted": "1"}
 
+        from workers.serialization import deserialize_settings_options
+
         self.client.post(reverse("viewer:user-crawler"), data=data, HTTP_REFERER="/upload/")
         kwargs = mock_enqueue.call_args.kwargs
-        self.assertFalse(kwargs["override_options"].add_as_deleted)
+        self.assertFalse(kwargs["override_options"].get("add_as_deleted", False))
         self.assertEqual(kwargs["event_action"], "ADD")
 
         self.non_staff_user.user_permissions.add(Permission.objects.get(codename="add_deleted_gallery"))
         self.client.post(reverse("viewer:user-crawler"), data=data, HTTP_REFERER="/upload/")
         kwargs = mock_enqueue.call_args.kwargs
-        self.assertTrue(kwargs["override_options"].add_as_deleted)
-        self.assertFalse(kwargs["override_options"].providers["panda"].auto_process_parent)
+        resolved = deserialize_settings_options(admin.crawler_settings, kwargs["override_options"])
+        self.assertTrue(resolved.add_as_deleted)
+        self.assertFalse(resolved.providers["panda"].auto_process_parent)
         self.assertEqual(kwargs["event_action"], "ADD_DELETED_GALLERY")
 
         data["process-parents-first"] = "1"
         self.client.post(reverse("viewer:user-crawler"), data=data, HTTP_REFERER="/upload/")
-        panda_settings = mock_enqueue.call_args.kwargs["override_options"].providers["panda"]
+        resolved_with_parents = deserialize_settings_options(
+            admin.crawler_settings, mock_enqueue.call_args.kwargs["override_options"]
+        )
+        panda_settings = resolved_with_parents.providers["panda"]
         self.assertTrue(panda_settings.auto_process_parent)
         self.assertFalse(panda_settings.auto_process_newer)
 
@@ -571,7 +577,7 @@ class WebCrawlerViewTests(TestCase):
         self.assertEqual(resp.status_code, 302)
         mock_enqueue.assert_called_once()
         kwargs = mock_enqueue.call_args.kwargs
-        self.assertTrue(kwargs["override_options"].silent_processing)
+        self.assertTrue(kwargs["override_options"]["silent_processing"])
 
     def test_crawler_page_renders_silent_processing(self):
         self.client.force_login(self.admin_user)
@@ -832,31 +838,13 @@ class WebCrawlerArgsAndFiltersTest(TestCase):
         settings = Settings(load_from_disk=False)
         crawler = WebCrawler(settings)
 
-        with patch.object(crawler, "get_args") as mock_get_args:
-            mock_args = MagicMock()
-            mock_args.ignore_global_filters = True
-            mock_args.wait_timer = None
-            mock_args.queue_archive_downloads = None
-            mock_args.retry_failed = False
-            mock_args.retry_dl_type = False
-            mock_args.retry_wrong_filesize = False
-            mock_args.update_newer_than = None
-            mock_args.update_missing_thumbnails = None
-            mock_args.set_reason = None
-            mock_args.set_details = None
-            mock_args.stop_nested = False
-            mock_args.link_child = None
-            mock_args.link_newer = None
-            mock_args.preselect_wanted_match = None
-            mock_args.include_providers = None
-            mock_args.crawl_from_feed = False
-            mock_args.url = []
-            mock_args.json_source = None
-            mock_get_args.return_value = mock_args
-
-            with patch.object(settings.provider_context, "get_parsers", return_value=[]):
-                crawler.start_crawling_parse_args(["--ignore-global-filters"])
-            self.assertTrue(settings.ignore_global_filters)
+        with patch.object(settings.provider_context, "get_parsers", return_value=[]) as mock_get_parsers:
+            crawler.start_crawling_parse_args(["--ignore-global-filters"])
+        mock_get_parsers.assert_called_once()
+        effective_settings = mock_get_parsers.call_args.args[0]
+        self.assertTrue(effective_settings.ignore_global_filters)
+        # Base settings stay isolated and unmutated
+        self.assertFalse(settings.ignore_global_filters)
 
 
 class RestartWorkersApiAndToolsTests(TestCase):

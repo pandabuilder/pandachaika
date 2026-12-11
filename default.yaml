@@ -123,10 +123,6 @@ general:
   # Default: 10.0
   download_progress_checker_cycle_timer: 10.0
 
-  # Reload the web server when Python file modifications are detected (CherryPy engine only).
-  # Default: false
-  cherrypy_auto_restart: false
-
   # Automatically discard/skip galleries containing these tags during crawling and matching.
   # Default: filtered languages
   banned_tags:
@@ -177,6 +173,12 @@ general:
   # Automatically correlate perceptual hash tags across similar archives.
   # Default: false
   auto_match_phash_tags_archives: false
+
+  # When the similarity marks of an archive list another archive, also add this archive to the other archive's mark
+  # of the same kind (same CRC32, file info or title, shared SHA1 or pHash pages), and remove it when it's no longer
+  # found. Binned archives don't get new marks.
+  # Default: false
+  reciprocal_similarity_marks: false
 
   # Default publisher name applied when creating new wanted gallery entries.
   # Default: ''
@@ -309,6 +311,36 @@ cloning_image_tool:
   # Additional CLI arguments passed to the executable.
   # Default: []
   extra_arguments: []
+
+# ------------------------------------------------------------------------------
+# External Archive Analysis Tools (/archive-analysis/)
+# Optional command-line analyzers run per archive in background workers to detect
+# bloated containers, over-saved JPEGs, fake PNGs, or upscaled images.
+# Each tool prints a single JSON verdict object to stdout.
+# ------------------------------------------------------------------------------
+archive_analysis:
+  # Enable the /archive-analysis/ external analyzer integration.
+  # Default: false
+  enable: false
+
+  # Key of the default tool pre-selected in the UI (must match a key under 'tools').
+  # Default: ''
+  default_tool: ''
+
+  # Named external analysis tools. Example:
+  # tools:
+  #   bloat_analyzer:
+  #     enable: true
+  #     name: 'Bloat & Upscale Analyzer'
+  #     description: 'Checks PNG/JPEG encoding bloat, fake PNGs, 16-bit RGBA waste, and classical upscaling (resdet).'
+  #     executable_path: 'python3 scripts/archive_bloat_analyzer.py {archive}'
+  #     extra_arguments: ['--samples', '6']
+  #     timeout: 120
+  #     default_mark_reason: 'bloated_archive'
+  #     default_priority: 2.0
+  #     clear_mark_on_pass: false
+  # Default: {}
+  tools: {}
 
 # ------------------------------------------------------------------------------
 # Matchers & Downloaders Priorities
@@ -477,8 +509,8 @@ mail_logging:
   to: ''
 
   # Subject line for error emails.
-  # Default: 'CherryPy Error'
-  subject: 'CherryPy Error'
+  # Default: 'Panda Backup Error'
+  subject: 'Panda Backup Error'
 
   # SMTP authentication username.
   username: ''
@@ -535,7 +567,7 @@ elasticsearch:
 
   # Enable the content index (page transcripts, speech bubbles and contextual metrics from
   # manga-extractor) and the Content Search page. Archives are indexed when their contextual
-  # info is extracted; fill it for existing ones with: manage.py push-to-index -rc -pc
+  # info is extracted; fill it for existing ones with: manage.py push_to_index -rc -pc
   # Default: false
   enable_content: false
 
@@ -800,10 +832,10 @@ ftps:
 
 # ------------------------------------------------------------------------------
 # Web Server Configuration
-# WSGI web server hosting options for Gunicorn (production) or CherryPy.
+# WSGI web server hosting options for Gunicorn (Unix/production) or Waitress (Windows).
 # ------------------------------------------------------------------------------
 webserver:
-  # WSGI server engine: 'gunicorn' (recommended for production) or 'cherrypy'.
+  # WSGI server engine: 'gunicorn' (default on Unix, recommended for production) or 'waitress' (Windows fallback).
   # Default: gunicorn
   backend: gunicorn
 
@@ -819,7 +851,7 @@ webserver:
   # Default: null
   socket_file: null
 
-  # Enable direct HTTPS/SSL termination in the web server.
+  # Enable direct HTTPS/SSL termination in the web server (Gunicorn only).
   # Default: false
   enable_ssl: false
 
@@ -837,23 +869,23 @@ webserver:
   # Default: false
   log_to_screen: false
 
+  # Reload the web server when Python source file modifications are detected (Gunicorn only; for development).
+  # Default: false
+  auto_reload: false
+
   # Socket listen backlog queue size for incoming TCP connections.
   # Default: 5
   socket_queue_size: 5
-
-  # Thread pool size for handling concurrent requests (CherryPy only).
-  # Default: 10
-  thread_pool: 10
 
   # Number of worker processes (Gunicorn only).
   # Default: 4
   workers: 4
 
-  # Number of worker threads per process (Gunicorn only).
+  # Number of worker threads per process (Gunicorn), or worker thread count (Waitress; defaults to 4 when left at 1).
   # Default: 1
   threads: 1
 
-  # Worker request timeout in seconds before restarting unresponsive workers (Gunicorn only).
+  # Worker/channel timeout in seconds before restarting unresponsive workers or closing idle channels.
   # Default: 60
   timeout: 60
 
@@ -980,6 +1012,11 @@ retention:
   # 0 to disable pruning for this entity (keep them forever). Default: 0
   history_days: 0
 
+  # Days to retain reading sessions recorded by the image viewer (reading_history).
+  # The per-page totals are kept: there's one row per page read.
+  # 0 to disable pruning for this entity (keep them forever). Default: 0
+  reading_history_days: 0
+
   # Days past expiry to retain expired Django sessions (django_session).
   # 0 to disable pruning for this entity. Default: 1
   session_days: 1
@@ -1003,6 +1040,37 @@ admin_report:
   # this long after its scheduled time.
   # Default: 15.0
   check_interval_minutes: 15.0
+
+# ------------------------------------------------------------------------------
+# Reading History
+# The image viewer (/new-image-viewer/) records what logged-in users read:
+# reading sessions (when, how long, the sequence of pages) and how many times
+# and how long each page was viewed. Each user turns it on in their profile,
+# and can pause it in the viewer. Image requests and the other archive pages
+# are never recorded. Anonymous visitors are never recorded.
+# ------------------------------------------------------------------------------
+reading_history:
+  # Let users record their reading history (off for everyone when false).
+  # Default: false
+  enable: false
+
+  # Seconds a page must be on screen to count as viewed.
+  # Default: 1.5
+  min_view_seconds: 1.5
+
+  # Longest time one view of a page can add (a viewer left open on a page).
+  # Default: 300.0
+  max_view_seconds: 300.0
+
+  # Minutes without reading an archive after which reading it again starts a
+  # new session.
+  # Default: 30.0
+  session_gap_minutes: 30.0
+
+  # Most page views kept in a session's page sequence. Later views still count
+  # in the totals.
+  # Default: 5000
+  max_session_views: 5000
 
 # ------------------------------------------------------------------------------
 # Archive Cold Storage (S3-compatible Object Storage)

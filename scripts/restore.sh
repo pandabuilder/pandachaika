@@ -258,4 +258,4 @@ log "Restore done in $(human_duration $(($(date +%s) - START)))."
 if [ "$MODE" = native ]; then
     log "Next: 'manage.py migrate' if this code is newer than the backup, then start the web server and workers."
 fi
-log "If Elasticsearch is enabled, rebuild its indexes: manage.py push-to-index -r -rg -rm"
+log "If Elasticsearch is enabled, rebuild its indexes: manage.py push_to_index -r -rg -rm"

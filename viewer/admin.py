@@ -31,6 +31,7 @@ from viewer.models import (
     GalleryQuerySet,
     GallerySubmitEntry,
     ArchiveManageEntry,
+    ArchiveMarkReference,
     ArchiveRecycleEntry,
     MonitoredLink,
     MonitoredLinkRun,
@@ -909,10 +910,31 @@ class GallerySubmitEntryAdmin(admin.ModelAdmin):
     search_fields = ["gallery__title", "submit_reason", "resolved_reason"]
 
 
+class ArchiveMarkReferenceInline(admin.TabularInline):
+    model = ArchiveMarkReference
+    fields = ("position", "target_archive", "target_gallery", "target_wanted_gallery", "data")
+    readonly_fields = fields
+    extra = 0
+    can_delete = False
+
+    def has_add_permission(self, request, obj=None):  # type: ignore[no-untyped-def]
+        # The references follow the comment (or, for generated marks, the checks that write them).
+        return False
+
+
 class ArchiveManageEntryAdmin(admin.ModelAdmin):
 
     raw_id_fields = ["archive"]
-    list_filter = ["mark_check", "mark_user", "resolve_check", "resolve_user", "mark_date", "origin", "mark_reason"]
+    list_filter = [
+        "mark_check",
+        "mark_user",
+        "resolve_check",
+        "resolve_user",
+        "mark_date",
+        "origin",
+        "generated",
+        "mark_reason",
+    ]
     list_display = [
         "archive",
         "mark_check",
@@ -920,10 +942,13 @@ class ArchiveManageEntryAdmin(admin.ModelAdmin):
         "mark_reason",
         "mark_user",
         "mark_extra",
+        "generated",
         "resolve_check",
         "resolve_user",
     ]
     search_fields = ["mark_reason", "mark_extra", "mark_comment", "resolve_comment"]
+    readonly_fields = ["mark_comment_html", "render_version", "generated"]
+    inlines = [ArchiveMarkReferenceInline]
 
 
 class ArchiveRecycleEntryAdmin(admin.ModelAdmin):

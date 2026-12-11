@@ -55,20 +55,20 @@
       text-align: right;
       flex-shrink: 0;
     }
-    .folder-row.id02d {
+    .folder-row.is-folder {
       color: #a3e635;
     }
-    .folder-row.id02f {
+    .folder-row.is-file {
       color: #e6edf3;
     }
     .folder-row:not(.header):hover {
       background: var(--pg-bg-hover);
     }
-    #id03 {
+    #dir-browser-path {
       color: #7dd3fc;
       font-family: monospace;
     }
-    #id03b {
+    #dir-browser-status {
       color: var(--pg-accent-blue);
       font-size: 0.85rem;
     }
@@ -265,12 +265,11 @@
     <div class="dm-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
       <span>
         <i class="fas fa-hdd text-info me-2"></i>Media Root Browser
-        <span class="ms-2 small dm-muted">Subfolder: <span id="id03">/</span></span>
-        <span id="id03b" class="ms-2"></span>
+        <span class="ms-2 small dm-muted">Subfolder: <span id="dir-browser-path">/</span></span>
+        <span id="dir-browser-status" class="ms-2" role="status"></span>
       </span>
-      <button type="button" class="btn btn-outline-info btn-sm" id="folder-browser"
-              data-api-url="{% url 'viewer:directory-parser' %}"
-              onclick="dirBrowser(); return false;">
+      <button type="button" class="btn btn-outline-info btn-sm" id="dir-browser-open"
+              data-api-url="{% url 'viewer:directory-parser' %}">
         <i class="fas fa-folder-open me-1"></i>Browse media root
       </button>
     </div>
@@ -278,7 +277,7 @@
       <div class="small dm-muted mb-2">
         Root path: <code class="dm-code">{{ media_root }}</code> · Click a folder to open it, or click <strong>Add</strong> to append its path to the commands box.
       </div>
-      <ul id="id01" class="fc-dir-list"></ul>
+      <ul id="dir-browser-list" class="fc-dir-list"></ul>
     </div>
   </div>
 

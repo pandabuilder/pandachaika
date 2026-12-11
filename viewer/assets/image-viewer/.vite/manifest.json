@@ -12,12 +12,12 @@
     "src": "src/assets/no_cover.png"
   },
   "src/main.tsx": {
-    "file": "assets/main-c8tULUdY.js",
+    "file": "assets/main-DFYxrIPl.js",
     "name": "main",
     "src": "src/main.tsx",
     "isEntry": true,
     "css": [
-      "assets/main-BZUhUKOO.css"
+      "assets/main-9XD_YRy7.css"
     ],
     "assets": [
       "assets/no_cover-eEdCbnFG.png",

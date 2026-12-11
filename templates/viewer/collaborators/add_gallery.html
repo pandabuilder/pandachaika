@@ -77,9 +77,9 @@
           <i class="fas fa-file-upload me-1"></i>Upload Archive
         </a>
       {% endif %}
-      {% if perms.viewer.crawler_adder %}
-        <a href="{% url 'viewer:user-crawler' %}" class="btn btn-outline-secondary btn-sm">
-          <i class="fas fa-link me-1"></i>User Crawler
+      {% if user.is_staff or perms.viewer.crawler_adder %}
+        <a href="{% url 'viewer:crawler' %}" class="btn btn-outline-secondary btn-sm">
+          <i class="fas fa-link me-1"></i>Web Crawler
         </a>
       {% endif %}
     </div>

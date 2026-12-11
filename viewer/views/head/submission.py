@@ -12,7 +12,6 @@ from django.http import Http404, HttpRequest, HttpResponse, HttpResponseNotAllow
 from django.shortcuts import render
 from django.urls import reverse
 
-from core.base.setup import Settings
 from viewer.models import Archive, Gallery, GallerySubmitEntry
 from viewer.signals import galleries_submitted
 from viewer.views.head.auth import render_error
@@ -732,17 +731,7 @@ def url_submit(request: HttpRequest) -> HttpResponse:
                 )
 
         if urls_to_submit:
-            current_settings = Settings(load_from_config=crawler_settings.config)
-            current_settings.back_up_downloaders = current_settings.downloaders.copy()
-            current_settings.replace_metadata = False
-            current_settings.config["allowed"]["replace_metadata"] = "no"
-            for k in current_settings.config["downloaders"]:
-                current_settings.config["downloaders"][k] = str(-1)
-                current_settings.downloaders[k] = -1
-            current_settings.config["downloaders"]["panda_submit"] = str(1)
-            current_settings.config["downloaders"]["nhentai_submit"] = str(1)
-            current_settings.downloaders["panda_submit"] = 1
-            current_settings.downloaders["nhentai_submit"] = 1
+            from core.base.crawl_requests import WebCrawlRequest
 
             uuid_group = uuid.uuid4()
             urls_to_enqueue: list[str] = []
@@ -768,12 +757,18 @@ def url_submit(request: HttpRequest) -> HttpResponse:
                     submit_entry.save()
                 urls_to_enqueue.append(url_filtered)
 
-            current_settings.submit_group_uuid = str(uuid_group)
-
-            client.enqueue(
-                args=urls_to_enqueue,
-                task_type="web_crawler",
-                override_options=current_settings,
+            client.enqueue_web_crawler(
+                WebCrawlRequest(urls=urls_to_enqueue),
+                override_options={
+                    "back_up_downloaders": dict(crawler_settings.downloaders),
+                    "allow_downloaders_only": {
+                        "downloaders": ["panda_submit", "nhentai_submit"],
+                        "replace_existing": False,
+                        "retry_failed": False,
+                        "redownload": False,
+                    },
+                    "submit_group_uuid": str(uuid_group),
+                },
                 user=request.user,
                 reason=reason,
             )

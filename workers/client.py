@@ -91,6 +91,73 @@ def enqueue(
     return task
 
 
+def enqueue_web_crawler(
+    request: Any,
+    *,
+    override_options: Any = None,
+    user: Any = None,
+    reason: str | None = None,
+    event_action: str | None = None,
+    priority: int = 10,
+    deduplicate: bool = True,
+    extra_options: dict[str, Any] | None = None,
+    base_settings: Any = None,
+) -> TaskQueue:
+    """Enqueue a typed ``WebCrawlRequest`` onto the ``web_crawler`` queue.
+
+    Clean URL targets are stored in ``TaskQueue.args`` so existing link queries,
+    dashboards, and deduplication work without CLI flag tunneling; typed request
+    flags live in ``TaskQueue.options['crawl_request']``.
+    """
+    merged_extra: dict[str, Any] = dict(extra_options) if extra_options else {}
+    req_payload = request.to_payload()
+    if req_payload:
+        merged_extra["crawl_request"] = req_payload
+    return enqueue(
+        args=list(request.urls),
+        task_type="web_crawler",
+        override_options=override_options,
+        user=user,
+        reason=reason if reason is not None else request.reason,
+        event_action=event_action,
+        priority=priority,
+        deduplicate=deduplicate,
+        extra_options=merged_extra or None,
+        base_settings=base_settings,
+    )
+
+
+def enqueue_folder_crawler(
+    request: Any,
+    *,
+    override_options: Any = None,
+    user: Any = None,
+    reason: str | None = None,
+    event_action: str | None = None,
+    priority: int = 10,
+    deduplicate: bool = True,
+    extra_options: dict[str, Any] | None = None,
+    base_settings: Any = None,
+) -> TaskQueue:
+    """Enqueue a typed ``FolderCrawlRequest`` onto the ``folder_crawler`` queue."""
+    merged_extra: dict[str, Any] = dict(extra_options) if extra_options else {}
+    req_payload = request.to_payload()
+    if req_payload:
+        merged_extra["crawl_request"] = req_payload
+    return enqueue(
+        args=list(request.folders),
+        task_type="folder_crawler",
+        override_options=override_options,
+        user=user,
+        reason=reason if reason is not None else request.reason,
+        event_action=event_action,
+        priority=priority,
+        deduplicate=deduplicate,
+        extra_options=merged_extra or None,
+        base_settings=base_settings,
+    )
+
+
 def enqueue_gallery_update(
     links: Iterable[str],
     user: Any = None,
@@ -206,6 +273,7 @@ TASK_TYPE_ALIAS_GROUPS: list[set[str]] = [
     {"web_match_worker"},
     {"database_prune", "prune_database"},
     {"archive_file_check"},
+    {"archive_analysis"},
     {"auto_wanted_worker"},
     {"archive_batch_worker"},
     {"gallery_batch_worker"},
@@ -239,14 +307,6 @@ def get_pending_tasks(task_type: str | None = None):
     if task_type:
         qs = qs.filter(task_type__in=get_task_type_aliases(task_type))
     return qs.order_by("priority", "created_at", "id")
-
-
-def get_processing_task(task_type: str | None = None) -> TaskQueue | None:
-    """Return the currently processing task if any, optionally filtered by task_type."""
-    qs = TaskQueue.objects.filter(status=TaskQueue.Status.PROCESSING)
-    if task_type:
-        qs = qs.filter(task_type__in=get_task_type_aliases(task_type))
-    return qs.order_by("-started_at").first()
 
 
 def queue_size(task_type: str | None = None) -> int:

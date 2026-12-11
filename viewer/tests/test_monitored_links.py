@@ -318,8 +318,8 @@ class MonitoredLinkWorkerRunnerTests(TestCase):
              patch.object(monitor, "update_last_run"):
             monitor.job()
 
-        web_queue.enqueue_args_list.assert_called_once()
-        _, kwargs = web_queue.enqueue_args_list.call_args
+        web_queue.enqueue_request.assert_called_once()
+        _, kwargs = web_queue.enqueue_request.call_args
         self.assertEqual(kwargs.get("priority"), 3)
 
     @patch("core.workers.link_monitor.close_old_connections")
@@ -346,8 +346,8 @@ class MonitoredLinkWorkerRunnerTests(TestCase):
              patch.object(monitor, "update_last_run"):
             monitor.job()
 
-        web_queue.enqueue_args_list.assert_called_once()
-        _, kwargs = web_queue.enqueue_args_list.call_args
+        web_queue.enqueue_request.assert_called_once()
+        _, kwargs = web_queue.enqueue_request.call_args
         self.assertEqual(kwargs.get("priority"), 10)
 
 

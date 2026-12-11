@@ -113,13 +113,13 @@ See the full [Docker Setup Guide](docs/DOCKER.md) for single-container vs. multi
 
    If using Elasticsearch, enable it in `settings.yaml` (or via `ELASTICSEARCH_ENABLE=true` / `ELASTICSEARCH_URL`) and populate the indexes:
    ```bash
-   uv run python manage.py push-to-index -r -rg -rm
+   uv run python manage.py push_to_index -r -rg -rm
    ```
 
 4. **Run the web server and background worker**:
    ```bash
-   # Web server (Gunicorn on Linux, or CherryPy via --backend cherrypy):
-   uv run python server.py --backend gunicorn
+   # Web server (Gunicorn on Unix, Waitress on Windows):
+   uv run python server.py
 
    # Or Django's auto-reloading dev server:
    uv run python manage.py runserver 0.0.0.0:8090
@@ -128,9 +128,9 @@ See the full [Docker Setup Guide](docs/DOCKER.md) for single-container vs. multi
    uv run python manage.py run_workers
    ```
 
-5. **Standalone CLI crawlers**:
-   - Web crawler: `uv run python crawlerrun.py`
-   - Local folder crawler: `uv run python foldercrawlerrun.py`
+5. **CLI crawlers**:
+   - Web crawler: `uv run python manage.py web_crawler`
+   - Local folder crawler: `uv run python manage.py folder_crawler`
 
 ### Proxy Support
 
@@ -180,6 +180,7 @@ docker rm -f pg-panda-test
 - [Auto Wanted Sources](docs/AUTO_WANTED.md)
 - [Release Completeness](docs/RELEASE_SERIES.md)
 - [Archive Cold Storage](docs/COLD_STORAGE.md)
+- [Archive Quality & Bloat Analysis](docs/ARCHIVE_ANALYSIS.md)
 - [Backup and Restore](docs/BACKUP.md)
 - [Notifications (Pushover, webhooks, email)](docs/NOTIFICATIONS.md)
 - [Custom Themes & Visual Styling](docs/THEMING.md)

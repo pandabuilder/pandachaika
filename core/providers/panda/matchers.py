@@ -11,7 +11,7 @@ from core.base.utilities import (
     sha1_from_file_object,
 )
 from core.matching.types import MatchCandidate, MatchTarget, SearchResult
-from core.providers.panda.utilities import SearchHTMLParser
+from core.providers.panda.utilities import get_gallery_links_from_search_page
 from . import constants
 
 logger = logging.getLogger(__name__)
@@ -32,9 +32,7 @@ class PandaMatcher(Matcher):
             logger.info("Matcher {}: got no response from server".format(self))
             return SearchResult()
 
-        parser = SearchHTMLParser()
-        parser.feed(response.text)
-        return SearchResult(links=list(parser.galleries))
+        return SearchResult(links=get_gallery_links_from_search_page(response.text))
 
 
 class ImageMatcher(PandaMatcher):

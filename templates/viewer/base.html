@@ -94,7 +94,7 @@
                   Batch</a>
                 {% endif %}
                 {% if perms.viewer.crawler_adder %}
-                <a class="dropdown-item" href="{% url 'viewer:user-crawler' %}">Add URLs</a>
+                <a class="dropdown-item" href="{% url 'viewer:crawler' %}">Add URLs</a>
                 {% endif %}
                 {% if perms.viewer.download_history %}
                 <a class="dropdown-item" href="{% url 'viewer:downloads' %}">Download Monitor</a>
@@ -159,7 +159,6 @@
                 <li><a class="dropdown-item" href="{% url 'viewer:auto-updater' %}">Auto updater schedules</a></li>
                 <li><hr class="dropdown-divider"></li>
                 <li><h6 class="dropdown-header">Ingestion &amp; Crawlers</h6></li>
-                <li><a class="dropdown-item" href="{% url 'viewer:user-crawler' %}">Add URLs</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:crawler' %}">URL Crawler</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:folder-crawler' %}">Folder Crawler</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:upload-archive' %}">Upload archive</a></li>
@@ -181,7 +180,8 @@
                 <li><a class="dropdown-item" href="{% url 'viewer:gallery-match-groups-batch' %}">Gallery Match Groups Batch</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:archive-filesize-different' %}">Archives not matching gallery filesize</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:archive-file-check' %}">Archive file check (missing / corrupted)</a></li>
-                <li><a class="dropdown-item" href="{% url 'viewer:archives-not-matched' %}">Archives without gallery matches</a></li>
+                <li><a class="dropdown-item" href="{% url 'viewer:archive-analysis' %}">Archive quality / bloat analysis</a></li>
+                <li><a class="dropdown-item" href="{% url 'viewer:match-archives' %}">Archives without gallery matches</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:release-series' %}">Release completeness (magazines)</a></li>
                 <li><hr class="dropdown-divider"></li>
                 <li><h6 class="dropdown-header">Search &amp; Exploration</h6></li>

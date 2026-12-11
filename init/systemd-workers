@@ -7,10 +7,10 @@ After=local-fs.target network.target postgresql.service
 Type=simple
 User=%i
 WorkingDirectory=/home/panda/pandabackup/
-ExecStart=/home/panda/pandabackup/env/python /home/panda/pandabackup/manage.py run_workers -c /home/panda/pandabackup/
+ExecStart=/home/panda/pandabackup/.venv/bin/python /home/panda/pandabackup/manage.py run_workers -c /home/panda/pandabackup/
 Restart=always
 RestartSec=5s
-KillMode=process
+KillMode=mixed
 
 [Install]
 WantedBy=multi-user.target

@@ -73,9 +73,58 @@
     });
   }
 
+  // Keyboard shortcuts on the archive page, for the users who get its tools (staff and expand_archive):
+  // Shift+E expands or reduces the archive, Shift+V opens it in the viewer.
+  const SHORTCUTS = {
+    KeyE: function () {
+      // Only one of the two is rendered: the action that applies to the archive's current state.
+      const button = document.getElementById('btn-reduce-archive') || document.getElementById('btn-extract-archive');
+      if (!button) {
+        return false;
+      }
+      button.click();
+      return true;
+    },
+    KeyV: function () {
+      const link = document.getElementById('view-online');
+      if (!link) {
+        return false;
+      }
+      window.location.assign(link.href);
+      return true;
+    },
+  };
+
+  function isTypingTarget(target) {
+    if (!(target instanceof Element)) {
+      return false;
+    }
+    return target.isContentEditable || target.closest('input, textarea, select, [contenteditable]') !== null;
+  }
+
+  function initShortcuts() {
+    if (!document.getElementById('btn-reduce-archive') && !document.getElementById('btn-extract-archive')
+      && !document.getElementById('view-online')) {
+      return;
+    }
+    document.addEventListener('keydown', function (evt) {
+      if (evt.defaultPrevented || evt.repeat || !evt.shiftKey || evt.ctrlKey || evt.altKey || evt.metaKey) {
+        return;
+      }
+      if (isTypingTarget(evt.target) || document.querySelector('.modal.show')) {
+        return;
+      }
+      const handler = SHORTCUTS[evt.code];
+      if (handler && handler()) {
+        evt.preventDefault();
+      }
+    });
+  }
+
   function init() {
     initToggles();
     initPanel();
+    initShortcuts();
   }
 
   if (document.readyState === 'loading') {

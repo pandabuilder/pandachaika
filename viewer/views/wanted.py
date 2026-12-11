@@ -279,32 +279,36 @@ def wanted_gallery(request: HttpRequest, pk: int) -> HttpResponse:
                     )
                     return HttpResponseRedirect(referer)
 
-                current_settings = Settings(load_from_config=crawler_settings.config)
-                current_settings.silent_processing = True
-                current_settings.replace_metadata = True
-                current_settings.archive_origin = Archive.ORIGIN_WANTED_GALLERY
-                # The form always sends 'non-current-option' along with its checkbox, so an unchecked box means off.
-                # Callers that don't send the option get the configured default.
-                if "non-current-option" in request.POST:
-                    current_settings.non_current_links_as_deleted = "skip-non-current" in request.POST
-                else:
-                    current_settings.non_current_links_as_deleted = backlog_non_current_default(current_settings)
+                from core.base.crawl_requests import WebCrawlRequest
 
-                selected_sources = [x for x in current_settings.backlog_search.urls if x["name"] in urls_to_match]
+                if "non-current-option" in request.POST:
+                    non_current_as_deleted = "skip-non-current" in request.POST
+                else:
+                    non_current_as_deleted = backlog_non_current_default(crawler_settings)
+
+                selected_sources = [x for x in crawler_settings.backlog_search.urls if x["name"] in urls_to_match]
                 if not selected_sources:
                     messages.error(request, "None of the selected backlog sources are configured.", extra_tags="danger")
                     return HttpResponseRedirect(referer)
 
                 # Only this wanted gallery is checked against the results: a backlog search is for it alone.
-                arguments_to_crawler = [x["url"] + urllib.parse.quote_plus(url_query) for x in selected_sources]
-                arguments_to_crawler.extend(["-wanted", "--restrict-wanted-galleries", str(wanted_gallery_instance.pk)])
-                current_settings.archive_user = request.user
-                current_settings.event_action = "WANTED_GALLERY_MATCH"
+                query_urls = [x["url"] + urllib.parse.quote_plus(url_query) for x in selected_sources]
+                overrides: dict[str, object] = {
+                    "silent_processing": True,
+                    "replace_metadata": True,
+                    "archive_origin": Archive.ORIGIN_WANTED_GALLERY,
+                    "non_current_links_as_deleted": non_current_as_deleted,
+                    "archive_user": request.user,
+                    "event_action": "WANTED_GALLERY_MATCH",
+                }
 
-                client.enqueue(
-                    args=arguments_to_crawler,
-                    task_type="web_crawler",
-                    override_options=current_settings,
+                client.enqueue_web_crawler(
+                    WebCrawlRequest(
+                        urls=query_urls,
+                        wanted_only=True,
+                        restrict_wanted_gallery_ids=[wanted_gallery_instance.pk],
+                    ),
+                    override_options=overrides,
                     user=request.user,
                     event_action="WANTED_GALLERY_MATCH",
                 )

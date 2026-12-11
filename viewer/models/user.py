@@ -23,6 +23,47 @@ class UserArchivePrefs(models.Model):
     favorite_group = models.IntegerField("Favorite Group", default=1)
 
 
+class ArchiveBookmark(models.Model):
+    """A page, or a range of pages, of an archive that a user wants to come back to, with their own title and notes.
+
+    Pages are referenced by ``Image.position`` rather than by foreign key: Image rows are created once at ingest and
+    stay put while the archive has its file, and the reader API already addresses pages by position. Bookmarks are
+    private to their user; archives with bookmarks count as that user's favorites (``only_favorites``).
+    """
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(start_position__gte=1) & Q(end_position__gte=models.F("start_position")),
+                name="archive_bookmark_valid_range",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["user", "archive"], name="archive_bookmark_user_archive"),
+            models.Index(fields=["user", "-last_modified"], name="archive_bookmark_user_recent"),
+        ]
+
+    TITLE_MAX_LENGTH = 200
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="archive_bookmarks")
+    archive = models.ForeignKey("viewer.Archive", on_delete=models.CASCADE, related_name="bookmarks")
+    start_position = models.PositiveIntegerField()
+    # Equal to start_position for a single page.
+    end_position = models.PositiveIntegerField()
+    title = models.CharField(max_length=TITLE_MAX_LENGTH, blank=True, default="")
+    notes = models.TextField(blank=True, default="")
+    create_date = models.DateTimeField(auto_now_add=True)
+    last_modified = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        pages = (
+            str(self.start_position)
+            if self.start_position == self.end_position
+            else f"{self.start_position}-{self.end_position}"
+        )
+        return f"{self.title or 'Bookmark'} (archive {self.archive_id}, pages {pages})"
+
+
 
 class Profile(models.Model):
 
@@ -35,6 +76,8 @@ class Profile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE)
     bio = models.TextField(max_length=500, blank=True, default="")
     notify_new_private_archive = models.BooleanField(default=False, blank=True)
+    # Record what the user reads in the image viewer (only while reading_history.enable is set).
+    track_reading_history = models.BooleanField(default=False, blank=True)
 
 
 def in_10_years() -> datetime:

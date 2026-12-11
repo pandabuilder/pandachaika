@@ -117,34 +117,37 @@ def _is_add_as_deleted(data: dict[str, Any], args: dict[str, Any]) -> bool:
 def _add_links_as_deleted(
     request: HttpRequest, args: dict[str, Any], links: list[str], ignore_global_filters: bool, user: User
 ) -> HttpResponse:
+    from core.base.crawl_requests import WebCrawlRequest
+
     if not user.has_perm("viewer.add_deleted_gallery"):
         raise ApiError.forbidden("Adding galleries as deleted needs the viewer.add_deleted_gallery permission.")
     if args.get("downloader") or args.get("parentLink"):
         raise ApiError.bad_request("as_deleted can't be used with downloader or parentLink.")
 
-    current_settings = Settings(load_from_config=crawler_settings.config)
-    current_settings.set_add_as_deleted()
-    current_settings.archive_user = user
-    current_settings.archive_origin = Archive.ORIGIN_ADD_URL
-    current_settings.event_action = "ADD_DELETED_GALLERY"
-    extra_args = []
     reason = args.get("reason")
+    overrides: dict[str, Any] = {
+        "add_as_deleted": True,
+        "archive_user": user,
+        "archive_origin": Archive.ORIGIN_ADD_URL,
+        "event_action": "ADD_DELETED_GALLERY",
+    }
     if reason:
-        extra_args.extend(["-reason", reason])
-        current_settings.archive_reason = reason
+        overrides["archive_reason"] = reason
     if ignore_global_filters:
-        current_settings.ignore_global_filters = True
-        extra_args.append("--ignore-global-filters")
+        overrides["ignore_global_filters"] = True
 
-    existing_galleries = _find_existing_galleries_count(current_settings, links)
+    existing_galleries = _find_existing_galleries_count(crawler_settings, links)
     message = "Adding as deleted: " + (links[0] if len(links) == 1 else f"{len(links)} links")
     if existing_galleries:
         message += f" ({existing_galleries} already in the database, won't be changed)"
 
-    task = client.enqueue(
-        args=links + extra_args,
-        task_type="web_crawler",
-        override_options=current_settings,
+    task = client.enqueue_web_crawler(
+        WebCrawlRequest(
+            urls=links,
+            reason=reason or None,
+            ignore_global_filters=ignore_global_filters,
+        ),
+        override_options=overrides,
         user=user,
         reason=reason,
         event_action="ADD_DELETED_GALLERY",
@@ -153,6 +156,8 @@ def _add_links_as_deleted(
 
 
 def _operation_webcrawler(request: HttpRequest, data: dict[str, Any], args: Any, user: User) -> HttpResponse:
+    from core.base.crawl_requests import WebCrawlRequest
+
     if not isinstance(args, (dict, list, tuple)):
         raise ApiError.bad_request("Wrong format")
     if isinstance(args, (list, tuple)):
@@ -177,40 +182,47 @@ def _operation_webcrawler(request: HttpRequest, data: dict[str, Any], args: Any,
     task: TaskQueue | None = None
 
     if "downloader" in args:
-        current_settings = Settings(load_from_config=crawler_settings.config)
-        current_settings.allow_downloaders_only([args["downloader"]], True, True, True)
-        current_settings.archive_user = user
-        current_settings.archive_origin = Archive.ORIGIN_ADD_URL
-        extra_args = []
+        overrides: dict[str, Any] = {
+            "allow_downloaders_only": {
+                "downloaders": [args["downloader"]],
+                "replace_existing": True,
+                "retry_failed": True,
+                "redownload": True,
+            },
+            "archive_user": user,
+            "archive_origin": Archive.ORIGIN_ADD_URL,
+        }
         if ignore_global_filters:
-            current_settings.ignore_global_filters = True
-            extra_args.append("--ignore-global-filters")
+            overrides["ignore_global_filters"] = True
 
-        existing_archives = _find_existing_archives_count(current_settings, links)
-        task = client.enqueue(
-            args=links + extra_args,
-            task_type="web_crawler",
-            override_options=current_settings,
+        existing_archives = _find_existing_archives_count(crawler_settings, links)
+        task = client.enqueue_web_crawler(
+            WebCrawlRequest(urls=links, ignore_global_filters=ignore_global_filters),
+            override_options=overrides,
             user=user,
         )
         response["message"] = _crawling_message(links, existing_archives)
         response["result"] = str(len(links))
         return _with_task(request, response, task)
 
-    current_settings = Settings(load_from_config=crawler_settings.config)
-    current_settings.archive_user = user
-    current_settings.archive_origin = Archive.ORIGIN_ADD_URL
-    extra_args = []
     reason = args.get("reason")
+    overrides = {
+        "archive_user": user,
+        "archive_origin": Archive.ORIGIN_ADD_URL,
+    }
     if reason:
-        extra_args.extend(["-reason", reason])
-        current_settings.archive_reason = reason
+        overrides["archive_reason"] = reason
     if ignore_global_filters:
-        current_settings.ignore_global_filters = True
-        extra_args.append("--ignore-global-filters")
+        overrides["ignore_global_filters"] = True
+
+    crawl_request = WebCrawlRequest(
+        urls=links,
+        reason=reason or None,
+        ignore_global_filters=ignore_global_filters,
+    )
 
     if args.get("parentLink"):
-        parent_archive = _find_archive_for_link(current_settings, args["parentLink"])
+        parent_archive = _find_archive_for_link(crawler_settings, args["parentLink"])
         if parent_archive and parent_archive.gallery:
             parent_link = parent_archive.gallery.get_link()
             link_label = links[0] if len(links) == 1 else f"{len(links)} links"
@@ -225,13 +237,12 @@ def _operation_webcrawler(request: HttpRequest, data: dict[str, Any], args: Any,
                 response["message"] = f"Crawling: {link_label}, deleting parent: {parent_link}"
                 response["result"] = str(len(links))
 
-                current_settings.preserve_user_favorites = old_user_favorites
-                current_settings.preserve_extracted = bool(old_extracted)
+                overrides["preserve_user_favorites"] = old_user_favorites
+                overrides["preserve_extracted"] = bool(old_extracted)
 
-                task = client.enqueue(
-                    args=links + extra_args,
-                    task_type="web_crawler",
-                    override_options=current_settings,
+                task = client.enqueue_web_crawler(
+                    crawl_request,
+                    override_options=overrides,
                     extra_options={"replace_parent_archive_id": parent_archive.pk},
                     user=user,
                     reason=reason,
@@ -239,10 +250,9 @@ def _operation_webcrawler(request: HttpRequest, data: dict[str, Any], args: Any,
             elif args.get("action") == "queueFound":
                 response["message"] = f"Crawling: {link_label}, keeping parent: {parent_link}"
                 response["result"] = str(len(links))
-                task = client.enqueue(
-                    args=links + extra_args,
-                    task_type="web_crawler",
-                    override_options=current_settings,
+                task = client.enqueue_web_crawler(
+                    crawl_request,
+                    override_options=overrides,
                     user=user,
                     reason=reason,
                 )
@@ -251,14 +261,13 @@ def _operation_webcrawler(request: HttpRequest, data: dict[str, Any], args: Any,
                 response["action"] = "confirmDeletion"
             return _with_task(request, response, task)
 
-    existing_archives = _find_existing_archives_count(current_settings, links)
+    existing_archives = _find_existing_archives_count(crawler_settings, links)
     response["message"] = _crawling_message(links, existing_archives)
     response["result"] = str(len(links))
 
-    task = client.enqueue(
-        args=links + extra_args,
-        task_type="web_crawler",
-        override_options=current_settings,
+    task = client.enqueue_web_crawler(
+        crawl_request,
+        override_options=overrides,
         user=user,
         reason=reason,
     )

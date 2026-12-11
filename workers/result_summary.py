@@ -152,6 +152,22 @@ def _archive_file_check(result: dict[str, Any]) -> ResultSummary:
     return ResultSummary(text, PARTIAL if problems else OK)
 
 
+def _archive_analysis(result: dict[str, Any]) -> ResultSummary:
+    findings = _int(result.get("flagged")) + _int(result.get("errors"))
+    text = _counts(
+        result,
+        [
+            ("checked", "checked"),
+            ("ok", "ok"),
+            ("flagged", "flagged"),
+            ("skipped", "skipped"),
+            ("errors", "errors"),
+        ],
+        always="checked",
+    )
+    return ResultSummary(text, PARTIAL if findings else OK)
+
+
 def _batch(result: dict[str, Any]) -> ResultSummary:
     text = _counts(result, [("processed", "processed"), ("skipped", "skipped")], always="processed")
     operation = str(result.get("operation") or "").replace("_", " ")
@@ -332,6 +348,7 @@ FORMATTERS: dict[str, Callable[[dict[str, Any]], ResultSummary]] = {
     "database_prune": _database_prune,
     "auto_wanted_worker": _auto_wanted,
     "archive_file_check": _archive_file_check,
+    "archive_analysis": _archive_analysis,
     "archive_batch_worker": _batch,
     "gallery_batch_worker": _batch,
     "reconcile_downloads_worker": _reconcile_downloads,

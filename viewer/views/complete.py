@@ -2,757 +2,338 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-import typing
 from dal import autocomplete
 from django import http
-from django.db.models import Q, QuerySet, Max
-from django.http import HttpResponse
-from django.utils.html import format_html
 from django.conf import settings
-from django.views.generic import ListView
+from django.db import models
+from django.db.models import Max, Q, QuerySet
+from django.http import HttpRequest, HttpResponse
+from django.utils.html import format_html
+from django.views import View
 
-from viewer.models import Archive, Tag, Gallery, WantedGallery, ArchiveGroup, Provider, ArchiveManageEntry, Category, \
-    GalleryMatchGroup
-
-if typing.TYPE_CHECKING:
-    from django_stubs_ext import ValuesQuerySet
-
+from viewer.models import (
+    Archive,
+    ArchiveGroup,
+    ArchiveManageEntry,
+    Category,
+    Gallery,
+    GalleryMatchGroup,
+    Provider,
+    Tag,
+    WantedGallery,
+)
 
 crawler_settings = settings.CRAWLER_SETTINGS
 
 
-class ArchiveAutocomplete(ListView):
-    model = Archive
+def _ss_pattern(query: str) -> str:
+    """Build a SQL LIKE substring pattern matching whitespace-separated terms in order."""
+    return "%" + query.replace(" ", "%") + "%"
 
-    choice_html_format = """
-        <a class="block choice" data-value="%s" href="%s">%s</a>
-    """
-    empty_html_format = '<span class="block"><em>%s</em></span>'
-    autocomplete_html_format = "%s"
-    limit_choices = 10
 
-    def choice_html(self, choice: Archive) -> str:
-        return self.choice_html_format % (choice.title, choice.get_absolute_url(), choice.title)
+def _parse_tag_query(raw: str, *, allow_modifier: bool = True) -> tuple[str, str, str | None]:
+    """Parse a tag autocomplete query into ``(modifier, scope_or_term, name_or_none)``."""
+    tag_clean = raw.replace(" ", "_")
+    modifier = ""
+    if allow_modifier:
+        match = re.match(r"^([-^])", tag_clean)
+        if match:
+            modifier = match.group(1)
+            tag_clean = tag_clean.replace(modifier, "")
+    scope_name = tag_clean.split(":", maxsplit=1)
+    if len(scope_name) > 1:
+        return modifier, scope_name[0], scope_name[1]
+    return modifier, tag_clean, None
 
-    def render_to_response(self, context: dict[str, Any], **response_kwargs: Any) -> HttpResponse:
 
-        html = "".join([self.choice_html(c) for c in self.choices_for_request()])
+def _filter_tags(qs: QuerySet[Tag], scope_or_term: str, name: str | None) -> QuerySet[Tag]:
+    if name is not None:
+        return qs.filter(Q(name__contains=name), Q(scope__contains=scope_or_term))
+    return qs.filter(Q(name__contains=scope_or_term) | Q(scope__contains=scope_or_term))
 
-        if not html:
-            html = self.empty_html_format % "No matches found"
 
-        return HttpResponse(self.autocomplete_html_format % html)
+class _BaseJSONAutocomplete(View):
+    """Base JSON autocomplete returning Select2-compatible ``results`` payloads."""
 
-    def choices_for_request(self) -> Iterable[Archive]:
-        qs = Archive.objects.all().order_by("pk")
+    limit_choices: int = 10
 
-        q = self.request.GET.get("q", "")
-        q_formatted = "%" + q.replace(" ", "%") + "%"
-        if self.request.user.is_authenticated:
-            qs = qs.filter(Q(title__ss=q_formatted) | Q(title_jpn__ss=q_formatted))
-        else:
-            qs = (
-                qs.filter(public=True)
-                .order_by("-public_date")
-                .filter(Q(title__ss=q_formatted) | Q(title_jpn__ss=q_formatted))
+    def get_results(self, request: HttpRequest) -> list[dict[str, Any]]:
+        raise NotImplementedError
+
+    def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        return http.JsonResponse(
+            {
+                "results": self.get_results(request),
+                "pagination": {"more": False},
+            }
+        )
+
+
+class _ModelLinkAutocomplete(_BaseJSONAutocomplete):
+    """JSON autocomplete for model records whose suggestions navigate to a detail URL."""
+
+    def get_item_label(self, item: Any) -> str:
+        return item.title or ""
+
+    def get_item_url(self, item: Any) -> str:
+        return item.get_absolute_url()
+
+    def choices_for_request(self, request: HttpRequest) -> Iterable[Any]:
+        raise NotImplementedError
+
+    def get_results(self, request: HttpRequest) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
+        for item in self.choices_for_request(request):
+            label = self.get_item_label(item)
+            results.append(
+                {
+                    "id": label,
+                    "text": label,
+                    "selected_text": label,
+                    "url": self.get_item_url(item),
+                }
             )
+        return results
 
-        return qs[0 : self.limit_choices]
 
-
-class GalleryAutocomplete(ListView):
-
-    model = Gallery
-
-    choice_html_format = """
-        <a class="block choice" data-value="%s" href="%s">%s</a>
-    """
-    empty_html_format = '<span class="block"><em>%s</em></span>'
-    autocomplete_html_format = "%s"
-    limit_choices = 10
-
-    def choice_html(self, choice: Gallery) -> str:
-        return self.choice_html_format % (choice.title, choice.get_absolute_url(), choice.title)
-
-    def render_to_response(self, context: dict[str, Any], **response_kwargs: Any) -> HttpResponse:
-
-        html = "".join([self.choice_html(c) for c in self.choices_for_request()])
-
-        if not html:
-            html = self.empty_html_format % "No matches found"
-
-        return HttpResponse(self.autocomplete_html_format % html)
-
-    def choices_for_request(self) -> Iterable[Gallery]:
-        qs = Gallery.objects.eligible_for_use().order_by("pk")
-
-        q = self.request.GET.get("q", "")
-        q_formatted = "%" + q.replace(" ", "%") + "%"
-        m = re.search(r"(\d+)", q)
-        if m:
-            q_object = Q(title__ss=q_formatted) | Q(title_jpn__ss=q_formatted) | Q(gid__exact=m.group(1))
+class ArchiveAutocomplete(_ModelLinkAutocomplete):
+    def choices_for_request(self, request: HttpRequest) -> Iterable[Archive]:
+        q_formatted = _ss_pattern(request.GET.get("q", ""))
+        title_filter = Q(title__ss=q_formatted) | Q(title_jpn__ss=q_formatted)
+        if request.user.is_authenticated:
+            qs = Archive.objects.order_by("pk").filter(title_filter)
         else:
-            q_object = Q(title__ss=q_formatted) | Q(title_jpn__ss=q_formatted)
-        if self.request.user.is_authenticated:
-            qs = qs.filter(q_object)
-        else:
-            qs = qs.filter(public=True).filter(q_object)
+            qs = Archive.objects.filter(public=True).order_by("-public_date").filter(title_filter)
+        return qs[: self.limit_choices]
 
-        return qs[0 : self.limit_choices]
+
+class GalleryAutocomplete(_ModelLinkAutocomplete):
+    def get_base_queryset(self) -> QuerySet[Gallery]:
+        return Gallery.objects.eligible_for_use().order_by("pk")
+
+    def choices_for_request(self, request: HttpRequest) -> Iterable[Gallery]:
+        qs = self.get_base_queryset()
+        q = request.GET.get("q", "")
+        q_formatted = _ss_pattern(q)
+        q_object = Q(title__ss=q_formatted) | Q(title_jpn__ss=q_formatted)
+        match = re.search(r"(\d+)", q)
+        if match:
+            q_object |= Q(gid__exact=match.group(1))
+        if not request.user.is_authenticated:
+            qs = qs.filter(public=True)
+        return qs.filter(q_object)[: self.limit_choices]
 
 
 class GalleryAllAutocomplete(GalleryAutocomplete):
-
-    def choices_for_request(self) -> Iterable[Gallery]:
-        qs = Gallery.objects.all().order_by("pk")
-
-        q = self.request.GET.get("q", "")
-        q_formatted = "%" + q.replace(" ", "%") + "%"
-        m = re.search(r"(\d+)", q)
-        if m:
-            q_object = Q(title__ss=q_formatted) | Q(title_jpn__ss=q_formatted) | Q(gid__exact=m.group(1))
-        else:
-            q_object = Q(title__ss=q_formatted) | Q(title_jpn__ss=q_formatted)
-        if self.request.user.is_authenticated:
-            qs = qs.filter(q_object)
-        else:
-            qs = qs.filter(public=True).filter(q_object)
-
-        return qs[0 : self.limit_choices]
+    def get_base_queryset(self) -> QuerySet[Gallery]:
+        return Gallery.objects.all().order_by("pk")
 
 
-class WantedGalleryAutocomplete(ListView):
-
-    model = WantedGallery
-
-    choice_html_format = """
-        <a class="block choice" data-value="%s" href="%s">%s</a>
-    """
-    empty_html_format = '<span class="block"><em>%s</em></span>'
-    autocomplete_html_format = "%s"
-    limit_choices = 10
-
-    def choice_html(self, choice: WantedGallery) -> str:
-        return self.choice_html_format % (choice.title, choice.get_absolute_url(), choice.title)
-
-    def render_to_response(self, context: dict[str, Any], **response_kwargs: Any) -> HttpResponse:
-
-        html = "".join([self.choice_html(c) for c in self.choices_for_request()])
-
-        if not html:
-            html = self.empty_html_format % "No matches found"
-
-        return HttpResponse(self.autocomplete_html_format % html)
-
-    def choices_for_request(self) -> Iterable[WantedGallery]:
-        qs = WantedGallery.objects.all().order_by("pk")
-
-        q = self.request.GET.get("q", "")
-        q_formatted = "%" + q.replace(" ", "%") + "%"
+class WantedGalleryAutocomplete(_ModelLinkAutocomplete):
+    def choices_for_request(self, request: HttpRequest) -> Iterable[WantedGallery]:
+        if not request.user.is_authenticated:
+            return ()
+        q_formatted = _ss_pattern(request.GET.get("q", ""))
         q_object = (
             Q(title__ss=q_formatted)
             | Q(title_jpn__ss=q_formatted)
             | Q(search_title__ss=q_formatted)
             | Q(unwanted_title__ss=q_formatted)
         )
-        if self.request.user.is_authenticated:
-            qs = qs.filter(q_object)
-        else:
-            return []
-
-        return qs[0 : self.limit_choices]
+        return WantedGallery.objects.order_by("pk").filter(q_object)[: self.limit_choices]
 
 
 class WantedGalleryColAutocomplete(WantedGalleryAutocomplete):
-    def choice_html(self, choice: WantedGallery) -> str:
-        return self.choice_html_format % (choice.title, choice.get_col_absolute_url(), choice.title)
-
-
-class ArchiveGroupAutocomplete(ListView):
-    model = ArchiveGroup
-
-    choice_html_format = """
-        <a class="block choice" data-value="%s" href="%s">%s</a>
-    """
-    empty_html_format = '<span class="block"><em>%s</em></span>'
-    autocomplete_html_format = "%s"
-    limit_choices = 10
-
-    def choice_html(self, choice: ArchiveGroup) -> str:
-        return self.choice_html_format % (choice.title, choice.get_absolute_url(), choice.title)
-
-    def render_to_response(self, context: dict[str, Any], **response_kwargs: Any) -> HttpResponse:
-
-        html = "".join([self.choice_html(c) for c in self.choices_for_request()])
-
-        if not html:
-            html = self.empty_html_format % "No matches found"
-
-        return HttpResponse(self.autocomplete_html_format % html)
-
-    def choices_for_request(self) -> Iterable[ArchiveGroup]:
-        qs = ArchiveGroup.objects.all().order_by("position")
-
-        q = self.request.GET.get("q", "")
-        q_formatted = "%" + q.replace(" ", "%") + "%"
-        if self.request.user.is_authenticated:
-            qs = qs.filter(Q(title__ss=q_formatted))
-        else:
-            qs = qs.filter(public=True).filter(Q(title__ss=q_formatted))
-
-        return qs[0 : self.limit_choices]
-
-
-class GalleryMatchGroupAutocomplete(ListView):
-    model = GalleryMatchGroup
-
-    choice_html_format = """
-        <a class="block choice" data-value="%s" href="%s">%s</a>
-    """
-    empty_html_format = '<span class="block"><em>%s</em></span>'
-    autocomplete_html_format = "%s"
-    limit_choices = 10
-
-    def choice_html(self, choice: GalleryMatchGroup) -> str:
-        return self.choice_html_format % (choice.title, choice.get_absolute_url(), choice.title)
-
-    def render_to_response(self, context: dict[str, Any], **response_kwargs: Any) -> HttpResponse:
-
-        html = "".join([self.choice_html(c) for c in self.choices_for_request()])
-
-        if not html:
-            html = self.empty_html_format % "No matches found"
-
-        return HttpResponse(self.autocomplete_html_format % html)
-
-    def choices_for_request(self) -> Iterable[GalleryMatchGroup]:
-        if not self.request.user.is_authenticated:
-            return []
-        qs = GalleryMatchGroup.objects.all()
-
-        q = self.request.GET.get("q", "")
-        q_formatted = "%" + q.replace(" ", "%") + "%"
-        qs = qs.filter(Q(title__ss=q_formatted))
-
-        return qs[0 : self.limit_choices]
-
-
-class ArchiveManageEntryFieldAutocomplete(ListView):
-    model = ArchiveManageEntry
-
-    choice_html_format = """
-        <a class="block choice" data-value="%s">%s</a>
-    """
-    empty_html_format = '<span class="block"><em>%s</em></span>'
-    autocomplete_html_format = "%s"
-    limit_choices = 10
-
-    def render_to_response(self, context: dict[str, Any], **response_kwargs: Any) -> HttpResponse:
-
-        html = "".join([self.choice_html(c) for c in self.choices_for_request()])
-
-        if not html:
-            html = self.empty_html_format % "No matches found"
-
-        return HttpResponse(self.autocomplete_html_format % html)
-
-    def choice_html(self, choice: str | None) -> str:
-        return self.choice_html_format % (self.get_result_value(choice), self.get_result_label(choice))
-
-    @staticmethod
-    def get_result_value(result: str | None) -> str:
-        if result:
-            return result
-        else:
-            return ""
-
-    @staticmethod
-    def get_result_label(result: str | None) -> str:
-        if result:
-            return result
-        else:
-            return ""
-
-    def choices_for_request(self) -> "Iterable[str | None]":
-        raise NotImplementedError
-
-
-class ArchiveManageEntryMarkReasonAutocomplete(ArchiveManageEntryFieldAutocomplete):
-    def choices_for_request(self) -> "Iterable[str | None]":
-
-        q = self.request.GET.get("q", "")
-
-        if self.request.user.is_authenticated:
-            mark_reasons = (
-                ArchiveManageEntry.objects.filter(status=ArchiveManageEntry.StatusChoices.NORMAL, mark_reason__contains=q)
-                .order_by("mark_reason")
-                .values_list("mark_reason", flat=True)
-                .distinct()
-            )
-            return mark_reasons[0 : self.limit_choices]
-        return []
-
-
-class ArchiveFieldAutocomplete(ListView):
-
-    model = Archive
-
-    choice_html_format = """
-        <a class="block choice" data-value="%s">%s</a>
-    """
-    empty_html_format = '<span class="block"><em>%s</em></span>'
-    autocomplete_html_format = "%s"
-    limit_choices = 10
-
-    def render_to_response(self, context: dict[str, Any], **response_kwargs: Any) -> HttpResponse:
-
-        html = "".join([self.choice_html(c) for c in self.choices_for_request()])
-
-        if not html:
-            html = self.empty_html_format % "No matches found"
-
-        return HttpResponse(self.autocomplete_html_format % html)
-
-    def choice_html(self, choice: str | None) -> str:
-        return self.choice_html_format % (self.get_result_value(choice), self.get_result_label(choice))
-
-    @staticmethod
-    def get_result_value(result: str | None) -> str:
-        if result:
-            return result
-        else:
-            return ""
-
-    @staticmethod
-    def get_result_label(result: str | None) -> str:
-        if result:
-            return result
-        else:
-            return ""
-
-    def choices_for_request(self) -> "ValuesQuerySet[Archive, str | None]":
-        raise NotImplementedError
-
-
-class GalleryFieldAutocomplete(ListView):
-
-    model = Gallery
-
-    choice_html_format = """
-        <a class="block choice" data-value="%s">%s</a>
-    """
-    empty_html_format = '<span class="block"><em>%s</em></span>'
-    autocomplete_html_format = "%s"
-    limit_choices = 10
-
-    def render_to_response(self, context: dict[str, Any], **response_kwargs: Any) -> HttpResponse:
-
-        html = "".join([self.choice_html(c) for c in self.choices_for_request()])
-
-        if not html:
-            html = self.empty_html_format % "No matches found"
-
-        return HttpResponse(self.autocomplete_html_format % html)
-
-    def choice_html(self, choice: str | None) -> str:
-        return self.choice_html_format % (self.get_result_value(choice), self.get_result_label(choice))
-
-    @staticmethod
-    def get_result_value(result: str | None) -> str:
-        if result:
-            return result
-        else:
-            return ""
-
-    @staticmethod
-    def get_result_label(result: str | None) -> str:
-        if result:
-            return result
-        else:
-            return ""
-
-    def choices_for_request(self) -> "ValuesQuerySet[Gallery, str | None]":
-        raise NotImplementedError
-
-
-class _FieldAutocompleteProtocol(typing.Protocol):
-    @staticmethod
-    def get_result_value(result: str | None) -> str: ...
-
-    @staticmethod
-    def get_result_label(result: str | None) -> str: ...
-
-    def choices_for_request(self) -> Iterable[str | None]: ...
-
-    def get_results(self, context: dict[str, Any]) -> list[dict[str, str]]: ...
-
-
-class GalleryFieldJSONAutocompleteMixin:
-
-    limit_choices = 10
-
-    def get_results(self: _FieldAutocompleteProtocol, context: dict[str, Any]) -> list[dict[str, str]]:
-        """Return data for the 'results' key of the response."""
+    def get_item_url(self, item: WantedGallery) -> str:
+        return item.get_col_absolute_url()
+
+
+class ArchiveGroupAutocomplete(_ModelLinkAutocomplete):
+    def choices_for_request(self, request: HttpRequest) -> Iterable[ArchiveGroup]:
+        qs = ArchiveGroup.objects.order_by("position")
+        if not request.user.is_authenticated:
+            qs = qs.filter(public=True)
+        q_formatted = _ss_pattern(request.GET.get("q", ""))
+        return qs.filter(title__ss=q_formatted)[: self.limit_choices]
+
+
+class GalleryMatchGroupAutocomplete(_ModelLinkAutocomplete):
+    def choices_for_request(self, request: HttpRequest) -> Iterable[GalleryMatchGroup]:
+        if not request.user.is_authenticated:
+            return ()
+        q_formatted = _ss_pattern(request.GET.get("q", ""))
+        return GalleryMatchGroup.objects.filter(title__ss=q_formatted)[: self.limit_choices]
+
+
+class _DistinctFieldAutocomplete(_BaseJSONAutocomplete):
+    """JSON autocomplete returning distinct non-empty values of a single model field."""
+
+    model: type[models.Model]
+    field_name: str
+    lookup: str = "icontains"
+    public_only_for_anon: bool = True
+    require_auth: bool = False
+    extra_filters: dict[str, Any] = {}
+
+    def has_permission(self, request: HttpRequest) -> bool:
+        return not self.require_auth or request.user.is_authenticated
+
+    def choices_for_request(self, request: HttpRequest) -> Iterable[str | None]:
+        if not self.has_permission(request):
+            return ()
+        q = request.GET.get("q", "")
+        filters: dict[str, Any] = {f"{self.field_name}__{self.lookup}": q, **self.extra_filters}
+        if self.public_only_for_anon and not request.user.is_authenticated:
+            filters["public"] = True
+        qs = (
+            self.model._default_manager.filter(**filters)
+            .exclude(**{f"{self.field_name}__isnull": True})
+            .exclude(**{self.field_name: ""})
+            .order_by(self.field_name)
+            .values_list(self.field_name, flat=True)
+            .distinct()
+        )
+        return qs[: self.limit_choices]
+
+    def get_results(self, request: HttpRequest) -> list[dict[str, str]]:
         return [
             {
-                'id': self.get_result_value(result),
-                'text': self.get_result_label(result),
-                'selected_text': self.get_result_label(result),
-            } for result in self.choices_for_request()
+                "id": value,
+                "text": value,
+                "selected_text": value,
+            }
+            for value in self.choices_for_request(request)
+            if value
         ]
 
-    def render_to_response(self: _FieldAutocompleteProtocol, context: dict[str, Any], **response_kwargs: Any) -> HttpResponse:
-        """Return a JSON response in Select2 format."""
 
-        return http.JsonResponse(
-            {
-                'results': self.get_results(context),
-                'pagination': {
-                    'more': False
-                }
-            })
+# Archive field autocompletes
+class SourceAutocomplete(_DistinctFieldAutocomplete):
+    model = Archive
+    field_name = "source_type"
+    lookup = "contains"
 
 
-class SourceAutocomplete(ArchiveFieldAutocomplete):
-
-    def choices_for_request(self) -> "ValuesQuerySet[Archive, str | None]":
-
-        q = self.request.GET.get("q", "")
-
-        if self.request.user.is_authenticated:
-            sources = (
-                Archive.objects.filter(source_type__contains=q)
-                .order_by("source_type")
-                .values_list("source_type", flat=True)
-                .distinct()
-            )
-        else:
-            sources = (
-                Archive.objects.filter(source_type__contains=q, public=True)
-                .order_by("source_type")
-                .values_list("source_type", flat=True)
-                .distinct()
-            )
-
-        return sources[0 : self.limit_choices]
+class ProviderAutocomplete(_DistinctFieldAutocomplete):
+    model = Archive
+    field_name = "gallery__provider"
 
 
-class ProviderAutocomplete(ArchiveFieldAutocomplete):
-
-    def choices_for_request(self) -> "ValuesQuerySet[Archive, str | None]":
-
-        q = self.request.GET.get("q", "")
-
-        if self.request.user.is_authenticated:
-            sources = (
-                Archive.objects.filter(gallery__provider__icontains=q)
-                .order_by("gallery__provider")
-                .values_list("gallery__provider", flat=True)
-                .distinct()
-            )
-        else:
-            sources = (
-                Archive.objects.filter(gallery__provider__icontains=q, public=True)
-                .order_by("gallery__provider")
-                .values_list("gallery__provider", flat=True)
-                .distinct()
-            )
-
-        return sources[0 : self.limit_choices]
+class ReasonAutocomplete(_DistinctFieldAutocomplete):
+    model = Archive
+    field_name = "reason"
+    lookup = "contains"
 
 
-class ReasonAutocomplete(ArchiveFieldAutocomplete):
-
-    def choices_for_request(self) -> "ValuesQuerySet[Archive, str | None]":
-
-        q = self.request.GET.get("q", "")
-
-        if self.request.user.is_authenticated:
-            sources = (
-                Archive.objects.filter(reason__contains=q)
-                .order_by("reason")
-                .values_list("reason", flat=True)
-                .distinct()
-            )
-        else:
-            sources = (
-                Archive.objects.filter(reason__contains=q, public=True)
-                .order_by("reason")
-                .values_list("reason", flat=True)
-                .distinct()
-            )
-
-        return sources[0 : self.limit_choices]
+class UploaderAutocomplete(_DistinctFieldAutocomplete):
+    model = Archive
+    field_name = "gallery__uploader"
 
 
-class UploaderAutocomplete(ArchiveFieldAutocomplete):
-
-    def choices_for_request(self) -> "ValuesQuerySet[Archive, str | None]":
-
-        q = self.request.GET.get("q", "")
-
-        if self.request.user.is_authenticated:
-            sources = (
-                Archive.objects.filter(gallery__uploader__icontains=q)
-                .order_by("gallery__uploader")
-                .values_list("gallery__uploader", flat=True)
-                .distinct()
-            )
-        else:
-            sources = (
-                Archive.objects.filter(gallery__uploader__icontains=q, public=True)
-                .order_by("gallery__uploader")
-                .values_list("gallery__uploader", flat=True)
-                .distinct()
-            )
-
-        return sources[0 : self.limit_choices]
+class CategoryAutocomplete(_DistinctFieldAutocomplete):
+    model = Archive
+    field_name = "gallery__category"
 
 
-class CategoryAutocomplete(ArchiveFieldAutocomplete):
+class ArchiveManageEntryMarkReasonAutocomplete(_DistinctFieldAutocomplete):
+    model = ArchiveManageEntry
+    field_name = "mark_reason"
+    lookup = "contains"
+    public_only_for_anon = False
+    require_auth = True
+    extra_filters = {"status": ArchiveManageEntry.StatusChoices.NORMAL}
 
-    def choices_for_request(self) -> "ValuesQuerySet[Archive, str | None]":
-
-        q = self.request.GET.get("q", "")
-
-        if self.request.user.is_authenticated:
-            sources = (
-                Archive.objects.filter(gallery__category__icontains=q)
-                .order_by("gallery__category")
-                .values_list("gallery__category", flat=True)
-                .distinct()
-            )
-        else:
-            sources = (
-                Archive.objects.filter(gallery__category__icontains=q, public=True)
-                .order_by("gallery__category")
-                .values_list("gallery__category", flat=True)
-                .distinct()
-            )
-
-        return sources[0 : self.limit_choices]
-
-
-# Gallery-based autocompletes
-class GalleryProviderAutocomplete(GalleryFieldAutocomplete):
-
-    def choices_for_request(self) -> "ValuesQuerySet[Gallery, str | None]":
-
-        q = self.request.GET.get("q", "")
-
-        if self.request.user.is_authenticated:
-            providers = (
-                Gallery.objects.filter(provider__icontains=q)
-                .order_by("provider")
-                .distinct()
-                .values_list("provider", flat=True)
-            )
-        else:
-            providers = (
-                Gallery.objects.filter(provider__icontains=q, public=True)
-                .order_by("provider")
-                .distinct()
-                .values_list("provider", flat=True)
-            )
-
-        return providers[0 : self.limit_choices]
-
-
-class GalleryCategoryAutocomplete(GalleryFieldAutocomplete):
-
-    def choices_for_request(self) -> "ValuesQuerySet[Gallery, str | None]":
-
-        q = self.request.GET.get("q", "")
-
-        if self.request.user.is_authenticated:
-            categories = (
-                Gallery.objects.filter(category__icontains=q)
-                .order_by("category")
-                .distinct()
-                .values_list("category", flat=True)
-            )
-        else:
-            categories = (
-                Gallery.objects.filter(category__icontains=q, public=True)
-                .order_by("category")
-                .distinct()
-                .values_list("category", flat=True)
-            )
-
-        return categories[0 : self.limit_choices]
-
-
-class GalleryUploaderAutocomplete(GalleryFieldAutocomplete):
-
-    def choices_for_request(self) -> "ValuesQuerySet[Gallery, str | None]":
-
-        q = self.request.GET.get("q", "")
-
-        if self.request.user.is_authenticated:
-            uploaders = (
-                Gallery.objects.filter(uploader__icontains=q)
-                .order_by("uploader")
-                .distinct()
-                .values_list("uploader", flat=True)
-            )
-        else:
-            uploaders = (
-                Gallery.objects.filter(uploader__icontains=q, public=True)
-                .order_by("uploader")
-                .distinct()
-                .values_list("uploader", flat=True)
-            )
-
-        return uploaders[0 : self.limit_choices]
-
-
-class GalleryReasonAutocomplete(GalleryFieldAutocomplete):
-
-    def choices_for_request(self) -> "ValuesQuerySet[Gallery, str | None]":
-
-        q = self.request.GET.get("q", "")
-
-        if self.request.user.is_authenticated:
-            reasons = (
-                Gallery.objects.filter(reason__icontains=q)
-                .order_by("reason")
-                .distinct()
-                .values_list("reason", flat=True)
-            )
-        else:
-            reasons = (
-                Gallery.objects.filter(reason__icontains=q, public=True)
-                .order_by("reason")
-                .distinct()
-                .values_list("reason", flat=True)
-            )
-
-        return reasons[0 : self.limit_choices]
-
-
-class GalleryDlTypeAutocomplete(GalleryFieldAutocomplete):
-
-    def choices_for_request(self) -> "ValuesQuerySet[Gallery, str | None]":
-
-        if not self.request.user.is_authenticated:
-            return Gallery.objects.none().values_list("dl_type", flat=True)
-
-        q = self.request.GET.get("q", "")
-
-        dl_types = (
-            Gallery.objects.filter(dl_type__icontains=q)
-            .exclude(dl_type="")
-            .order_by("dl_type")
-            .distinct()
-            .values_list("dl_type", flat=True)
+    def has_permission(self, request: HttpRequest) -> bool:
+        user = request.user
+        return bool(
+            user.is_authenticated
+            and (user.is_staff or user.has_perm("viewer.view_marks") or user.has_perm("viewer.mark_archive"))
         )
 
-        return dl_types[0 : self.limit_choices]
+
+class ArchiveManageEntryMarkReasonJSONAutocomplete(ArchiveManageEntryMarkReasonAutocomplete):
+    def has_permission(self, request: HttpRequest) -> bool:
+        # Picker / Archive Manager mark filters require staff or viewer.view_marks.
+        user = request.user
+        return bool(user.is_authenticated and (user.is_staff or user.has_perm("viewer.view_marks")))
 
 
-class GalleryCategoryJSONAutocomplete(GalleryFieldJSONAutocompleteMixin, GalleryCategoryAutocomplete):
-    pass
+# Gallery field autocompletes
+class GalleryProviderAutocomplete(_DistinctFieldAutocomplete):
+    model = Gallery
+    field_name = "provider"
 
 
-class GalleryProviderJSONAutocomplete(GalleryFieldJSONAutocompleteMixin, GalleryProviderAutocomplete):
-    pass
-
-class TagAutocomplete(ListView):
-
-    model = Tag
-
-    choice_html_format = """
-        <a class="block choice" data-value="%s">%s</a>
-    """
-    empty_html_format = '<span class="block"><em>%s</em></span>'
-    autocomplete_html_format = "%s"
-    limit_choices = 10
-
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self.modifier = ""
-
-    def render_to_response(self, context: dict[str, Any], **response_kwargs: Any) -> HttpResponse:
-
-        html = "".join([self.choice_html(c) for c in self.choices_for_request()])
-
-        if not html:
-            html = self.empty_html_format % "No matches found"
-
-        return HttpResponse(self.autocomplete_html_format % html)
-
-    def choice_html(self, choice: Tag) -> str:
-        return self.choice_html_format % (self.get_result_value(choice), self.get_result_label(choice))
-
-    def get_result_value(self, result: Tag) -> str:
-        return self.modifier + str(result)
-
-    def get_result_label(self, result: Tag) -> str:
-        return self.modifier + str(result)
-
-    def choices_for_request(self) -> Iterable[Tag]:
-
-        tag_clean = self.request.GET.get("q", "").replace(" ", "_")
-        m = re.match(r"^([-^])", tag_clean)
-        if m:
-            self.modifier = m.group(1)
-            tag_clean = tag_clean.replace(self.modifier, "")
-        else:
-            self.modifier = ""
-        scope_name = tag_clean.split(":", maxsplit=1)
-
-        if len(scope_name) > 1:
-            results = Tag.objects.filter(Q(name__contains=scope_name[1]), Q(scope__contains=scope_name[0]))
-        else:
-            results = Tag.objects.filter(Q(name__contains=tag_clean) | Q(scope__contains=tag_clean))
-
-        return results.order_by("pk")[0 : self.limit_choices]
+class GalleryCategoryAutocomplete(_DistinctFieldAutocomplete):
+    model = Gallery
+    field_name = "category"
 
 
-class TagAutocompleteJson(ListView):
-
-    model = Tag
-
-    limit_choices = 10
-
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self.modifier = ""
-
-    def render_to_response(self, context: dict[str, Any], **response_kwargs: Any) -> HttpResponse:
-
-        tag_list = [self.choice_json(c) for c in self.choices_for_request()]
-
-        return http.JsonResponse({"results": tag_list})
-
-    def choice_json(self, choice: Tag) -> dict:
-        return {
-            "id": choice.pk,
-            "modifier": self.modifier,
-            # 'source': str(choice.source),
-            "scope": str(choice.scope),
-            "name": str(choice.name),
-        }
-
-    def choices_for_request(self) -> Iterable[Tag]:
-
-        tag_clean = self.request.GET.get("q", "").replace(" ", "_")
-        m = re.match(r"^([-^])", tag_clean)
-        if m:
-            self.modifier = m.group(1)
-            tag_clean = tag_clean.replace(self.modifier, "")
-        else:
-            self.modifier = ""
-        scope_name = tag_clean.split(":", maxsplit=1)
-
-        if len(scope_name) > 1:
-            results = Tag.objects.filter(Q(name__contains=scope_name[1]), Q(scope__contains=scope_name[0]))
-        else:
-            results = Tag.objects.filter(Q(name__contains=tag_clean) | Q(scope__contains=tag_clean))
-
-        return results.order_by("pk")[0 : self.limit_choices]
+class GalleryUploaderAutocomplete(_DistinctFieldAutocomplete):
+    model = Gallery
+    field_name = "uploader"
 
 
+class GalleryReasonAutocomplete(_DistinctFieldAutocomplete):
+    model = Gallery
+    field_name = "reason"
+
+
+class GalleryDlTypeAutocomplete(_DistinctFieldAutocomplete):
+    model = Gallery
+    field_name = "dl_type"
+    public_only_for_anon = False
+    require_auth = True
+
+
+# Backwards-compatible aliases (all distinct field autocompletes now return Select2 JSON)
+SourceJSONAutocomplete = SourceAutocomplete
+ReasonJSONAutocomplete = ReasonAutocomplete
+ProviderJSONAutocomplete = ProviderAutocomplete
+CategoryJSONAutocomplete = CategoryAutocomplete
+GalleryCategoryJSONAutocomplete = GalleryCategoryAutocomplete
+GalleryProviderJSONAutocomplete = GalleryProviderAutocomplete
+
+
+# Tag autocompletes
+class TagAutocomplete(_BaseJSONAutocomplete):
+    def get_results(self, request: HttpRequest) -> list[dict[str, str]]:
+        modifier, scope_or_term, name = _parse_tag_query(request.GET.get("q", ""))
+        tags = _filter_tags(Tag.objects.all(), scope_or_term, name).order_by("pk")[: self.limit_choices]
+        return [
+            {
+                "id": f"{modifier}{tag}",
+                "text": f"{modifier}{tag}",
+                "selected_text": f"{modifier}{tag}",
+            }
+            for tag in tags
+        ]
+
+
+class TagAutocompleteJson(View):
+    """Structured tag autocomplete used by the image viewer and React pickers."""
+
+    limit_choices: int = 10
+
+    def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        modifier, scope_or_term, name = _parse_tag_query(request.GET.get("q", ""))
+        tags = _filter_tags(Tag.objects.all(), scope_or_term, name).order_by("pk")[: self.limit_choices]
+        return http.JsonResponse(
+            {
+                "results": [
+                    {
+                        "id": tag.pk,
+                        "modifier": modifier,
+                        "scope": str(tag.scope),
+                        "name": str(tag.name),
+                    }
+                    for tag in tags
+                ]
+            }
+        )
+
+
+# django-autocomplete-light (dal_alight) select widget views
 class TagPkAutocomplete(autocomplete.AlightQuerySetView):
     model = Tag
 
@@ -778,55 +359,27 @@ class NonCustomTagAutocomplete(autocomplete.AlightQuerySetView):
     def get_result_label(self, result: Tag) -> str:
         return self.modifier + str(result)
 
-    def get_queryset(self) -> QuerySet:
-
-        tag_clean = self.request.GET.get("q", "").replace(" ", "_")
-        m = re.match(r"^([-^])", tag_clean)
-        if m:
-            self.modifier = m.group(1)
-            tag_clean = tag_clean.replace(self.modifier, "")
-        else:
-            self.modifier = ""
-        scope_name = tag_clean.split(":", maxsplit=1)
-
-        if len(scope_name) > 1:
-            results = Tag.objects.exclude(source="user").filter(
-                Q(name__contains=scope_name[1]), Q(scope__contains=scope_name[0])
-            )
-        else:
-            results = Tag.objects.exclude(source="user").filter(
-                Q(name__contains=tag_clean) | Q(scope__contains=tag_clean)
-            )
-
-        return results.order_by("pk")
+    def get_queryset(self) -> QuerySet[Tag]:
+        self.modifier, scope_or_term, name = _parse_tag_query(self.request.GET.get("q", ""))
+        return _filter_tags(Tag.objects.exclude(source="user"), scope_or_term, name).order_by("pk")
 
 
 class CustomTagAutocomplete(autocomplete.AlightQuerySetView):
     model = Tag
 
-    def create_object(self, text):
-        t = text.replace(" ", "_")
-        scope_name = t.split(":", maxsplit=1)
-        if len(scope_name) > 1:
-            name = scope_name[1]
-            scope = scope_name[0]
+    def create_object(self, text: str) -> Tag:
+        _, scope_or_term, name = _parse_tag_query(text, allow_modifier=False)
+        if name is not None:
+            scope = scope_or_term
+            tag_name = name
         else:
-            name = t
             scope = ""
-        return Tag.objects.get_or_create(name=name, scope=scope, defaults={"source": "user"})[0]
+            tag_name = scope_or_term
+        return Tag.objects.get_or_create(name=tag_name, scope=scope, defaults={"source": "user"})[0]
 
-    def get_queryset(self) -> QuerySet:
-
-        tag_clean = self.request.GET.get("q", "").replace(" ", "_")
-
-        scope_name = tag_clean.split(":", maxsplit=1)
-
-        if len(scope_name) > 1:
-            results = Tag.objects.filter(Q(name__contains=scope_name[1]), Q(scope__contains=scope_name[0]))
-        else:
-            results = Tag.objects.filter(Q(name__contains=tag_clean) | Q(scope__contains=tag_clean))
-
-        return results.order_by("source")
+    def get_queryset(self) -> QuerySet[Tag]:
+        _, scope_or_term, name = _parse_tag_query(self.request.GET.get("q", ""), allow_modifier=False)
+        return _filter_tags(Tag.objects.all(), scope_or_term, name).order_by("source")
 
 
 class GallerySelectAutocomplete(autocomplete.AlightQuerySetView):
@@ -836,24 +389,18 @@ class GallerySelectAutocomplete(autocomplete.AlightQuerySetView):
     def get_result_label(self, result: Gallery) -> str:
         return "({}) ({}) {}".format(result.pk, result.title, result.provider)
 
-    def get_queryset(self) -> QuerySet:
+    def get_queryset(self) -> QuerySet[Gallery]:
         qs = Gallery.objects.eligible_for_use().order_by("pk")
-
         q = self.q
-        q_formatted = "%" + q.replace(" ", "%") + "%"
-
         gallery_id_provider = crawler_settings.provider_context.match_first_gallery_url(q, crawler_settings)
-
         if gallery_id_provider:
             q_object = Q(gid=gallery_id_provider[0], provider=gallery_id_provider[1])
         else:
+            q_formatted = _ss_pattern(q)
             q_object = Q(title__ss=q_formatted) | Q(title_jpn__ss=q_formatted)
-        if self.request.user.is_authenticated:
-            qs = qs.filter(q_object)
-        else:
-            qs = qs.filter(public=True).filter(q_object)
-
-        return qs[0 : self.limit_choices]
+        if not self.request.user.is_authenticated:
+            qs = qs.filter(public=True)
+        return qs.filter(q_object)[: self.limit_choices]
 
 
 class ArchiveSelectSimpleAutocomplete(autocomplete.AlightQuerySetView):
@@ -863,75 +410,47 @@ class ArchiveSelectSimpleAutocomplete(autocomplete.AlightQuerySetView):
     def get_result_label(self, result: Archive) -> str:
         return "({}) ({}) {}".format(result.pk, result.title, result.source_type)
 
-    def get_queryset(self) -> QuerySet:
+    def get_queryset(self) -> QuerySet[Archive]:
         qs = Archive.objects.all().order_by("pk")
-
-        q = self.q
-        q_formatted = "%" + q.replace(" ", "%") + "%"
-
+        q_formatted = _ss_pattern(self.q)
         q_object = Q(title__ss=q_formatted) | Q(title_jpn__ss=q_formatted)
-
-        if self.request.user.is_authenticated:
-            qs = qs.filter(q_object)
-        else:
-            qs = qs.filter(public=True).filter(q_object)
-
-        return qs[0 : self.limit_choices]
+        if not self.request.user.is_authenticated:
+            qs = qs.filter(public=True)
+        return qs.filter(q_object)[: self.limit_choices]
 
 
-class ArchiveSelectAutocomplete(autocomplete.AlightQuerySetView):
-    model = Archive
-    limit_choices = 10
-
+class ArchiveSelectAutocomplete(ArchiveSelectSimpleAutocomplete):
     def get_result_label(self, result: Archive) -> str:
+        if result.thumbnail:
+            return format_html(
+                '<div class="archive-complete-container"><div class="archive-complete-title">{}</div><img src="{}"></div>',
+                result.title,
+                result.thumbnail.url,
+            )
         return format_html(
-            '<div class="archive-complete-container"><div class="archive-complete-title">{}</div><img src="{}"></div>',
+            '<div class="archive-complete-container"><div class="archive-complete-title">{}</div></div>',
             result.title,
-            result.thumbnail.url,
         )
-
-    def get_queryset(self) -> QuerySet:
-        qs = Archive.objects.all().order_by("pk")
-
-        q = self.q
-        q_formatted = "%" + q.replace(" ", "%") + "%"
-
-        q_object = Q(title__ss=q_formatted) | Q(title_jpn__ss=q_formatted)
-
-        if self.request.user.is_authenticated:
-            qs = qs.filter(q_object)
-        else:
-            qs = qs.filter(public=True).filter(q_object)
-
-        return qs[0 : self.limit_choices]
 
 
 class ArchiveGroupSelectAutocomplete(autocomplete.AlightQuerySetView):
     model = ArchiveGroup
     limit_choices = 100
 
-    def create_object(self, text):
+    def create_object(self, text: str) -> ArchiveGroup:
         archive_group_position = ArchiveGroup.objects.all().aggregate(Max("position", default=1))["position__max"]
-        return ArchiveGroup.objects.get_or_create(
-            title=text, defaults={"position": archive_group_position + 1}
-        )[0]
+        return ArchiveGroup.objects.get_or_create(title=text, defaults={"position": archive_group_position + 1})[0]
 
     def get_result_label(self, result: ArchiveGroup) -> str:
         return "({}) ({})".format(result.pk, result.title)
 
-    def get_queryset(self) -> QuerySet:
+    def get_queryset(self) -> QuerySet[ArchiveGroup]:
         qs = ArchiveGroup.objects.all().order_by("position")
         if self.request.GET.get("include_dynamic") != "1":
             qs = qs.filter(group_type=ArchiveGroup.GroupType.STATIC)
-
-        q = self.q
-        q_formatted = "%" + q.replace(" ", "%") + "%"
-        if self.request.user.is_authenticated:
-            qs = qs.filter(Q(title__ss=q_formatted))
-        else:
-            qs = qs.filter(public=True).filter(Q(title__ss=q_formatted))
-
-        return qs[0 : self.limit_choices]
+        if not self.request.user.is_authenticated:
+            qs = qs.filter(public=True)
+        return qs.filter(title__ss=_ss_pattern(self.q))[: self.limit_choices]
 
 
 class WantedGallerySelectAutocomplete(autocomplete.AlightQuerySetView):
@@ -942,63 +461,23 @@ class WantedGallerySelectAutocomplete(autocomplete.AlightQuerySetView):
         label = result.title or result.title_jpn or ""
         return "({}) ({})".format(result.pk, label)
 
-    def get_queryset(self) -> QuerySet:
+    def get_queryset(self) -> QuerySet[WantedGallery]:
         qs = WantedGallery.objects.all().order_by("pk")
-
         q = (self.q or "").strip()
         if q:
-            q_formatted = "%" + q.replace(" ", "%") + "%"
+            q_formatted = _ss_pattern(q)
             q_object = (
                 Q(title__ss=q_formatted)
                 | Q(title_jpn__ss=q_formatted)
                 | Q(search_title__ss=q_formatted)
                 | Q(unwanted_title__ss=q_formatted)
             )
-            m = re.search(r"(\d+)", q)
-            if m:
-                q_object |= Q(pk=int(m.group(1)))
-
-            if self.request.user.is_authenticated:
-                qs = qs.filter(q_object)
-            else:
-                qs = qs.filter(public=True).filter(q_object)
-        else:
+            match = re.search(r"(\d+)", q)
+            if match:
+                q_object |= Q(pk=int(match.group(1)))
             if not self.request.user.is_authenticated:
                 qs = qs.filter(public=True)
-
-        return qs[0 : self.limit_choices]
-
-
-
-class ArchiveFieldJSONAutocompleteMixin(GalleryFieldJSONAutocompleteMixin):
-    """JSON (Select2 format) version of the archive field autocompletes, for the admin widgets. Drops empty values."""
-
-    def get_results(self: _FieldAutocompleteProtocol, context: dict[str, Any]) -> list[dict[str, str]]:
-        return [result for result in GalleryFieldJSONAutocompleteMixin.get_results(self, context) if result["id"]]
-
-
-class SourceJSONAutocomplete(ArchiveFieldJSONAutocompleteMixin, SourceAutocomplete):
-    pass
-
-
-class ReasonJSONAutocomplete(ArchiveFieldJSONAutocompleteMixin, ReasonAutocomplete):
-    pass
-
-
-class ProviderJSONAutocomplete(ArchiveFieldJSONAutocompleteMixin, ProviderAutocomplete):
-    pass
-
-
-class CategoryJSONAutocomplete(ArchiveFieldJSONAutocompleteMixin, CategoryAutocomplete):
-    pass
-
-
-class ArchiveManageEntryMarkReasonJSONAutocomplete(
-    ArchiveFieldJSONAutocompleteMixin, ArchiveManageEntryMarkReasonAutocomplete
-):
-    def choices_for_request(self) -> "Iterable[str | None]":
-        # Marks are only shown to staff and users that can view them.
-        user = self.request.user
-        if not (user.is_staff or user.has_perm("viewer.view_marks")):
-            return []
-        return super().choices_for_request()
+            qs = qs.filter(q_object)
+        elif not self.request.user.is_authenticated:
+            qs = qs.filter(public=True)
+        return qs[: self.limit_choices]

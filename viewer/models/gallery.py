@@ -921,20 +921,21 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             self, force_redownload=force_redownload, force_provider=force_provider
         )
 
-    def create_or_update_thumbnail_hash(self, algorithm: str):
-
-        if self.thumbnail:
+    def create_or_update_thumbnail_hash(self, algorithm: str) -> str | None:
+        if self.thumbnail and os.path.isfile(self.thumbnail.path):
             gallery_type = ContentType.objects.get_for_model(Gallery)
 
             hash_result = CompareObjectsService.hash_thumbnail(self.thumbnail.path, algorithm)
             if hash_result:
-                hash_object, _ = ItemProperties.objects.update_or_create(
+                ItemProperties.objects.update_or_create(
                     content_type=gallery_type,
                     object_id=self.pk,
                     tag="hash-compare",
                     name=algorithm,
                     defaults={"value": hash_result},
                 )
+                return hash_result
+        return None
 
     def delete(self, *args: typing.Any, **kwargs: typing.Any) -> tuple[int, dict[str, int]]:
         delete_file_and_empty_dirs(self.thumbnail)

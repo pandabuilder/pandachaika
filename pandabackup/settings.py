@@ -43,7 +43,7 @@ DEBUG = crawler_settings.django_debug_mode
 # ALLOWED_HOSTS = ["*"]
 ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "*").split(",")
 
-DEFAULT_AUTO_FIELD = "django.db.models.AutoField"
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 if crawler_settings.urls.behind_proxy:
     USE_X_FORWARDED_HOST = True
@@ -279,6 +279,12 @@ _NO_STATEMENT_TIMEOUT_COMMANDS = frozenset(
         "dbshell",
         "prune_db",
         "createcachetable",
+        "web_crawler",
+        "folder_crawler",
+        "push_to_index",
+        "push-to-index",
+        "archive_processing",
+        "image_hashing",
     }
 )
 

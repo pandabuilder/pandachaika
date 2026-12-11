@@ -9,6 +9,7 @@ from django.template.defaultfilters import filesizeformat
 from django.urls import reverse
 from django.utils import timezone
 
+from viewer.services.archive_marks import ArchiveMarkService
 from viewer.notifications.events import (
     FILE_CHECK_ISSUES,
     PROVIDER_BANNED,
@@ -80,7 +81,8 @@ def archive_data(archive: "Archive", crawler_settings: "Settings") -> dict[str, 
         "marks": [
             {
                 "reason": mark.mark_reason,
-                "comment": mark.mark_comment,
+                # References as "label <url>".
+                "comment": ArchiveMarkService.plain(mark.mark_comment, lambda url: absolute_url(crawler_settings, url)),
                 "extra": mark.mark_extra,
                 "priority": mark.mark_priority,
                 "origin": mark.get_origin_display(),

@@ -1,5 +1,6 @@
 /**
  * Vanilla JS Autocomplete for text inputs (replacement for legacy jquery.autocomplete-light).
+ * Consumes Select2-compatible JSON responses and renders choices via safe DOM APIs.
  * Supports comma-separated terms (e.g. tags) and single queries (e.g. titles).
  */
 (function () {
@@ -47,6 +48,32 @@
     box.style.minWidth = Math.max(rect.width, 160) + 'px';
   }
 
+  function isSafeRelativeUrl(url) {
+    return typeof url === 'string' && url.length > 0 && url.charAt(0) === '/' && url.charAt(1) !== '/';
+  }
+
+  function buildChoiceElement(item) {
+    var value = item && item.id != null ? String(item.id) : '';
+    var label = item && item.text != null ? String(item.text) : value;
+    var el = document.createElement('a');
+    el.className = 'block choice';
+    el.setAttribute('data-value', value);
+    if (item && isSafeRelativeUrl(item.url)) {
+      el.setAttribute('href', item.url);
+    }
+    el.textContent = label;
+    return el;
+  }
+
+  function buildEmptyElement() {
+    var span = document.createElement('span');
+    span.className = 'block';
+    var em = document.createElement('em');
+    em.textContent = 'No matches found';
+    span.appendChild(em);
+    return span;
+  }
+
   function initJalInput(input) {
     if (input.dataset.jalInitialized) return;
     input.dataset.jalInitialized = 'true';
@@ -71,13 +98,13 @@
     box.style.zIndex = '10000';
     document.body.appendChild(box);
 
-    var currentXhr = null;
+    var currentController = null;
     var debounceTimer = null;
     var isMouseDownOnBox = false;
 
     function hideBox() {
       box.style.display = 'none';
-      box.innerHTML = '';
+      box.replaceChildren();
       input.classList.remove('xhr-pending');
     }
 
@@ -96,7 +123,7 @@
 
       // If it's a direct link with an href (like archive/gallery link in search), follow it
       var href = choice.getAttribute('href') || (choice.querySelector('a') && choice.querySelector('a').getAttribute('href'));
-      if (href) {
+      if (isSafeRelativeUrl(href)) {
         hideBox();
         window.location.href = href;
         return;
@@ -131,46 +158,57 @@
       input.focus();
     }
 
+    function renderResults(results) {
+      var fragment = document.createDocumentFragment();
+      if (!Array.isArray(results) || results.length === 0) {
+        fragment.appendChild(buildEmptyElement());
+      } else {
+        results.forEach(function (item) {
+          var ch = buildChoiceElement(item);
+          ch.addEventListener('mouseenter', function () {
+            hilight(ch);
+          });
+          fragment.appendChild(ch);
+        });
+      }
+
+      box.replaceChildren(fragment);
+      positionBox(input, box);
+      box.style.display = 'block';
+    }
+
     function fetchResults(query) {
-      if (currentXhr) {
-        currentXhr.abort();
+      if (currentController) {
+        currentController.abort();
       }
 
       var requestUrl = url + (url.indexOf('?') !== -1 ? '&' : '?') + 'q=' + encodeURIComponent(query);
       input.classList.add('xhr-pending');
 
-      var xhr = new XMLHttpRequest();
-      currentXhr = xhr;
+      var controller = new AbortController();
+      currentController = controller;
 
-      xhr.open('GET', requestUrl);
-      xhr.onload = function () {
-        input.classList.remove('xhr-pending');
-        if (xhr.status >= 200 && xhr.status < 300) {
-          var html = xhr.responseText.trim();
-          if (!html) {
-            hideBox();
-            return;
+      fetch(requestUrl, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      })
+        .then(function (response) {
+          if (!response.ok) {
+            throw new Error('HTTP ' + response.status);
           }
-          box.innerHTML = html;
-          positionBox(input, box);
-          box.style.display = 'block';
-
-          // Bind choice hover
-          var choices = box.querySelectorAll(choiceSelector);
-          choices.forEach(function (ch) {
-            ch.addEventListener('mouseenter', function () {
-              hilight(ch);
-            });
-          });
-        } else {
-          hideBox();
-        }
-      };
-      xhr.onerror = function () {
-        input.classList.remove('xhr-pending');
-        hideBox();
-      };
-      xhr.send();
+          return response.json();
+        })
+        .then(function (payload) {
+          if (currentController !== controller) return;
+          input.classList.remove('xhr-pending');
+          renderResults(payload && payload.results ? payload.results : []);
+        })
+        .catch(function (err) {
+          if (err && err.name === 'AbortError') return;
+          if (currentController === controller) {
+            hideBox();
+          }
+        });
     }
 
     function onInput() {

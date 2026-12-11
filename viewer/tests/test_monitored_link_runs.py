@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import urllib.parse
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
@@ -353,6 +354,19 @@ class ChaikaRunRecordingTests(TestCase):
         self.assertEqual(
             set(rows.values_list("source_id", "url")), {(f"panda:{gid}", gallery_url(gid)) for gid in range(1001, 1005)}
         )
+
+    def test_every_page_is_asked_without_aggregations(self):
+        # The crawler only reads the hits and the paginator: counting the facets took the server ~1.6s per page.
+        _, request = self.crawl(es_page(1004, 1003, num_pages=2), es_page(1002, 1001, num_pages=2))
+        queries = [urllib.parse.parse_qs(urllib.parse.urlparse(c.args[0]).query) for c in request.call_args_list]
+        self.assertEqual([(q["no_agg"], q["page"], q["q"]) for q in queries], [(["1"], ["1"], ["test"]), (["1"], ["2"], ["test"])])
+
+    def test_without_aggregations_keeps_the_query(self):
+        from core.providers.chaika.parsers import without_aggregations
+
+        url = "https://panda.chaika.moe/meta/es-gallery-json/?sort=posted_date&order=desc&q="
+        self.assertEqual(without_aggregations(url), url + "&no_agg=1")
+        self.assertEqual(without_aggregations(url + "&no_agg"), url + "&no_agg")
 
     def test_stop_on_seen_ends_the_crawl(self):
         self.link.stop_on_seen_link = MonitoredLink.StopOnSeenChoices.ON

@@ -1,15 +1,19 @@
 # Re-export all collaborator views for full backward compatibility
-from viewer.views.manager import wanted_galleries
+from viewer.views.admin import (
+    crawler as user_crawler,
+    crawler_action_api as user_crawler_action_api,
+    crawler_status_api as user_crawler_status_api,
+)
+from viewer.views.archive import archive_update
+from viewer.views.manager import archives_not_matched_with_gallery, wanted_galleries
 from viewer.views.wanted import wanted_gallery
 from viewer.services.archive_selection import filter_by_extra_files, filter_by_marks
 from viewer.views.collaborators.archive_manager import (
     archive_manager,
-    archives_not_matched_with_gallery,
     archives_similar_by_fields,
     manage_archives,
 )
 from viewer.views.collaborators.batch_operations import (
-    archive_update,
     gallery_match_groups_possibles,
     gallery_update,
     manage_galleries,
@@ -20,9 +24,6 @@ from viewer.views.collaborators.upload import (
     submit_queue,
     upload_archive,
     upload_gallery,
-    user_crawler,
-    user_crawler_action_api,
-    user_crawler_status_api,
 )
 from viewer.views.collaborators.history import (
     activity_event_log,

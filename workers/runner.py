@@ -26,7 +26,7 @@ from workers.models import TaskQueue, WorkerProcess, SchedulerState
 from workers.serialization import deserialize_settings_options
 
 if TYPE_CHECKING:
-    from viewer.models import ArchiveFileCheck
+    from viewer.models import ArchiveAnalysisRun, ArchiveFileCheck
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +55,22 @@ def file_check_result(check: "ArchiveFileCheck") -> dict[str, Any]:
         "crc32_mismatch": check.crc32_mismatch_count,
         "errors": check.error_count,
         "no_crc32": check.no_crc32_count,
+    }
+
+
+def archive_analysis_result(run: "ArchiveAnalysisRun") -> dict[str, Any]:
+    """TaskQueue.result of an archive_analysis task: the run's counters."""
+    return {
+        "run_id": run.pk,
+        "tool_key": run.tool_key,
+        "status": run.status,
+        "total": run.total,
+        "checked": run.checked,
+        "ok": run.ok_count,
+        "flagged": run.flagged_count,
+        "errors": run.error_count,
+        "skipped": run.skipped_count,
+        "estimated_savings_bytes": run.total_estimated_savings_bytes,
     }
 
 
@@ -832,7 +848,14 @@ class WorkerRunner:
                     )
                 current_settings.crawl_batch_collector = batch_collector
                 crawler = WebCrawler(current_settings)
-                crawler.start_crawling(job.args)
+                crawl_req_data = opts.get("crawl_request")
+                if isinstance(crawl_req_data, dict):
+                    from core.base.crawl_requests import WebCrawlRequest
+
+                    web_request = WebCrawlRequest.from_payload(crawl_req_data, urls=job.args)
+                    crawler.start_crawling(web_request)
+                else:
+                    crawler.start_crawling(job.args)
                 from workers.crawl_batch import crawl_task_result
 
                 job_result = crawl_task_result(job.args, batch_collector)
@@ -844,8 +867,17 @@ class WorkerRunner:
                 job_result = dataclasses.asdict(GalleryMetadataUpdater(current_settings).update(job.args))
             elif job.task_type in ("folder_crawler", "foldercrawler"):
                 from core.local.foldercrawler import FolderCrawler
+
                 folder_crawler = FolderCrawler(current_settings)
-                job_result = folder_crawler.start_crawling(job.args)
+                opts = job.options if isinstance(job.options, dict) else {}
+                crawl_req_data = opts.get("crawl_request")
+                if isinstance(crawl_req_data, dict):
+                    from core.base.crawl_requests import FolderCrawlRequest
+
+                    folder_request = FolderCrawlRequest.from_payload(crawl_req_data, folders=job.args)
+                    job_result = folder_crawler.start_crawling(folder_request)
+                else:
+                    job_result = folder_crawler.start_crawling(job.args)
             elif job.task_type in ("fileinfo_worker", "recalc_all_file_info", "calculate_missing_info", "recalc_info"):
                 from core.workers.archive_work import ArchiveWorker
                 from viewer.models import Archive
@@ -1160,6 +1192,19 @@ class WorkerRunner:
                     is_cancelled=current_settings.is_cancelled,
                 )
                 job_result = file_check_result(check)
+            elif job.task_type in ("archive_analysis",):
+                from viewer.services.archive_analysis import run_analysis
+                options = job.options if isinstance(job.options, dict) else {}
+                run_id = options.get("run_id") or (job.args[0] if job.args else None)
+                if not run_id:
+                    raise ValueError("archive_analysis task has no run id")
+                analysis_run = run_analysis(
+                    int(run_id),
+                    activity_cb=current_settings.activity_callback,
+                    is_cancelled=current_settings.is_cancelled,
+                    settings_override=current_settings,
+                )
+                job_result = archive_analysis_result(analysis_run)
             elif job.task_type in ("archive_batch_worker",):
                 from workers.batch_tasks import run_archive_batch_task
 

@@ -9,18 +9,16 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import permission_required
 from django.core.paginator import Paginator, InvalidPage, EmptyPage
-from django.db.models import Exists, OuterRef, Prefetch, Count, Case, When, QuerySet, Q
+from django.db.models import Prefetch, Count, Case, When, QuerySet, Q
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
 
-from core.base.utilities import thread_exists_in_db, clamp
-from core.matching.engine import available_offline_methods
 from viewer.utils.functions import (
     archive_manage_json_prefetches,
     archive_manage_results_to_json,
 )
-from viewer.utils.general import PAGE_SIZE_OPTIONS, page_size, safe_redirect_back
+from viewer.utils.general import safe_redirect_back
 from workers import client
 from viewer.forms import (
     ArchiveSearchForm,
@@ -32,8 +30,6 @@ from viewer.forms import (
 from viewer.models import (
     Archive,
     Gallery,
-    ArchiveMatches,
-    Tag,
     ArchiveGroup,
     ArchiveTag,
     ArchiveManageEntry,
@@ -761,197 +757,6 @@ def archive_manager(request: HttpRequest) -> HttpResponse:
         return response
 
     return render(request, "viewer/collaborators/archive_manager.html")
-
-
-@permission_required("viewer.match_archive")
-def archives_not_matched_with_gallery(request: HttpRequest) -> HttpResponse:
-    p = request.POST
-    get = request.GET
-
-    title = get.get("title", "")
-    tags = get.get("tags", "")
-
-    try:
-        page = int(get.get("page", "1"))
-    except ValueError:
-        page = 1
-
-    limit = page_size(get, default=100)
-    inline_thumbnails = bool(get.get("inline-thumbnails", ""))
-
-    if "clear" in get:
-        form = ArchiveSearchForm()
-    else:
-        form = ArchiveSearchForm(initial={"title": title, "tags": tags})
-
-    if p:
-        pks = []
-        for k, v in p.items():
-            if k.startswith("sel-") and isinstance(v, str):
-                # k, pk = k.split('-')
-                # results[pk][k] = v
-                pks.append(v)
-
-        if not pks:
-            messages.warning(request, "No archives were selected.")
-            return HttpResponseRedirect(request.get_full_path())
-
-        preserved = Case(*[When(pk=pk, then=pos) for pos, pk in enumerate(pks)])
-
-        archives = Archive.objects.filter(id__in=pks).order_by(preserved)
-        if "create_possible_matches" in p:
-            if thread_exists_in_db("match_unmatched_worker"):
-                messages.error(request, "The local matching worker is already running, wait for it to finish.", extra_tags="danger")
-                return HttpResponseRedirect(request.get_full_path())
-            provider = p.get("match_provider", "") or p["create_possible_matches"]
-            method = p.get("matcher_type", "all")
-            auto_link = "auto_link" in p
-            try:
-                cutoff = clamp(float(p.get("cutoff", "0.4")), 0.0, 1.0)
-            except ValueError:
-                cutoff = 0.4
-            try:
-                max_matches = int(p.get("max-matches", "10"))
-            except ValueError:
-                max_matches = 10
-
-            logger.info(
-                "User {}: Looking for possible matches in gallery database "
-                "for non-matched archives (cutoff: {}, max matches: {}) "
-                'using provider filter "{}" and method filter: {}'.format(
-                    request.user.username, cutoff, max_matches, provider, method
-                )
-            )
-            client.enqueue_matching_task(
-                task_type="match_unmatched_worker",
-                args=archives,
-                matching_kwargs={
-                    "cutoff": cutoff,
-                    "max_matches": max_matches,
-                    "filters": (provider,),
-                    "match_local": True,
-                    "match_web": False,
-                    "methods": () if method == "all" else (method,),
-                    "auto_link": auto_link,
-                },
-                user=request.user,
-            )
-            messages.success(
-                request,
-                "Looking for possible matches in gallery database "
-                "for non-matched archives (cutoff: {}, max matches: {}) "
-                'using provider filter "{}" and method filter: {}'.format(cutoff, max_matches, provider, method),
-            )
-        elif "clear_possible_matches" in p:
-            ArchiveMatches.objects.filter(archive__in=archives).delete()
-            logger.info("User {}: Clearing possible matches for archives".format(request.user.username))
-            messages.success(request, "Clearing possible matches.")
-        elif "auto_select_first_match" in p:
-            archive_pks = list(archives.values_list("pk", flat=True))
-            if archive_pks:
-                client.enqueue(
-                    args=archive_pks,
-                    task_type="archive_batch_worker",
-                    override_options={"operation": "auto_select_first_match"},
-                    user=request.user,
-                    event_action="MATCH_ARCHIVE",
-                )
-                logger.info(
-                    "User %s: Queued auto-selecting first match for %d archive(s).",
-                    request.user.username,
-                    len(archive_pks),
-                )
-                messages.success(
-                    request,
-                    "Queued matching {} archive(s) with their first possible match.".format(len(archive_pks)),
-                )
-
-        # Post/redirect/get: reloading the page must not repeat the action.
-        return HttpResponseRedirect(request.get_full_path())
-
-    params: dict[str, str] = {
-        "sort": "create_date",
-        "asc_desc": "desc",
-    }
-
-    for k, v in get.items():
-        if isinstance(v, str):
-            params[k] = v
-
-    for k in archive_filter_keys:
-        if k not in params:
-            params[k] = ""
-
-    results = filter_archives_simple(params, authenticated=request.user.is_authenticated)
-
-    if "show-matched" not in get:
-        results = results.filter(gallery__isnull=True)
-
-    results = results.prefetch_related( # type:ignore[misc]
-        Prefetch(
-            "archivematches_set",
-            queryset=ArchiveMatches.objects.select_related("gallery", "archive")
-            .annotate(gallery_archive_count=Count("gallery__archive"))
-            .prefetch_related(
-                Prefetch("gallery__tags", queryset=Tag.objects.filter(scope__exact="artist"), to_attr="artist_tags"),
-                Prefetch(
-                    "gallery__tags", queryset=Tag.objects.filter(scope__exact="magazine"), to_attr="magazine_tags"
-                ),
-            ),
-            to_attr="possible_galleries",
-        ),
-        "possible_galleries__gallery",
-    )
-
-    if "with-possible-matches" in get:
-        results = results.filter(Exists(ArchiveMatches.objects.filter(archive_id=OuterRef("pk"))))
-
-    paginator = Paginator(results, limit)
-    try:
-        results_page = paginator.page(page)
-    except (InvalidPage, EmptyPage):
-        results_page = paginator.page(paginator.num_pages)
-
-    # Group each archive's possible matches by gallery, best candidate first.
-    results_page.object_list = list(results_page.object_list)
-    for archive in results_page.object_list:
-        groups: dict[int, dict[str, Any]] = {}
-        for match in getattr(archive, "possible_galleries", []):
-            group = groups.setdefault(
-                match.gallery_id,
-                {"gallery": match.gallery, "matches": [], "best": 0.0, "archive_count": match.gallery_archive_count},
-            )
-            group["matches"].append(match)
-            group["best"] = max(group["best"], match.match_accuracy or 0.0)
-        candidates = sorted(groups.values(), key=lambda g: g["best"], reverse=True)
-        setattr(archive, "candidates", candidates)
-        setattr(archive, "best_accuracy", candidates[0]["best"] if candidates else None)
-
-    available_providers = Gallery.objects.order_by("provider").values_list("provider", flat=True).distinct()
-
-    matcher_types = ["all", *available_offline_methods()]
-
-    unmatched = Archive.objects.filter(gallery__isnull=True)
-    stats = {
-        "unmatched": unmatched.count(),
-        "with_possible": unmatched.filter(
-            Exists(ArchiveMatches.objects.filter(archive_id=OuterRef("pk")))
-        ).count(),
-        "matcher_running": thread_exists_in_db("match_unmatched_worker"),
-    }
-    stats["without_possible"] = stats["unmatched"] - stats["with_possible"]
-
-    d = {
-        "results": results_page,
-        "providers": available_providers,
-        "matcher_types": matcher_types,
-        "form": form,
-        "inline_thumbnails": inline_thumbnails,
-        "stats": stats,
-        "limit": limit,
-        "per_page_options": PAGE_SIZE_OPTIONS,
-    }
-    return render(request, "viewer/collaborators/unmatched_archives.html", d)
 
 
 @permission_required("viewer.manage_archive")

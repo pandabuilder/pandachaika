@@ -11,7 +11,7 @@ import logging
 import traceback
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 
 from django.db import close_old_connections
 from django.db.models import QuerySet, F
@@ -83,8 +83,6 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
         # Set when the last crawl stopped because the provider is banning requests for longer than a task waits.
         # Crawls run in their own thread, so the web crawler raises it again for the worker to delay the task.
         self.provider_ban: ProviderBannedError | None = None
-        self.archive_callback: Callable[["Archive | None", str | None, str], None] | None = None
-        self.gallery_callback: Callable[["Gallery | None", str | None, str], None] | None = None
 
     def web_request(
         self, url: str, request_dict: dict[str, typing.Any], post: bool = False
@@ -117,9 +115,7 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
                 except Exception:
                     logger.critical(traceback.format_exc())
 
-        if self.archive_callback:
-            self.archive_callback(archive, crawled_url, result)
-        elif getattr(self.settings, "archive_user", None):
+        if getattr(self.settings, "archive_user", None):
             try:
                 from viewer.utils.actions import event_log
                 action = getattr(self.settings, "event_action", None) or (
@@ -154,9 +150,7 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
             except Exception:
                 logger.critical(traceback.format_exc())
 
-        if self.gallery_callback:
-            self.gallery_callback(gallery, crawled_url, result)
-        elif getattr(self.settings, "archive_user", None):
+        if getattr(self.settings, "archive_user", None):
             try:
                 from viewer.utils.actions import event_log
                 action = getattr(self.settings, "event_action", None) or (
@@ -722,9 +716,6 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
 
             if banned_result:
                 banned_count += 1
-                if self.gallery_callback:
-                    self.gallery_callback(None, internal_gallery_data.link, "banned_data")
-
                 if not self.settings.silent_processing:
                     logger.info(
                         "Skipping gallery link %s, discarded reasons: %s",
@@ -1188,6 +1179,8 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
                         and self.settings.workers.web_queue
                         and self.downloaders[0][0].type != "submit"
                     ):
+                        from core.base.crawl_requests import WebCrawlRequest
+
                         if gallery.gallery_contains_gids:
                             existing_gids = Gallery.objects.filter(
                                 gid__in=gallery.gallery_contains_gids, provider=gallery.provider
@@ -1198,15 +1191,16 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
                                 for x in gallery.gallery_contains_gids
                                 if x not in existing_gids
                             ]
-                            gallery_urls.append("--stop-nested")
-
-                            logger.info(
-                                "Gallery: {} contains galleries: {}, adding to queue".format(
-                                    downloader[0].gallery_db_entry.get_absolute_url(), gallery_urls
+                            if gallery_urls:
+                                logger.info(
+                                    "Gallery: {} contains galleries: {}, adding to queue".format(
+                                        downloader[0].gallery_db_entry.get_absolute_url(), gallery_urls
+                                    )
                                 )
-                            )
-
-                            self.settings.workers.web_queue.enqueue_args_list(gallery_urls, override_options=self.settings)
+                                self.settings.workers.web_queue.enqueue_request(
+                                    WebCrawlRequest(urls=gallery_urls, stop_nested=True),
+                                    override_options=self.settings,
+                                )
 
                         if gallery.magazine_chapters_gids:
                             existing_gids = Gallery.objects.filter(
@@ -1220,16 +1214,15 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
                             ]
 
                             if gallery_urls:
-
-                                gallery_urls.append("--stop-nested")
-
                                 logger.info(
                                     "Gallery: {} is a magazine and contains galleries: {}, adding to queue".format(
                                         downloader[0].gallery_db_entry.get_absolute_url(), gallery_urls
                                     )
                                 )
-
-                                self.settings.workers.web_queue.enqueue_args_list(gallery_urls, override_options=self.settings)
+                                self.settings.workers.web_queue.enqueue_request(
+                                    WebCrawlRequest(urls=gallery_urls, stop_nested=True),
+                                    override_options=self.settings,
+                                )
 
                         if gallery.magazine_gid and not Gallery.objects.filter(
                             gid=gallery.magazine_gid, provider=gallery.provider
@@ -1242,7 +1235,10 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
                                     downloader[0].gallery_db_entry.get_absolute_url(), gallery_url
                                 )
                             )
-                            self.settings.workers.web_queue.enqueue_args_list([gallery_url, "--stop-nested"], override_options=self.settings)
+                            self.settings.workers.web_queue.enqueue_request(
+                                WebCrawlRequest(urls=[gallery_url], stop_nested=True),
+                                override_options=self.settings,
+                            )
 
                         if gallery.gallery_container_gid and not Gallery.objects.filter(
                             gid=gallery.gallery_container_gid, provider=gallery.provider
@@ -1255,7 +1251,10 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
                                     downloader[0].gallery_db_entry.get_absolute_url(), gallery_url
                                 )
                             )
-                            self.settings.workers.web_queue.enqueue_args_list([gallery_url, "--stop-nested"], override_options=self.settings)
+                            self.settings.workers.web_queue.enqueue_request(
+                                WebCrawlRequest(urls=[gallery_url], stop_nested=True),
+                                override_options=self.settings,
+                            )
 
                     self.post_gallery_processing(downloader[0].gallery_db_entry, gallery)
 

@@ -324,12 +324,13 @@ class PagesTest(TestCase):
         self.assertContains(response, 'name="dl_type"')
 
         response = self.client.get(reverse("gallery-dl-type-autocomplete") + "?q=man")
-        self.assertContains(response, 'data-value="manual"')
-        self.assertNotContains(response, "failed")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["id"] for item in response.json()["results"]], ["manual"])
 
         self.client.logout()
         response = self.client.get(reverse("gallery-dl-type-autocomplete"))
-        self.assertNotContains(response, "manual")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["results"], [])
 
     def test_manage_galleries_expunged_run_for_all_delete_keeps_archives(self):
         self.gallery.expunged = True

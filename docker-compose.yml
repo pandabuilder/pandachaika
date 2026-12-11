@@ -89,7 +89,7 @@ services:
       - .env
 
   elasticsearch:
-    image: elasticsearch:8.19.25
+    image: elasticsearch:8.19.26
     container_name: pandachaika_elasticsearch
     restart: unless-stopped
     environment:

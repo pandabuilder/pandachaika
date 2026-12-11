@@ -7,7 +7,7 @@ The index is separate from the archive and gallery indexes. It holds two kinds o
   text), page metrics, and a copy of the archive summary so pages can be filtered by archive metrics too.
 
 ItemProperties stay the source of truth: an archive is (re)indexed from them after each contextual extraction, and
-the whole index can be rebuilt from them with ``manage.py push-to-index -rc -pc``.
+the whole index can be rebuilt from them with ``manage.py push_to_index -rc -pc``.
 """
 
 import json

@@ -161,7 +161,7 @@ class SchedulerStateAndControlTests(TestCase):
         client_task.started_at = django_tz.now()
         client_task.save()
 
-        client.enqueue(
+        pending_task = client.enqueue(
             args=["https://example.com/gallery/2/"],
             user=test_user,
         )
@@ -174,9 +174,11 @@ class SchedulerStateAndControlTests(TestCase):
 
         response = test_client.get("/stats/workers")
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Web Queue")
-        self.assertContains(response, "redownload: False")
-        self.assertContains(response, "archive_reason: test download")
+        self.assertContains(response, f'id="row-task-{client_task.pk}"')
+        self.assertContains(response, "https://example.com/gallery/1/")
+        self.assertContains(response, "Reason: processing download")
+        self.assertContains(response, f'id="row-task-{pending_task.pk}"')
+        self.assertNotContains(response, "tab-legacy")
 
     def test_stats_workers_view_with_scheduler_state_custom_cycle_timer_and_pid(self):
         from django.test import Client

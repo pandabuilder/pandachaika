@@ -21,7 +21,6 @@ from viewer.models import (
     UserArchivePrefs,
     WantedGallery,
 )
-from workers import client as workers_client
 from workers.models import TaskQueue
 
 
@@ -69,18 +68,6 @@ class PostOnlyViewsTests(TestCase):
     def setUp(self):
         self.client = Client()
         self.client.force_login(self.staff)
-
-    def test_queue_operations_requires_post(self):
-        workers_client.enqueue(["https://example.com/g/1/"], task_type="web_crawler")
-        url = reverse("viewer:queue-operations", args=["clear", "web_crawler"])
-
-        resp = self.client.get(url)
-        self.assertEqual(resp.status_code, 405)
-        self.assertEqual(TaskQueue.objects.filter(status=TaskQueue.Status.PENDING).count(), 1)
-
-        resp_post = self.client.post(url)
-        self.assertEqual(resp_post.status_code, 302)
-        self.assertEqual(TaskQueue.objects.filter(status=TaskQueue.Status.PENDING).count(), 0)
 
     def test_archive_action_views_reject_get_and_accept_post(self):
         # extract (with POST body resized=1)

@@ -26,7 +26,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from viewer.models import UserLongLivedToken
 from viewer.views.api.auth import authenticate_api_request, enforce_csrf
-from viewer.views.api.dispatch import dispatch_command, user_has_required_perm
+from viewer.views.api.dispatch import dispatch_command, find_command, user_has_required_perm
 from viewer.views.api.errors import ApiError, ApiSurface, error_response, json_response
 from viewer.views.api.handlers.remote import handle_remote_get, handle_remote_post
 from viewer.views.head.common import TooManyTagsError
@@ -140,6 +140,12 @@ def _api_v1_index(request: HttpRequest) -> HttpResponse:
     )
 
 
+def _command_token_scope(request: HttpRequest) -> str | None:
+    """The token scope of the command a request is for, when it isn't the one of its method."""
+    command = find_command(request.method or "GET", request.GET)
+    return command.token_scope if command is not None else None
+
+
 @csrf_exempt
 def api_v1(request: HttpRequest) -> HttpResponse:
     """The versioned command API: ``/api/v1/?<command>=<value>``."""
@@ -149,14 +155,14 @@ def api_v1(request: HttpRequest) -> HttpResponse:
             return _api_v1_index(req)
         return dispatch_command(req)
 
-    return run_api_view(request, ApiSurface.V1, view)
+    return run_api_view(request, ApiSurface.V1, view, scope=_command_token_scope(request))
 
 
 # NOTE: This is used by 3rd parties (/jsearch/ in particular): keep its successful responses as they are.
 # Anonymous callers only get public data; a session or a token gives access to the rest and to write commands.
 @csrf_exempt
 def json_api(request: HttpRequest) -> HttpResponse:
-    return run_api_view(request, ApiSurface.LEGACY_API, dispatch_command)
+    return run_api_view(request, ApiSurface.LEGACY_API, dispatch_command, scope=_command_token_scope(request))
 
 
 def _remote_view(request: HttpRequest) -> HttpResponse:

@@ -14,13 +14,21 @@ Facets are multi-select: values of one facet are OR-ed, different facets are AND
 its own selection (the selections go in ``post_filter``, and each aggregation applies the other selections), so a
 facet keeps listing its other values after one is picked. Tags are AND-ed and part of the main query, so the tag facet
 lists the tags that occur together with the selected ones.
+
+The hits and the aggregations are separate Elasticsearch requests: ``es-facets`` asks for the aggregations alone, and
+``es-search`` sends both in one ``_msearch``, where Elasticsearch runs them in parallel. A request without hits
+(``size: 0``) is kept in Elasticsearch's shard request cache until the index changes, so the facets of a search seen
+before cost nothing, while computing them over millions of documents takes seconds.
 """
 
+import dataclasses
+import json
 import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
+from types import SimpleNamespace
 from typing import Any
 
 from django.conf import settings
@@ -31,8 +39,11 @@ MAX_TAGS = 100
 MAX_FACET_VALUES = 50
 DEFAULT_LIMIT = 24
 MAX_LIMIT = 100
-DEFAULT_TAG_FACET_SIZE = 60
-MAX_TAG_FACET_SIZE = 200
+DEFAULT_FACET_SIZE = 10
+MAX_FACET_SIZE = 200
+DEFAULT_TAG_FACET_SIZE = 40
+MAX_TAG_FACET_SIZE = 500
+TAGS_FACET = "tags"
 MAX_TAG_FILTER_LENGTH = 100
 TEXT_FIELDS = ("title^3", "title_jpn^3", "title_suggest", "tags.full^2", "tags.name")
 
@@ -52,7 +63,6 @@ class Facet:
     name: str
     field: str
     label: str
-    size: int = 20
     boolean: bool = False
     auth_only: bool = False
 
@@ -107,7 +117,7 @@ class SearchIndex:
 
 
 RELEVANCE = SortOption("relevance", "_score", "Best match")
-PUBLIC_FACET = Facet("public", "public", "Public", size=2, boolean=True, auth_only=True)
+PUBLIC_FACET = Facet("public", "public", "Public", boolean=True, auth_only=True)
 
 ARCHIVE_INDEX = SearchIndex(
     kind="archive",
@@ -116,7 +126,7 @@ ARCHIVE_INDEX = SearchIndex(
     facets=(
         Facet("category", "category", "Category"),
         Facet("source_type", "source_type", "Source"),
-        Facet("reason", "reason", "Reason", size=30),
+        Facet("reason", "reason", "Reason"),
         PUBLIC_FACET,
     ),
     ranges=(
@@ -159,10 +169,10 @@ GALLERY_INDEX = SearchIndex(
     facets=(
         Facet("category", "category", "Category"),
         Facet("provider", "provider", "Provider"),
-        Facet("reason", "reason", "Reason", size=30),
-        Facet("uploader", "uploader", "Uploader", size=30),
-        Facet("expunged", "expunged", "Expunged", size=2, boolean=True),
-        Facet("disowned", "disowned", "Disowned", size=2, boolean=True),
+        Facet("reason", "reason", "Reason"),
+        Facet("uploader", "uploader", "Uploader"),
+        Facet("expunged", "expunged", "Expunged", boolean=True),
+        Facet("disowned", "disowned", "Disowned", boolean=True),
         PUBLIC_FACET,
     ),
     ranges=(
@@ -220,9 +230,12 @@ class SearchRequest:
     order: str = "desc"
     page: int = 1
     limit: int = DEFAULT_LIMIT
+    facet_size: int = DEFAULT_FACET_SIZE
     tag_facet_size: int = DEFAULT_TAG_FACET_SIZE
     tag_filter: str = ""
     include_aggregations: bool = True
+    # Facets to count (names, or "tags"); None counts every facet plus the range bounds and the totals.
+    only_facets: tuple[str, ...] | None = None
 
 
 def _single(params: Mapping[str, Any], name: str) -> str:
@@ -329,11 +342,19 @@ def parse_search_request(index: SearchIndex, params: Mapping[str, Any], authenti
 
     request.page = _parse_int(_single(params, "page"), "page", 1, 1_000_000, 1)
     request.limit = _parse_int(_single(params, "limit"), "limit", 1, MAX_LIMIT, DEFAULT_LIMIT)
+    request.facet_size = _parse_int(_single(params, "facet_size"), "facet_size", 1, MAX_FACET_SIZE, DEFAULT_FACET_SIZE)
     request.tag_facet_size = _parse_int(
         _single(params, "tag_facet_size"), "tag_facet_size", 0, MAX_TAG_FACET_SIZE, DEFAULT_TAG_FACET_SIZE
     )
     request.tag_filter = _single(params, "tag_filter")[:MAX_TAG_FILTER_LENGTH]
     request.include_aggregations = _single(params, "aggs") not in ("0", "false", "no")
+    only = [name.strip() for raw in _multi(params, "facets") for name in raw.split(",") if name.strip()]
+    if only:
+        known = [TAGS_FACET, *(f.name for f in index.facets_for(authenticated))]
+        unknown = [name for name in only if name not in known]
+        if unknown:
+            raise SearchParamError(f"facets must be among: {', '.join(known)}.", "facets")
+        request.only_facets = tuple(dict.fromkeys(only))
     return request
 
 
@@ -431,14 +452,8 @@ def _selections(request: SearchRequest) -> dict[str, dict[str, Any]]:
 
 
 def build_search_body(request: SearchRequest) -> dict[str, Any]:
-    """The search request body (``query``, ``post_filter``, ``aggs``, ``sort``, ``from``, ``size``, ``_source``)."""
+    """The hits request body (``query``, ``post_filter``, ``sort``, ``from``, ``size``, ``_source``)."""
     index = request.index
-    query = _base_query(request)
-    # Applied to the hits and to every aggregation but their own.
-    selections = _selections(request)
-    facets = {f.name: f for f in index.facets_for(request.authenticated)}
-    ranges = {r.name: r for r in index.ranges_for(request.authenticated)}
-
     sorts = {s.name: s for s in index.sorts_for(request.authenticated)}
     sort_field = sorts[request.sort].field
     sort: list[Any] = [{sort_field: {"order": request.order}}]
@@ -455,45 +470,91 @@ def build_search_body(request: SearchRequest) -> dict[str, Any]:
         start = max(0, window - request.limit)
 
     body: dict[str, Any] = {
-        "query": query,
+        "query": _base_query(request),
         "sort": sort,
         "from": start,
         "size": request.limit,
         "_source": index.source_for(request.authenticated),
         "track_total_hits": True,
     }
+    selections = _selections(request)
     if selections:
         body["post_filter"] = _and(list(selections.values()))
-
-    if request.include_aggregations:
-        aggs: dict[str, Any] = {}
-
-        def others(key: str | None) -> dict[str, Any]:
-            return _and([q for k, q in selections.items() if k != key])
-
-        for facet in facets.values():
-            terms: dict[str, Any] = {"field": facet.field, "size": facet.size}
-            if not facet.boolean:
-                terms["shard_size"] = max(facet.size * 3, 50)
-                # Rows without a value index an empty string, which can't be picked as a filter.
-                terms["exclude"] = [""]
-            aggs[f"facet_{facet.name}"] = {"filter": others(f"facet:{facet.name}"), "aggs": {"values": {"terms": terms}}}
-        if request.tag_facet_size:
-            tag_terms: dict[str, Any] = {"field": "tags.full", "size": request.tag_facet_size}
-            if request.tag_filter:
-                tag_terms["include"] = _tag_include_pattern(request.tag_filter)
-            aggs["facet_tags"] = {"filter": others(None), "aggs": {"values": {"terms": tag_terms}}}
-        for range_filter in ranges.values():
-            aggs[f"range_{range_filter.name}"] = {
-                "filter": others(f"range:{range_filter.name}"),
-                "aggs": {"bounds": {"stats": {"field": range_filter.field}}},
-            }
-        aggs["totals"] = {
-            "filter": others(None),
-            "aggs": {"size": {"sum": {"field": "size"}}, "image_count": {"sum": {"field": "image_count"}}},
-        }
-        body["aggs"] = aggs
     return body
+
+
+def _wants(request: SearchRequest, name: str) -> bool:
+    return request.only_facets is None or name in request.only_facets
+
+
+def _sum_field(request: SearchRequest, field_name: str) -> str | None:
+    """The range whose bounds (a ``stats`` aggregation, so with the sum) are counted with every selection applied:
+    the totals can be read from it instead of summing the field again."""
+    for range_filter in request.index.ranges_for(request.authenticated):
+        if range_filter.field == field_name and f"range:{range_filter.name}" not in _selections(request):
+            return f"range_{range_filter.name}"
+    return None
+
+
+def build_aggs_body(request: SearchRequest) -> dict[str, Any]:
+    """The aggregations request body, without hits (so Elasticsearch can cache it).
+
+    Each facet and range bound applies every selection but its own: aggregations that end up with the same filter
+    share one ``filter`` aggregation (``group_<n>``), and without any selection they run on the query alone.
+    ``format_aggregations`` flattens the groups back.
+    """
+    index = request.index
+    selections = _selections(request)
+
+    def others(key: str | None) -> dict[str, Any]:
+        return _and([q for k, q in selections.items() if k != key])
+
+    wanted: list[tuple[str, dict[str, Any], dict[str, Any]]] = []  # (name, filter, aggregation)
+    for facet in index.facets_for(request.authenticated):
+        if not _wants(request, facet.name):
+            continue
+        terms: dict[str, Any] = {"field": facet.field, "size": 2 if facet.boolean else request.facet_size}
+        if not facet.boolean:
+            terms["shard_size"] = max(request.facet_size * 3, 50)
+            # Rows without a value index an empty string, which can't be picked as a filter.
+            terms["exclude"] = [""]
+        wanted.append((f"facet_{facet.name}", others(f"facet:{facet.name}"), {"terms": terms}))
+    if request.tag_facet_size and _wants(request, TAGS_FACET):
+        tag_terms: dict[str, Any] = {"field": "tags.full", "size": request.tag_facet_size}
+        if request.tag_filter:
+            tag_terms["include"] = _tag_include_pattern(request.tag_filter)
+        wanted.append(("facet_tags", others(None), {"terms": tag_terms}))
+    if request.only_facets is None:
+        for range_filter in index.ranges_for(request.authenticated):
+            wanted.append(
+                (f"range_{range_filter.name}", others(f"range:{range_filter.name}"), {"stats": {"field": range_filter.field}})
+            )
+        for field_name in ("size", "image_count"):
+            if _sum_field(request, field_name) is None:
+                wanted.append((f"totals_{field_name}", others(None), {"sum": {"field": field_name}}))
+
+    aggs: dict[str, Any] = {}
+    groups: dict[str, dict[str, Any]] = {}
+    for name, filter_query, aggregation in wanted:
+        if filter_query == {"match_all": {}}:
+            aggs[name] = aggregation
+            continue
+        key = json.dumps(filter_query, sort_keys=True)
+        if key not in groups:
+            groups[key] = {"filter": filter_query, "aggs": {}}
+            aggs[f"group_{len(groups) - 1}"] = groups[key]
+        groups[key]["aggs"][name] = aggregation
+    return {"query": _base_query(request), "size": 0, "track_total_hits": False, "aggs": aggs}
+
+
+def _flatten_aggs(aggs: Mapping[str, Any]) -> dict[str, Any]:
+    flat: dict[str, Any] = {}
+    for name, value in aggs.items():
+        if name.startswith("group_"):
+            flat.update({k: v for k, v in value.items() if k != "doc_count"})
+        else:
+            flat[name] = value
+    return flat
 
 
 def _bucket_value(facet: Facet, bucket: Mapping[str, Any]) -> str:
@@ -519,7 +580,7 @@ def _range_bound(range_filter: RangeFilter, stats: Mapping[str, Any], key: str) 
     return stats[key]
 
 
-def format_search_response(request: SearchRequest, body: Mapping[str, Any], raw: Mapping[str, Any]) -> dict[str, Any]:
+def format_hits(request: SearchRequest, body: Mapping[str, Any], raw: Mapping[str, Any]) -> dict[str, Any]:
     index = request.index
     hits_section = raw.get("hits", {})
     total = hits_section.get("total", 0)
@@ -538,7 +599,7 @@ def format_search_response(request: SearchRequest, body: Mapping[str, Any], raw:
             item[key] = source.get(key)
         hits.append(item)
 
-    response: dict[str, Any] = {
+    return {
         "index": index.kind,
         "authenticated": request.authenticated,
         "total": total_count,
@@ -553,60 +614,76 @@ def format_search_response(request: SearchRequest, body: Mapping[str, Any], raw:
         "hits": hits,
     }
 
-    aggs = raw.get("aggregations") or {}
-    if aggs:
-        facets: dict[str, list[dict[str, Any]]] = {}
-        for facet in index.facets_for(request.authenticated):
-            included, excluded = request.facets.get(facet.name, ([], []))
-            buckets = aggs.get(f"facet_{facet.name}", {}).get("values", {}).get("buckets", [])
-            values = []
-            seen = set()
-            for bucket in buckets:
-                value = _bucket_value(facet, bucket)
-                seen.add(value)
-                values.append(
-                    {
-                        "value": value,
-                        "count": bucket["doc_count"],
-                        "selected": value in included,
-                        "excluded": value in excluded,
-                    }
-                )
-            # Selected values stay listed even when nothing matches them anymore, so they can be removed.
-            for value in (*included, *excluded):
-                if value not in seen:
-                    values.append({"value": value, "count": 0, "selected": value in included, "excluded": value in excluded})
-            facets[facet.name] = values
-        if "facet_tags" in aggs:
-            tag_buckets = aggs["facet_tags"].get("values", {}).get("buckets", [])
-            facets["tags"] = [
-                {
-                    "value": str(b["key"]),
-                    "count": b["doc_count"],
-                    "selected": str(b["key"]) in request.tags,
-                    "excluded": str(b["key"]) in request.exclude_tags,
-                }
-                for b in tag_buckets
-            ]
-        response["facets"] = facets
 
-        ranges: dict[str, dict[str, Any]] = {}
-        for range_filter in index.ranges_for(request.authenticated):
-            stats = aggs.get(f"range_{range_filter.name}", {}).get("bounds", {})
-            start, end = request.ranges.get(range_filter.name, (None, None))
-            ranges[range_filter.name] = {
-                "min": _range_bound(range_filter, stats, "min"),
-                "max": _range_bound(range_filter, stats, "max"),
-                "from": start,
-                "to": end,
+def format_aggregations(request: SearchRequest, raw: Mapping[str, Any]) -> dict[str, Any]:
+    """``facets`` and ``facets_more`` (whether a facet has more values than listed), plus ``ranges`` and ``totals``
+    unless only some facets were asked for."""
+    index = request.index
+    aggs = _flatten_aggs(raw.get("aggregations") or {})
+    facets: dict[str, list[dict[str, Any]]] = {}
+    more: dict[str, bool] = {}
+    for facet in index.facets_for(request.authenticated):
+        if not _wants(request, facet.name):
+            continue
+        included, excluded = request.facets.get(facet.name, ([], []))
+        terms = aggs.get(f"facet_{facet.name}", {})
+        values = []
+        seen = set()
+        for bucket in terms.get("buckets", []):
+            value = _bucket_value(facet, bucket)
+            seen.add(value)
+            values.append(
+                {"value": value, "count": bucket["doc_count"], "selected": value in included, "excluded": value in excluded}
+            )
+        # Selected values stay listed even when nothing matches them anymore, so they can be removed.
+        for value in (*included, *excluded):
+            if value not in seen:
+                values.append({"value": value, "count": 0, "selected": value in included, "excluded": value in excluded})
+        facets[facet.name] = values
+        more[facet.name] = bool(terms.get("sum_other_doc_count"))
+    if "facet_tags" in aggs:
+        terms = aggs["facet_tags"]
+        facets[TAGS_FACET] = [
+            {
+                "value": str(b["key"]),
+                "count": b["doc_count"],
+                "selected": str(b["key"]) in request.tags,
+                "excluded": str(b["key"]) in request.exclude_tags,
             }
-        response["ranges"] = ranges
+            for b in terms.get("buckets", [])
+        ]
+        more[TAGS_FACET] = bool(terms.get("sum_other_doc_count"))
+    response: dict[str, Any] = {"facets": facets, "facets_more": more}
+    if request.only_facets is not None:
+        return response
 
-        totals = aggs.get("totals", {})
-        response["totals"] = {
-            "size": int(totals.get("size", {}).get("value") or 0),
-            "image_count": int(totals.get("image_count", {}).get("value") or 0),
+    ranges: dict[str, dict[str, Any]] = {}
+    for range_filter in index.ranges_for(request.authenticated):
+        stats = aggs.get(f"range_{range_filter.name}", {})
+        start, end = request.ranges.get(range_filter.name, (None, None))
+        ranges[range_filter.name] = {
+            "min": _range_bound(range_filter, stats, "min"),
+            "max": _range_bound(range_filter, stats, "max"),
+            "from": start,
+            "to": end,
         }
+    response["ranges"] = ranges
+
+    totals: dict[str, int] = {}
+    for field_name in ("size", "image_count"):
+        source = _sum_field(request, field_name)
+        value = aggs.get(source, {}).get("sum") if source else aggs.get(f"totals_{field_name}", {}).get("value")
+        totals[field_name] = int(value or 0)
+    response["totals"] = totals
+    return response
+
+
+def format_search_response(
+    request: SearchRequest, body: Mapping[str, Any], raw: Mapping[str, Any], aggs_raw: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    response = format_hits(request, body, raw)
+    if aggs_raw is not None:
+        response.update(format_aggregations(request, aggs_raw))
     return response
 
 
@@ -621,27 +698,72 @@ def describe_index(index: SearchIndex, authenticated: bool) -> dict[str, Any]:
     }
 
 
-def _run(client: Any, request: SearchRequest, body: Mapping[str, Any]) -> Mapping[str, Any]:
+def _search(client: Any, request: SearchRequest, body: Mapping[str, Any]) -> Mapping[str, Any]:
     kwargs = {k: v for k, v in body.items() if k not in ("from", "_source")}
-    raw = client.search(index=request.index.index_name, from_=body["from"], source=body["_source"], **kwargs)
-    return raw.body if hasattr(raw, "body") else raw
+    if "from" in body:
+        kwargs["from_"] = body["from"]
+    if "_source" in body:
+        kwargs["source"] = body["_source"]
+    if body.get("size") == 0:
+        kwargs["request_cache"] = True
+    return _raw(client.search(index=request.index.index_name, **kwargs))
+
+
+def _msearch(client: Any, request: SearchRequest, bodies: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Several searches of the index in one round trip, run in parallel by Elasticsearch. An error in one of them
+    is raised like ``client.search`` would raise it."""
+    searches: list[Mapping[str, Any]] = []
+    for body in bodies:
+        searches += [{"request_cache": True} if body.get("size") == 0 else {}, body]
+    result = client.msearch(index=request.index.index_name, searches=searches)
+    responses = list(_raw(result).get("responses", []))
+    for item in responses:
+        if "error" in item:
+            import elasticsearch
+            from elasticsearch.exceptions import HTTP_EXCEPTIONS
+
+            status = int(item.get("status") or 500)
+            meta: Any = getattr(result, "meta", None)
+            try:
+                meta = dataclasses.replace(meta, status=status)
+            except TypeError:
+                meta = SimpleNamespace(status=status)
+            error = item["error"]
+            message = error.get("type", "") if isinstance(error, Mapping) else str(error)
+            raise HTTP_EXCEPTIONS.get(status, elasticsearch.ApiError)(message=str(message), meta=meta, body=item)
+    return responses
 
 
 def execute_search(client: Any, request: SearchRequest) -> dict[str, Any]:
     body = build_search_body(request)
-    raw = _run(client, request, body)
+    aggs_raw: Mapping[str, Any] | None = None
+    if request.include_aggregations:
+        raw, aggs_raw = _msearch(client, request, [body, build_aggs_body(request)])
+    else:
+        raw = _search(client, request, body)
     total = raw.get("hits", {}).get("total", 0)
     total_count = int(total["value"] if isinstance(total, Mapping) else total)
     reachable = min(total_count, int(getattr(settings, "MAX_RESULT_WINDOW", 10000)))
     if reachable and body["from"] >= reachable:
         # Past the last page (the results changed, or a hand-written page number): answer with the last page.
         request.page = math.ceil(reachable / request.limit)
-        last_page_body = build_search_body(replace(request, include_aggregations=False))
-        hits = _run(client, request, last_page_body).get("hits", {})
-        raw = {**raw, "hits": hits}
-        body = last_page_body
-    response = format_search_response(request, body, raw)
+        body = build_search_body(request)
+        raw = _search(client, request, body)
+    response = format_search_response(request, body, raw, aggs_raw)
     response["schema"] = describe_index(request.index, request.authenticated)
+    return response
+
+
+def execute_facets(client: Any, request: SearchRequest) -> dict[str, Any]:
+    """Only the aggregations of a search: the facets, range bounds and totals (or the facets in ``only_facets``)."""
+    raw = _search(client, request, build_aggs_body(request))
+    response: dict[str, Any] = {
+        "index": request.index.kind,
+        "authenticated": request.authenticated,
+        "took": raw.get("took"),
+        **format_aggregations(request, raw),
+        "schema": describe_index(request.index, request.authenticated),
+    }
     return response
 
 

@@ -272,11 +272,10 @@ class WorkerRunnerClaimTests(TestCase):
         client.enqueue(args=[1, 2], task_type="fileinfo_worker", priority=2)
         web_task = client.enqueue(args=["https://example.com/web"], task_type="web_crawler", priority=10)
 
-        # WebQueue only counts and lists web_crawler tasks
-        self.assertEqual(web_queue.queue_size(), 1)
-        self.assertEqual([t.pk for t in web_queue.queue], [web_task.pk])
+        # WebQueue only removes web_crawler tasks
+        self.assertEqual([t.pk for t in client.get_pending_tasks(task_type="web_crawler")], [web_task.pk])
         self.assertTrue(web_queue.remove_by_index(0))
-        self.assertEqual(web_queue.queue_size(), 0)
+        self.assertEqual(client.queue_size(task_type="web_crawler"), 0)
         # Other task_types remain pending
         self.assertEqual(client.queue_size(task_type="folder_crawler"), 1)
         self.assertEqual(client.queue_size(task_type="fileinfo_worker"), 1)
@@ -327,10 +326,10 @@ class WorkerRunnerClaimTests(TestCase):
             user=User.objects.create_user("wanteduser", "password"),
             reason="wanted reason",
         )
-        self.assertEqual(web_queue.queue_size(), 1)
-        item = web_queue.queue[0]
-        self.assertIn("-wanted", item.args)
-        self.assertIn("tag:cat", item.args)
+        self.assertEqual(client.queue_size(task_type="web_crawler"), 1)
+        item = client.get_pending_tasks(task_type="web_crawler")[0]
+        self.assertEqual(item.args, ["tag:cat"])
+        self.assertTrue(item.options["crawl_request"]["wanted_only"])
 
     def test_gallery_data_to_and_from_dict(self):
         from core.base.types import GalleryData

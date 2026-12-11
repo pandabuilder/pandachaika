@@ -405,7 +405,7 @@ class ContentSearchService:
         started = time.monotonic()
         index = ContentIndexService.index_name()
         if not es_client.indices.exists(index=index):
-            result.error = "The content index doesn't exist yet: run manage.py push-to-index -rc -pc to build it."
+            result.error = "The content index doesn't exist yet: run manage.py push_to_index -rc -pc to build it."
             return result
 
         if query.archive and query.view == "pages":

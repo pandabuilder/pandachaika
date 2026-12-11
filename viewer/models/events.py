@@ -14,7 +14,7 @@ from django.utils.translation import gettext_lazy as _
 
 class EventLog(models.Model):
     content_type = models.ForeignKey(ContentType, null=True, on_delete=models.SET_NULL)
-    object_id = models.PositiveIntegerField(null=True)
+    object_id = models.PositiveBigIntegerField(null=True)
     content_object = GenericForeignKey("content_type", "object_id")
     action = models.CharField(max_length=50, db_index=True)
     reason = models.CharField(max_length=200, blank=True, null=True, default="")

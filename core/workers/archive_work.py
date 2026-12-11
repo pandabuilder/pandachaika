@@ -1,9 +1,9 @@
-import threading
-import queue
+from concurrent.futures import ThreadPoolExecutor
 
 import logging
 import traceback
 import typing
+from collections.abc import Callable, Sequence
 
 from core.base.cancellation import TaskCancelledError
 from core.base.errors import TaskFailedError
@@ -15,16 +15,12 @@ if typing.TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class ArchiveWorker(object):
-    """Worker for recalculating file info and generating thumbnails for archives."""
+class ArchiveWorker:
+    """Worker for recalculating file info, generating thumbnails, and running archive operations."""
 
-    def __init__(self, settings: "int | Settings | None" = None, worker_number: int = 4) -> None:
-        if isinstance(settings, int):
-            self.worker_number = settings + 1
-            self.settings = None
-        else:
-            self.settings = settings
-            self.worker_number = worker_number + 1
+    def __init__(self, settings: "Settings | None" = None, worker_number: int = 4) -> None:
+        self.settings = settings
+        self.worker_number = max(1, worker_number)
 
         if self.settings is None:
             try:
@@ -33,89 +29,36 @@ class ArchiveWorker(object):
             except Exception:
                 pass
 
-        self.web_queue: queue.Queue = queue.Queue()
-        # Outcome counters of the thread pools (thumbnails_worker / file_info_worker), for the task result.
-        self._pool_lock = threading.Lock()
-        self._pool_processed = 0
-        self._pool_failed = 0
+    def _run_in_pool(
+        self,
+        archives: Sequence["Archive"],
+        fn: Callable[["Archive"], typing.Any],
+        thread_name_prefix: str,
+    ) -> dict[str, int]:
+        if not archives:
+            return {"processed": 0, "failed": 0}
 
-    def _count_pool_item(self, failed: bool) -> None:
-        with self._pool_lock:
-            if failed:
-                self._pool_failed += 1
-            else:
-                self._pool_processed += 1
-
-    def _reset_pool_counters(self) -> None:
-        with self._pool_lock:
-            self._pool_processed = 0
-            self._pool_failed = 0
-
-    def _pool_result(self) -> dict[str, int]:
-        with self._pool_lock:
-            return {"processed": self._pool_processed, "failed": self._pool_failed}
-
-    def thumbnails_worker(self) -> None:
-
-        while True:
+        def _run_one(archive: "Archive") -> bool:
             try:
-                item = self.web_queue.get_nowait()
-            except queue.Empty:
-                return
-            try:
-                item.generate_thumbnails()
-                self.web_queue.task_done()
-                self._count_pool_item(failed=False)
-            except BaseException:
-                self._count_pool_item(failed=True)
-                logger.critical(traceback.format_exc())
-
-    def file_info_worker(self) -> None:
-
-        while True:
-            try:
-                item = self.web_queue.get_nowait()
-            except queue.Empty:
-                return
-            try:
-                item.recalc_fileinfo()
-                self.web_queue.task_done()
-                self._count_pool_item(failed=False)
-            except BaseException:
-                self._count_pool_item(failed=True)
-                logger.critical(traceback.format_exc())
-
-    def generic_archive_method_worker(self) -> None:
-
-        while True:
-            try:
-                item = self.web_queue.get_nowait()
-            except queue.Empty:
-                return
-            try:
-                archive, method_name, args, kwargs = item
-                method = getattr(archive, method_name)
-                method(*args, **kwargs)
-                self.web_queue.task_done()
+                fn(archive)
+                return True
             except BaseException:
                 logger.critical(traceback.format_exc())
+                return False
+            finally:
+                from django.db import connections
 
-    def generic_archive_method_thread(self) -> None:
+                connections.close_all()
 
-        thread_array = []
-
-        for x in range(1, self.worker_number):
-            generic_archive_thread = threading.Thread(
-                name="generic_archive_worker_" + str(x), target=self.generic_archive_method_worker
-            )
-            generic_archive_thread.daemon = True
-            generic_archive_thread.start()
-            thread_array.append(generic_archive_thread)
-
-        for thread in thread_array:
-            thread.join()
-
-        logger.info("All generic threads finished")
+        processed = 0
+        failed = 0
+        with ThreadPoolExecutor(max_workers=self.worker_number, thread_name_prefix=thread_name_prefix) as pool:
+            for ok in pool.map(_run_one, archives):
+                if ok:
+                    processed += 1
+                else:
+                    failed += 1
+        return {"processed": processed, "failed": failed}
 
     def recalc_all_file_info(
         self,
@@ -198,17 +141,16 @@ class ArchiveWorker(object):
                             traceback.format_exc(),
                         )
             else:
+                valid_archives: list[Archive] = []
                 for archive in archive_qs:
                     try:
                         if archive.zipped and os.path.exists(archive.zipped.path):
-                            self.enqueue_archive(archive)
+                            valid_archives.append(archive)
                             continue
                     except (ValueError, FileNotFoundError):
                         pass
                     totals["skipped"] += 1
-                self._reset_pool_counters()
-                self.start_info_thread(force_local=True)
-                totals.update(self._pool_result())
+                totals.update(self._run_in_pool(valid_archives, lambda a: a.recalc_fileinfo(), "fi_worker"))
             return totals
         else:
             from workers.client import enqueue
@@ -251,17 +193,16 @@ class ArchiveWorker(object):
             else:
                 archive_qs = Archive.objects.all()
             skipped = 0
+            valid_archives: list[Archive] = []
             for archive in archive_qs:
                 try:
                     if archive.zipped and os.path.exists(archive.zipped.path):
-                        self.enqueue_archive(archive)
+                        valid_archives.append(archive)
                         continue
                 except (ValueError, FileNotFoundError):
                     pass
                 skipped += 1
-            self._reset_pool_counters()
-            self.start_thumbs_thread(force_local=True)
-            return {**self._pool_result(), "skipped": skipped}
+            return {**self._run_in_pool(valid_archives, lambda a: a.generate_thumbnails(), "tn_worker"), "skipped": skipped}
         else:
             from workers.client import enqueue
             archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
@@ -473,7 +414,7 @@ class ArchiveWorker(object):
         archives: typing.Any = None,
         user: typing.Any = None,
         force_local: bool = False,
-    ) -> dict[str, int] | None:
+    ) -> typing.Any:
         """Enqueue or run images SHA1 calculation for one or more archives. Run locally, returns what it did."""
         if force_local:
             from viewer.models import Archive
@@ -512,7 +453,7 @@ class ArchiveWorker(object):
             archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
             if not archive_pks:
                 return None
-            enqueue(
+            task = enqueue(
                 args=archive_pks,
                 task_type="calculate_sha1_worker",
                 override_options=self.settings,
@@ -521,14 +462,14 @@ class ArchiveWorker(object):
                 event_action="CALCULATE_IMAGES_SHA1",
             )
             logger.info("Enqueued calculate_sha1_worker task to worker process (archive count: %d)", len(archive_pks))
-            return None
+            return task
 
     def fill_missing_image_data(
         self,
         archives: typing.Any = None,
         user: typing.Any = None,
         force_local: bool = False,
-    ) -> dict[str, int] | None:
+    ) -> typing.Any:
         """Enqueue or run the "Fill image data" tool: calculate only the image data each archive is missing."""
         if force_local:
             from viewer.models import Archive
@@ -591,7 +532,7 @@ class ArchiveWorker(object):
             archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
             if not archive_pks:
                 return None
-            enqueue(
+            task = enqueue(
                 args=archive_pks,
                 task_type="fill_image_data_worker",
                 override_options=self.settings,
@@ -600,7 +541,7 @@ class ArchiveWorker(object):
                 event_action="FILL_IMAGE_DATA",
             )
             logger.info("Enqueued fill_image_data_worker task to worker process (archive count: %d)", len(archive_pks))
-            return None
+            return task
 
     def check_and_convert_filetype(
         self,
@@ -787,33 +728,10 @@ class ArchiveWorker(object):
                             )
 
                         old_archive = Archive.objects.select_for_update().get(pk=archive_id)
-                        if bin_original and not old_archive.is_recycled():
-                            r = ArchiveRecycleEntry(
-                                archive=old_archive,
-                                reason=user_reason,
-                                user=effective_user,
-                                origin=ArchiveRecycleEntry.ORIGIN_USER,
+                        if bin_original:
+                            old_archive.move_to_recycle_bin(
+                                reason=user_reason, user=effective_user, origin=ArchiveRecycleEntry.ORIGIN_USER
                             )
-                            r.save()
-                            old_archive.binned = True
-                            old_archive.simple_save()
-                            if effective_user:
-                                event_log(
-                                    effective_user,
-                                    "MOVE_TO_RECYCLE_BIN",
-                                    content_object=old_archive,
-                                    result="recycled",
-                                    reason=user_reason,
-                                )
-                            if old_archive.public:
-                                old_archive.set_private()
-                                if effective_user:
-                                    event_log(
-                                        effective_user,
-                                        "UNPUBLISH_ARCHIVE",
-                                        content_object=old_archive,
-                                        result="unpublished",
-                                    )
                     else:
                         result_message = "failed"
                         outcome["failed"] = 1
@@ -903,33 +821,10 @@ class ArchiveWorker(object):
                                 )
 
                         old_archive = Archive.objects.select_for_update().get(pk=archive_id)
-                        if bin_original and not old_archive.is_recycled():
-                            r = ArchiveRecycleEntry(
-                                archive=old_archive,
-                                reason=user_reason,
-                                user=effective_user,
-                                origin=ArchiveRecycleEntry.ORIGIN_USER,
+                        if bin_original:
+                            old_archive.move_to_recycle_bin(
+                                reason=user_reason, user=effective_user, origin=ArchiveRecycleEntry.ORIGIN_USER
                             )
-                            r.save()
-                            old_archive.binned = True
-                            old_archive.simple_save()
-                            if effective_user:
-                                event_log(
-                                    effective_user,
-                                    "MOVE_TO_RECYCLE_BIN",
-                                    content_object=old_archive,
-                                    result="recycled",
-                                    reason=user_reason,
-                                )
-                            if old_archive.public:
-                                old_archive.set_private()
-                                if effective_user:
-                                    event_log(
-                                        effective_user,
-                                        "UNPUBLISH_ARCHIVE",
-                                        content_object=old_archive,
-                                        result="unpublished",
-                                    )
                     else:
                         result_message = "failed"
                         outcome["failed"] = 1
@@ -1073,7 +968,6 @@ class ArchiveWorker(object):
     ) -> None:
         """Enqueue or run deletion of archive and related gallery/files."""
         if force_local:
-            from django.db import transaction
             from viewer.models import Archive, ArchiveRecycleEntry
             from viewer.utils.actions import event_log
 
@@ -1135,34 +1029,9 @@ class ArchiveWorker(object):
                 if delete_zipped:
                     actual_action = "DELETE_ZIPPED_PRESERVE_IMAGE_DATA"
                     archive.delete_all_files(create_mark=True, preserve_image_data=True)
-                    if not archive.is_recycled():
-                        with transaction.atomic():
-                            r = ArchiveRecycleEntry(
-                                archive=archive,
-                                reason=user_reason,
-                                user=effective_user,
-                                origin=ArchiveRecycleEntry.ORIGIN_USER,
-                            )
-                            r.save()
-                            archive.binned = True
-                            archive.simple_save()
-                            if effective_user:
-                                event_log(
-                                    effective_user,
-                                    "MOVE_TO_RECYCLE_BIN",
-                                    content_object=archive,
-                                    result="recycled",
-                                    reason=user_reason,
-                                )
-                            if archive.public:
-                                archive.set_private()
-                                if effective_user:
-                                    event_log(
-                                        effective_user,
-                                        "UNPUBLISH_ARCHIVE",
-                                        content_object=archive,
-                                        result="unpublished",
-                                    )
+                    archive.move_to_recycle_bin(
+                        reason=user_reason, user=effective_user, origin=ArchiveRecycleEntry.ORIGIN_USER
+                    )
                 else:
                     if delete_file:
                         create_delete_mark = False if delete_archive else True
@@ -1436,88 +1305,6 @@ class ArchiveWorker(object):
                 len(tasks),
             )
             return None
-
-    def start_info_thread(self, force_local: bool = False) -> None:
-        if force_local:
-            thread_array = []
-
-            for x in range(1, self.worker_number):
-                file_info_thread = threading.Thread(name="fi_worker_" + str(x), target=self.file_info_worker)
-                file_info_thread.daemon = True
-                file_info_thread.start()
-                thread_array.append(file_info_thread)
-
-            for thread in thread_array:
-                thread.join()
-
-            logger.info("All file info threads finished")
-        else:
-            from workers.client import enqueue
-            archive_pks = []
-            while not self.web_queue.empty():
-                try:
-                    item = self.web_queue.get_nowait()
-                    if hasattr(item, "pk"):
-                        archive_pks.append(item.pk)
-                    elif isinstance(item, (int, str)):
-                        archive_pks.append(int(item))
-                except Exception:
-                    break
-            if not archive_pks:
-                return
-            enqueue(
-                args=archive_pks,
-                task_type="fileinfo_worker",
-                override_options=self.settings,
-                user=getattr(self.settings, "archive_user", None) if self.settings else None,
-                reason=getattr(self.settings, "archive_reason", "") if self.settings else "",
-            )
-            logger.info("Enqueued fileinfo_worker task to worker process (archive count: %d)", len(archive_pks))
-
-    def start_thumbs_thread(self, force_local: bool = False) -> None:
-        if force_local:
-            thread_array = []
-
-            for x in range(1, self.worker_number):
-                thumbnail_thread = threading.Thread(name="tn_worker_" + str(x), target=self.thumbnails_worker)
-                thumbnail_thread.daemon = True
-                thumbnail_thread.start()
-                thread_array.append(thumbnail_thread)
-
-            for thread in thread_array:
-                thread.join()
-
-            logger.info("All thumbnail threads finished")
-        else:
-            from workers.client import enqueue
-            archive_pks = []
-            while not self.web_queue.empty():
-                try:
-                    item = self.web_queue.get_nowait()
-                    if hasattr(item, "pk"):
-                        archive_pks.append(item.pk)
-                    elif isinstance(item, (int, str)):
-                        archive_pks.append(int(item))
-                except Exception:
-                    break
-            if not archive_pks:
-                return
-            enqueue(
-                args=archive_pks,
-                task_type="thumbnails_worker",
-                override_options=self.settings,
-                user=getattr(self.settings, "archive_user", None) if self.settings else None,
-                reason=getattr(self.settings, "archive_reason", "") if self.settings else "",
-            )
-            logger.info("Enqueued thumbnails_worker task to worker process (archive count: %d)", len(archive_pks))
-
-    def enqueue_archive_method_call(self, archive: "Archive", method_name: str, args, kwargs) -> None:
-
-        self.web_queue.put((archive, method_name, args, kwargs))
-
-    def enqueue_archive(self, archive: "Archive") -> None:
-
-        self.web_queue.put(archive)
 
     def recalc_fileinfo_batch(self, archives: typing.Sequence["Archive"]) -> None:
         """Recalculate file info and CRC32 for a sequence of archives offloading to the process pool."""

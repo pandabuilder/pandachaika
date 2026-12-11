@@ -175,16 +175,49 @@ class WebCrawlerTrackerTests(TestCase):
         self.assertEqual(t_b1.status, TaskQueue.Status.CANCELLED)
         self.assertEqual(t_b2.status, TaskQueue.Status.CANCELLED)
 
-    def test_web_crawler_api_requires_staff(self):
+    def test_web_crawler_api_scopes_collaborator_and_blocks_staff_actions(self):
+        other_task = worker_client.enqueue(
+            args=["https://example.com/g/other-api"],
+            task_type="web_crawler",
+            user=self.collab_b,
+        )
         self.client.force_login(self.collab_a)
-        self.assertEqual(self.client.get(reverse("viewer:api-web-crawler-status")).status_code, 403)
+
+        # Collaborator with crawler_adder can read web_crawler status, strictly scoped to own tasks
+        resp = self.client.get(reverse("viewer:api-web-crawler-status"))
+        self.assertEqual(resp.status_code, 200)
+        snap = resp.json()
+        self.assertNotIn(other_task.pk, [item["task_id"] for item in snap["items"]])
+
+        # Folder crawler status remains staff-only
+        self.assertEqual(
+            self.client.get(reverse("viewer:api-web-crawler-status"), {"type": "folder_crawler"}).status_code,
+            403,
+        )
+
+        # Staff-only batch/reprioritize actions are forbidden for collaborators
+        for action_payload in (
+            {"action": "cancel_batch", "batch_id": "abc"},
+            {"action": "reprioritize_task", "task_id": other_task.pk, "priority": 1},
+            {"action": "reprioritize_batch", "batch_id": "abc", "priority": 1},
+        ):
+            self.assertEqual(
+                self.client.post(
+                    reverse("viewer:api-web-crawler-action"),
+                    data=json.dumps(action_payload),
+                    content_type="application/json",
+                ).status_code,
+                403,
+            )
+
+        # Cannot cancel another user's task via api-web-crawler-action either
         self.assertEqual(
             self.client.post(
                 reverse("viewer:api-web-crawler-action"),
-                data=json.dumps({"action": "cancel_task", "task_id": 1}),
+                data=json.dumps({"action": "cancel_task", "task_id": other_task.pk}),
                 content_type="application/json",
             ).status_code,
-            403,
+            404,
         )
 
     def test_user_crawler_ajax_and_strict_user_isolation(self):
@@ -249,8 +282,17 @@ class WebCrawlerTrackerTests(TestCase):
 
     def test_user_crawler_api_requires_permission(self):
         self.client.force_login(self.plain_user)
-        # permission_required redirects to login (302) for authenticated user without permission
-        self.assertEqual(self.client.get(reverse("viewer:api-user-crawler-status")).status_code, 302)
+        for route in ("viewer:api-user-crawler-status", "viewer:api-web-crawler-status"):
+            self.assertEqual(self.client.get(reverse(route)).status_code, 403)
+        for route in ("viewer:api-user-crawler-action", "viewer:api-web-crawler-action"):
+            self.assertEqual(
+                self.client.post(
+                    reverse(route),
+                    data=json.dumps({"action": "cancel_task", "task_id": 1}),
+                    content_type="application/json",
+                ).status_code,
+                403,
+            )
 
     def test_folder_crawler_render_and_ajax_tracking(self):
         self.client.force_login(self.staff)

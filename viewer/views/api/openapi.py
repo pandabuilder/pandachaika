@@ -70,6 +70,70 @@ SCHEMAS: dict[str, Any] = {
             "status_url": {"type": ["string", "null"], "examples": ["/api/v1/?task=42"]},
         },
     },
+    "Bookmark": {
+        "type": "object",
+        "description": "A page (start_position == end_position) or range of pages of an archive, bookmarked by the "
+        "authenticated user. Positions are the reader's image positions.",
+        "properties": {
+            "id": {"type": "integer"},
+            "archive": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "title": {"type": "string"},
+                    "extracted": {"type": "boolean"},
+                    "image": {"type": ["string", "null"], "description": "Archive thumbnail URL."},
+                    "url": {"type": "string"},
+                },
+            },
+            "start_position": {"type": "integer"},
+            "end_position": {"type": "integer"},
+            "title": {"type": "string"},
+            "notes": {"type": "string"},
+            "thumbnail": {
+                "type": ["string", "null"],
+                "description": "Thumbnail of the start page when the archive is extracted, otherwise the archive's.",
+            },
+            "create_date": {"type": "integer", "description": "Unix timestamp."},
+            "last_modified": {"type": "integer", "description": "Unix timestamp."},
+        },
+    },
+    "ReadingSession": {
+        "type": "object",
+        "description": "One sitting reading an archive in the image viewer, recorded for the authenticated user. "
+        "Dates are Unix timestamps; positions are the reader's image positions.",
+        "properties": {
+            "id": {"type": "integer"},
+            "archive": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "title": {"type": "string"},
+                    "extracted": {"type": "boolean"},
+                    "filecount": {"type": "integer"},
+                    "image": {"type": ["string", "null"], "description": "Archive thumbnail URL."},
+                    "url": {"type": "string"},
+                },
+            },
+            "thumbnail": {
+                "type": ["string", "null"],
+                "description": "Thumbnail of the page to resume at when the archive is extracted, otherwise the "
+                "archive's.",
+            },
+            "started": {"type": "integer"},
+            "last_activity": {"type": "integer"},
+            "last_position": {"type": "integer", "description": "The page of the latest view: where to resume."},
+            "max_position": {"type": "integer"},
+            "active_ms": {"type": "integer", "description": "Time with pages on screen."},
+            "views": {"type": "integer"},
+            "pages": {
+                "type": "array",
+                "description": "With include_pages only. The views in the order they started: "
+                "[offset_ms from started, duration_ms, position, (second position in double page mode)].",
+                "items": {"type": "array", "items": {"type": "integer"}},
+            },
+        },
+    },
     "Task": {
         "type": "object",
         "properties": {

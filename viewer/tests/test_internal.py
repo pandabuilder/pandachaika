@@ -853,10 +853,8 @@ class JsonParserWebcrawlerTest(TestCase):
             data = json.loads(response.content)
             self.assertEqual(data["result"], "2")
             mock_enqueue.assert_called_once()
-            self.assertEqual(
-                mock_enqueue.call_args.kwargs["args"],
-                ["https://example.com/1", "https://example.com/2", "-reason", "test_reason"],
-            )
+            self.assertEqual(mock_enqueue.call_args.kwargs["args"], ["https://example.com/1", "https://example.com/2"])
+            self.assertEqual(mock_enqueue.call_args.kwargs["extra_options"]["crawl_request"]["reason"], "test_reason")
             self.assertEqual(mock_enqueue.call_args.kwargs["reason"], "test_reason")
 
     def test_multiple_links_with_downloader(self):
@@ -993,9 +991,9 @@ class JsonParserWebcrawlerTest(TestCase):
             self.assertEqual(response.status_code, 200)
             mock_enqueue.assert_called_once()
             call_kwargs = mock_enqueue.call_args.kwargs
-            self.assertIn("--ignore-global-filters", call_kwargs["args"])
+            self.assertTrue(call_kwargs["extra_options"]["crawl_request"]["ignore_global_filters"])
             self.assertIn("https://example.com/test1", call_kwargs["args"])
-            self.assertTrue(call_kwargs["override_options"].ignore_global_filters)
+            self.assertTrue(call_kwargs["override_options"]["ignore_global_filters"])
 
     def test_ignore_global_filters_kebab_case(self):
         from unittest.mock import patch
@@ -1012,8 +1010,8 @@ class JsonParserWebcrawlerTest(TestCase):
             self.assertEqual(response.status_code, 200)
             mock_enqueue.assert_called_once()
             call_kwargs = mock_enqueue.call_args.kwargs
-            self.assertIn("--ignore-global-filters", call_kwargs["args"])
-            self.assertTrue(call_kwargs["override_options"].ignore_global_filters)
+            self.assertTrue(call_kwargs["extra_options"]["crawl_request"]["ignore_global_filters"])
+            self.assertTrue(call_kwargs["override_options"]["ignore_global_filters"])
 
     def test_ignore_global_filters_top_level_flag(self):
         from unittest.mock import patch
@@ -1028,8 +1026,8 @@ class JsonParserWebcrawlerTest(TestCase):
             self.assertEqual(response.status_code, 200)
             mock_enqueue.assert_called_once()
             call_kwargs = mock_enqueue.call_args.kwargs
-            self.assertIn("--ignore-global-filters", call_kwargs["args"])
-            self.assertTrue(call_kwargs["override_options"].ignore_global_filters)
+            self.assertTrue(call_kwargs["extra_options"]["crawl_request"]["ignore_global_filters"])
+            self.assertTrue(call_kwargs["override_options"]["ignore_global_filters"])
 
     def test_ignore_global_filters_with_downloader(self):
         from unittest.mock import patch
@@ -1047,8 +1045,8 @@ class JsonParserWebcrawlerTest(TestCase):
             self.assertEqual(response.status_code, 200)
             mock_enqueue.assert_called_once()
             call_kwargs = mock_enqueue.call_args.kwargs
-            self.assertIn("--ignore-global-filters", call_kwargs["args"])
-            self.assertTrue(call_kwargs["override_options"].ignore_global_filters)
+            self.assertTrue(call_kwargs["extra_options"]["crawl_request"]["ignore_global_filters"])
+            self.assertTrue(call_kwargs["override_options"]["ignore_global_filters"])
 
     def _allow_add_deleted(self):
         from django.contrib.auth.models import Permission
@@ -1099,10 +1097,14 @@ class JsonParserWebcrawlerTest(TestCase):
                 data["message"], "Adding as deleted: 2 links (1 already in the database, won't be changed)"
             )
             self.assertEqual(data["result"], "2")
+            from django.conf import settings as django_settings
+            from workers.serialization import deserialize_settings_options
+
             call_kwargs = mock_enqueue.call_args.kwargs
-            self.assertEqual(call_kwargs["args"], [*links, "-reason", "nope"])
+            self.assertEqual(call_kwargs["args"], links)
+            self.assertEqual(call_kwargs["extra_options"]["crawl_request"]["reason"], "nope")
             self.assertEqual(call_kwargs["event_action"], "ADD_DELETED_GALLERY")
-            options = call_kwargs["override_options"]
+            options = deserialize_settings_options(django_settings.CRAWLER_SETTINGS, call_kwargs["override_options"])
             self.assertTrue(options.add_as_deleted)
             self.assertTrue(options.stop_nested)
             self.assertFalse([k for k, v in options.downloaders.items() if v >= 0 and not k.endswith("info")])
@@ -1115,7 +1117,7 @@ class JsonParserWebcrawlerTest(TestCase):
                     {"operation": "webcrawler", "args": {"link": "https://example.com/1", "as_deleted": value}}
                 )
             self.assertEqual(response.status_code, 200)
-            self.assertFalse(mock_enqueue.call_args.kwargs["override_options"].add_as_deleted)
+            self.assertFalse(mock_enqueue.call_args.kwargs["override_options"].get("add_as_deleted", False))
 
 
 class OperationalFixesTest(TestCase):
@@ -1376,9 +1378,7 @@ class OperationalFixesTest(TestCase):
         self.assertNotIn('onclick="alert(2)"', rendered)
         self.assertIn('autocomplete="off"', rendered)
 
-    def test_settings_views_superuser_and_redaction(self):
-        from viewer.templatetags.viewer_extras import format_setting_value
-
+    def test_settings_views_require_superuser(self):
         c_staff = Client()
         c_staff.force_login(self.admin_user)
 
@@ -1392,22 +1392,6 @@ class OperationalFixesTest(TestCase):
         c_super.force_login(self.super_user)
         resp = c_super.get(reverse("viewer:tools-id", args=["modify_settings_editor"]))
         self.assertEqual(resp.status_code, 200)
-
-        formatted = dict(
-            format_setting_value(
-                {
-                    "django_secret_key": "top-secret-value",
-                    "database": {"postgresql_password": "db-pass", "postgresql_user": "panda"},
-                    "config": {"general": {"django_secret_key": "raw"}},
-                    "wait_timer": 2.5,
-                }
-            )
-        )
-        self.assertEqual(formatted["django_secret_key"], "***REDACTED***")
-        self.assertEqual(formatted["database"]["postgresql_password"], "***REDACTED***")
-        self.assertEqual(formatted["database"]["postgresql_user"], "panda")
-        self.assertEqual(formatted["config"], "***REDACTED***")
-        self.assertEqual(formatted["wait_timer"], 2.5)
 
 
 class GalleryAndArchiveViewsTest(ClassTempMediaMixin, TestCase):

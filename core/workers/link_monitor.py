@@ -1,5 +1,6 @@
 import logging
 from datetime import datetime, timedelta
+from typing import Any
 
 import django.utils.timezone as django_tz
 from django.db import close_old_connections
@@ -78,57 +79,69 @@ class LinkMonitor(BaseScheduler):
         except Exception:
             pass
 
-    def _build_options(self, monitored_link: MonitoredLink) -> Settings:
-        current_settings = Settings(load_from_config=self.settings.config)
-        current_settings.silent_processing = True
-        current_settings.replace_metadata = True
-        current_settings.archive_origin = Archive.ORIGIN_WANTED_GALLERY
+    def _build_options(self, monitored_link: MonitoredLink) -> dict[str, Any]:
+        options: dict[str, Any] = {
+            "silent_processing": True,
+            "replace_metadata": True,
+            "archive_origin": Archive.ORIGIN_WANTED_GALLERY,
+            "monitored_link_id": monitored_link.pk,
+            "already_seen_links_mode": monitored_link.already_seen_links_mode,
+        }
+        provider_overrides: dict[str, Any] = {
+            "already_seen_links_mode": monitored_link.already_seen_links_mode,
+        }
+        if monitored_link.how_long_after_already_seen is not None:
+            secs = monitored_link.how_long_after_already_seen.total_seconds()
+            options["how_long_after_already_seen"] = secs
+            provider_overrides["how_long_after_already_seen"] = secs
         if monitored_link.proxy:
             logger.info("Using proxy: {}".format(monitored_link.proxy))
-            current_settings.proxy = monitored_link.proxy
-            for provider_settings in current_settings.providers.values():
-                provider_settings.proxy = monitored_link.proxy
+            options["proxy"] = monitored_link.proxy
+            provider_overrides["proxy"] = monitored_link.proxy
         if monitored_link.stop_page is not None:
             logger.info("Using stop page: {}".format(monitored_link.stop_page))
-            for provider_settings in current_settings.providers.values():
-                provider_settings.stop_page_number = monitored_link.stop_page
+            provider_overrides["stop_page_number"] = monitored_link.stop_page
         stop_on_seen_val = getattr(monitored_link, "stop_on_seen_link", None)
         if stop_on_seen_val == MonitoredLink.StopOnSeenChoices.ON or stop_on_seen_val in ("on", "ON", True):
             logger.info("Using stop on seen links: on for monitored link: {}".format(monitored_link.name))
-            current_settings.stop_on_seen_links = True
-            for provider_settings in current_settings.providers.values():
-                provider_settings.stop_on_seen_links = True
+            options["stop_on_seen_links"] = True
+            provider_overrides["stop_on_seen_links"] = True
         elif stop_on_seen_val == MonitoredLink.StopOnSeenChoices.OFF or stop_on_seen_val in ("off", "OFF", False):
             logger.info("Using stop on seen links: off for monitored link: {}".format(monitored_link.name))
-            current_settings.stop_on_seen_links = False
-            for provider_settings in current_settings.providers.values():
-                provider_settings.stop_on_seen_links = False
-        current_settings.monitored_link = monitored_link
-        current_settings.already_seen_links_mode = monitored_link.already_seen_links_mode
-        current_settings.how_long_after_already_seen = monitored_link.how_long_after_already_seen
-        for provider_settings in current_settings.providers.values():
-            provider_settings.monitored_link = monitored_link
-            provider_settings.already_seen_links_mode = monitored_link.already_seen_links_mode
-            provider_settings.how_long_after_already_seen = monitored_link.how_long_after_already_seen
-        return current_settings
+            options["stop_on_seen_links"] = False
+            provider_overrides["stop_on_seen_links"] = False
+        options["all_providers"] = provider_overrides
+        return options
 
-    def _enqueue_crawl(self, monitored_link: MonitoredLink, extra_args: list[str] | None = None) -> None:
-        """Queue the crawler for this link. The extra args select the phase to run in separate frequencies mode:
-        --capture-links-only only stores the new links, --skip-link-capture only processes the stored ones.
-        With no extra args the crawler runs both in sequence, as it always did."""
-        arguments_to_crawler = [monitored_link.url, "-wanted"]
-        if monitored_link.provider:
-            arguments_to_crawler.extend(["--include-providers", monitored_link.provider.slug])
-        if monitored_link.use_limited_wanted_galleries:
-            for wanted_gallery in monitored_link.limited_wanted_galleries.all():
-                arguments_to_crawler.extend(["--restrict-wanted-galleries", str(wanted_gallery.pk)])
-        if extra_args:
-            arguments_to_crawler.extend(extra_args)
+    def _enqueue_crawl(
+        self,
+        monitored_link: MonitoredLink,
+        *,
+        capture_links_only: bool = False,
+        skip_link_capture: bool = False,
+    ) -> None:
+        """Queue the crawler for this link using a typed ``WebCrawlRequest``."""
+        from core.base.crawl_requests import WebCrawlRequest
+
+        include_providers = [monitored_link.provider.slug] if monitored_link.provider else []
+        restrict_wg_ids = (
+            list(monitored_link.limited_wanted_galleries.values_list("pk", flat=True))
+            if monitored_link.use_limited_wanted_galleries
+            else []
+        )
+        request = WebCrawlRequest(
+            urls=[monitored_link.url],
+            wanted_only=True,
+            include_providers=include_providers,
+            restrict_wanted_gallery_ids=restrict_wg_ids,
+            capture_links_only=capture_links_only,
+            skip_link_capture=skip_link_capture,
+        )
         if self.web_queue is None:
             logger.warning("No web_queue configured for link monitor %s", self.link_name)
             return
-        self.web_queue.enqueue_args_list(
-            arguments_to_crawler,
+        self.web_queue.enqueue_request(
+            request,
             override_options=self._build_options(monitored_link),
             priority=monitored_link.priority,
         )
@@ -188,10 +201,10 @@ class LinkMonitor(BaseScheduler):
                 run_process = forced or self.seconds_until_process() < 1
                 if run_capture:
                     logger.info("Starting link capture for URL: {}".format(monitored_link.url))
-                    self._enqueue_crawl(monitored_link, ["--capture-links-only"])
+                    self._enqueue_crawl(monitored_link, capture_links_only=True)
                 if run_process:
                     logger.info("Starting captured links processing for URL: {}".format(monitored_link.url))
-                    self._enqueue_crawl(monitored_link, ["--skip-link-capture"])
+                    self._enqueue_crawl(monitored_link, skip_link_capture=True)
                 self._record_phase_runs(now, run_capture, run_process, seeded)
                 self.timer = monitored_link.shortest_interval.total_seconds()
             else:

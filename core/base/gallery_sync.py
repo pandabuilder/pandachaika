@@ -3,6 +3,8 @@ import typing
 
 from core.base.types import GalleryData
 from viewer.models import ArchiveManageEntry, Gallery, WantedGallery
+from viewer.services.archive_marks import ArchiveMarkService
+from viewer.services.mark_markup import wanted_gallery_ref
 from viewer.services.elasticsearch_index import ElasticsearchIndexService
 
 if typing.TYPE_CHECKING:
@@ -93,23 +95,16 @@ def sync_gallery_db_entry(
 
             if settings.recheck_wanted_on_update:
                 for single_wanted_invalidated in wanted_invalidated:
-                    mark_comment = (
-                        "The refreshed Gallery metadata invalidates the previously accepted WantedGallery: (special-link):({})({})"
-                    ).format(single_wanted_invalidated.title, single_wanted_invalidated.get_absolute_url())
-
+                    # One mark per invalidated wanted gallery.
                     if not ArchiveManageEntry.objects.filter(
-                        archive=archive, mark_reason="invalidated_wanted", mark_comment=mark_comment
+                        archive=archive,
+                        mark_reason="invalidated_wanted",
+                        references__target_wanted_gallery=single_wanted_invalidated,
                     ).exists():
-                        ArchiveManageEntry.objects.update_or_create(
-                            archive=archive,
-                            mark_reason="invalidated_wanted",
-                            mark_comment=mark_comment,
-                            defaults={
-                                "mark_priority": 5.0,
-                                "mark_check": True,
-                                "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                            },
-                        )
+                        mark_comment = (
+                            "The refreshed Gallery metadata invalidates the previously accepted WantedGallery: {}"
+                        ).format(wanted_gallery_ref(single_wanted_invalidated.pk, single_wanted_invalidated.title))
+                        ArchiveMarkService.add_system_mark(archive, "invalidated_wanted", mark_comment, 5.0)
 
             archive_banned_result: bool = False
 
@@ -122,15 +117,6 @@ def sync_gallery_db_entry(
             if banned_result and not archive_banned_result:
                 mark_comment = "The refreshed Gallery has added banned data:\n{}".format(banned_reasons)
 
-                ArchiveManageEntry.objects.update_or_create(
-                    archive=archive,
-                    mark_reason="banned_data",
-                    defaults={
-                        "mark_comment": mark_comment,
-                        "mark_priority": 5.0,
-                        "mark_check": True,
-                        "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                    },
-                )
+                ArchiveMarkService.set_system_mark(archive, "banned_data", mark_comment, 5.0)
 
         return gallery_db_entry

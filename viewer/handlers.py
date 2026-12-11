@@ -1,7 +1,7 @@
 import logging
 import typing
 
-from django.db.models.signals import m2m_changed, post_delete, post_save, pre_save
+from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 
 from viewer.models import Gallery, Archive, ArchiveTag, WantedGallery, ArchiveGroupEntry
@@ -25,6 +25,32 @@ for _tracked_model in (Gallery, Archive):
 m2m_changed.connect(record_gallery_tags, sender=Gallery.tags.through, dispatch_uid="change_log_gallery_tags")
 post_save.connect(record_archive_custom_tag_save, sender=ArchiveTag, dispatch_uid="change_log_archive_custom_tag_save")
 post_delete.connect(record_archive_custom_tag_delete, sender=ArchiveTag, dispatch_uid="change_log_archive_custom_tag_delete")
+
+
+# Archive marks pointing at a deleted archive, gallery or wanted gallery: their references are deleted with it, then
+# (after the transaction) the generated marks are rebuilt without the line and the others rendered as "deleted".
+_MARK_TARGET_KWARG = {Archive: "archive_id", Gallery: "gallery_id", WantedGallery: "wanted_gallery_id"}
+
+
+def collect_marks_to_refresh(sender: typing.Any, instance: typing.Any, **kwargs: typing.Any) -> None:
+    from viewer.services.archive_marks import ArchiveMarkService
+
+    instance._marks_to_refresh = ArchiveMarkService.marks_referencing(**{_MARK_TARGET_KWARG[sender]: instance.pk})
+
+
+def refresh_marks_after_delete(sender: typing.Any, instance: typing.Any, **kwargs: typing.Any) -> None:
+    from viewer.services.archive_marks import ArchiveMarkService
+
+    ArchiveMarkService.schedule_refresh_marks(getattr(instance, "_marks_to_refresh", ()))
+
+
+for _mark_target_model in _MARK_TARGET_KWARG:
+    pre_delete.connect(
+        collect_marks_to_refresh, sender=_mark_target_model, dispatch_uid=f"marks_collect_{_mark_target_model.__name__}"
+    )
+    post_delete.connect(
+        refresh_marks_after_delete, sender=_mark_target_model, dispatch_uid=f"marks_refresh_{_mark_target_model.__name__}"
+    )
 
 
 @receiver(pre_save, sender=Archive)

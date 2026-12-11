@@ -24,7 +24,7 @@ def restart_web_server(request: HttpRequest) -> str:
     in each worker, so they are reloaded. Modules already imported by the master at startup (models,
     ``core``) are only reloaded by restarting the whole process.
 
-    Other backends (CherryPy) restart their engine through SIGUSR2 on the current process.
+    Other POSIX WSGI servers fall back to SIGUSR2 on the current process.
     """
     if is_gunicorn_request(request):
         if not hasattr(signal, "SIGHUP"):  # pragma: no cover - gunicorn is not available on Windows

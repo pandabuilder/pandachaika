@@ -14,7 +14,6 @@ from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
 
-from core.base.setup import Settings
 from viewer.models import Archive, ArchiveFileCheck, ArchiveFileCheckIssue, SavedFilterPreset
 from viewer.services.archive_file_check import (
     MAX_ARCHIVE_IDS,
@@ -195,23 +194,25 @@ def _rerun_check(request: HttpRequest, check: ArchiveFileCheck) -> HttpResponse:
 
 
 def _queue_downloads(request: HttpRequest, archives: QuerySet[Archive]) -> int:
+    from core.base.crawl_requests import WebCrawlRequest
+
     queued = 0
     for archive in archives.filter(gallery__isnull=False).select_related("gallery"):
         if archive.gallery is None:
             continue
         # Force replace_metadata when queueing from this list, since it's mostly used to download non-used.
-        current_settings = Settings(load_from_config=crawler_settings.config)
-        current_settings.replace_metadata = True
-        current_settings.retry_failed = True
-        current_settings.redownload = True
+        overrides: dict[str, object] = {
+            "replace_metadata": True,
+            "retry_failed": True,
+            "redownload": True,
+            "archive_user": request.user,
+            "event_action": "DOWNLOAD",
+        }
         if archive.reason:
-            current_settings.archive_reason = archive.reason
-        current_settings.archive_user = request.user
-        current_settings.event_action = "DOWNLOAD"
-        client.enqueue(
-            args=[archive.gallery.get_link()],
-            task_type="web_crawler",
-            override_options=current_settings,
+            overrides["archive_reason"] = archive.reason
+        client.enqueue_web_crawler(
+            WebCrawlRequest(urls=[archive.gallery.get_link()]),
+            override_options=overrides,
             user=request.user,
             reason=archive.reason,
             event_action="DOWNLOAD",

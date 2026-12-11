@@ -201,7 +201,7 @@ Authentication is accepted via:
   request needs returns `403` (`insufficient_scope`). On the legacy routes such a token is treated as no token.
 
   Create, list and revoke your tokens from the profile page (**Long-lived Access Tokens**), or with
-  `manage.py user-management -un <user> -ct <name> [--token-expiry-days N] [--token-scopes read,write]`.
+  `manage.py user_management -un <user> -ct <name> [--token-expiry-days N] [--token-scopes read,write]`.
   Each token has:
 
   | Property | Description |
@@ -231,7 +231,7 @@ For session-based integration, helper endpoints are available in [`viewer/views/
   ```json
   {"success": true, "message": "Logged out."}
   ```
-- **Web Action Routes (`POST`-only)**: All state-changing web/collaborator/admin routes require HTTP `POST` (with Django CSRF protection for session-authenticated browsers) and return `405 Method Not Allowed` on `GET`. This includes `/logout/`, `/web-queue/<operation>/<arguments>/`, `/user-archive-preferences/<archive_pk>/<setting>/`, `/archive/<id>/extract/`, `/archive/<id>/reduce/`, `/archive/<id>/check-convert-type/`, `/archive/<id>/mark-similar-archives/`, `/archive/<id>/generate-matches/`, `/update/<id>/...`, `/col-update/<id>/...`, `/col-gallery-update/<id>/...`, `/gallery/<id>/<tool>/`, `/gallery-find/<tool>/`, `/wanted-gallery/<id>/` tool actions, and `/archive-group/<id|slug>/` (`extract_all`). Automation and third-party scripts should use the token-authenticated `/api/v1/` and `/api/v1/remote/` endpoints instead.
+- **Web Action Routes (`POST`-only)**: All state-changing web/collaborator/admin routes require HTTP `POST` (with Django CSRF protection for session-authenticated browsers) and return `405 Method Not Allowed` on `GET`. This includes `/logout/`, `/user-archive-preferences/<archive_pk>/<setting>/`, `/archive/<id>/extract/`, `/archive/<id>/reduce/`, `/archive/<id>/check-convert-type/`, `/archive/<id>/mark-similar-archives/`, `/archive/<id>/generate-matches/`, `/update/<id>/...`, `/col-update/<id>/...`, `/col-gallery-update/<id>/...`, `/gallery/<id>/<tool>/`, `/gallery-find/<tool>/`, `/wanted-gallery/<id>/` tool actions, and `/archive-group/<id|slug>/` (`extract_all`). Automation and third-party scripts should use the token-authenticated `/api/v1/` and `/api/v1/remote/` endpoints instead.
 
 ### 4. Permissions for Write Operations
 All `POST`, `PUT`, and `DELETE` requests require an authenticated user with specific model permissions:
@@ -287,6 +287,8 @@ Detailed endpoint references and request/response examples are organized into th
 | **[archives.md](archives.md)** | Archives, Images & Downloads | `archive`, `archives`, `at`, `ah`, `aof`, `aid`, `sha1`, `qa`, `q`, `as` |
 | **[wanted_galleries.md](wanted_galleries.md)** | Wanted Galleries & Tracking | `wanted-gallery`, `wanted-galleries`, `wanted-galleries-search`, `wanted-tags` |
 | **[archive_groups.md](archive_groups.md)** | Archive Groups & Collections | `archive-group`, `archive-group-entry`, `archive-group-entry-archive` |
+| **[bookmarks.md](bookmarks.md)** | Bookmarked pages (image viewer) | `bookmarks`, `bookmark` |
+| **[reading_history.md](reading_history.md)** | Reading history (image viewer) | `reading-progress`, `reading-history`, `reading-stats` |
 | **[admin_report.md](admin_report.md)** | Staff Admin Report JSON | `/admin-report/?format=json` |
 | **[json_parser.md](json_parser.md)** | Remote Operations API (`/api/v1/remote/`) | `webcrawler`, `match_archive`, `match_archive_internally`, `?gc=` |
 
@@ -302,6 +304,7 @@ Below is the complete list of available commands on `/api/v1/` (and the legacy `
 | `task` | Task | `?task=<id>` | Background task status *(auth required)* |
 | `tasks` | Task | `?tasks=<id>,<id>...` | Batch background task status *(auth required)* |
 | `me` | User | `?me` | The authenticated user *(auth required)* |
+| `bookmarks` | ArchiveBookmark | `?bookmarks[&archive=<id>&q=<text>&page=&limit=]` | Your bookmarked pages and page ranges *(auth required)* |
 | `archive-reader` | Archive | `?archive-reader=<id>[&position=N]` | Archive details for the image viewer, with one image |
 | `archive-images` | Archive | `?archive-images=<id>&i=<pos>&i=<pos>...` | Extracted image URLs and sizes, in the requested order |
 | `archives-browse` | Archive | `?archives-browse[&...filters&page=&limit=]` | Paginated archive list, filtered like the search page |
@@ -340,6 +343,7 @@ Below is the complete list of available commands on `/api/v1/` (and the legacy `
 | :--- | :--- | :--- | :--- | :--- |
 | `update-metadata` | Gallery | `?update-metadata=[&gid=<gid>&provider=<p>]` | `viewer.update_metadata` | Enqueue metadata update for gallery(ies) by `gid`, `gids`, `gallery`, or `archive`; returns `task_id`/`status_url` |
 | `extract-archive` | Archive | `?extract-archive=<id>` | `viewer.expand_archive` | Extract an archive's images |
+| `bookmark` | ArchiveBookmark | `?bookmark` | Any user | Bookmark a page or range of pages of an archive |
 | `reduce-archive` | Archive | `?reduce-archive=<id>` | `viewer.expand_archive` | Remove an archive's extracted images |
 | `archive-group` | ArchiveGroup | `?archive-group=` | `viewer.change_archivegroup` | Create archive group with initial entries |
 | `archive-group-entry` | ArchiveGroupEntry | `?archive-group-entry=<group_id>` | `viewer.change_archivegroupentry` | Append an entry to an archive group |
@@ -352,6 +356,7 @@ Below is the complete list of available commands on `/api/v1/` (and the legacy `
 | `gallery` | Gallery | `?gallery=<id>` | `viewer.mark_delete_gallery` / `viewer.approve_gallery` | Change gallery status to `deleted`, `denied`, or `normal` by internal ID |
 | `archive-group` | ArchiveGroup | `?archive-group=<group_id>` | `viewer.change_archivegroup` | Update archive group metadata and entries |
 | `archive-group-entry` | ArchiveGroupEntry | `?archive-group-entry=<entry_id>` | `viewer.change_archivegroupentry` | Update an existing archive group entry |
+| `bookmark` | ArchiveBookmark | `?bookmark=<id>` | Owner | Update one of your bookmarks |
 | `wanted-gallery` | WantedGallery | `?wanted-gallery=<id>` | `viewer.change_wantedgallery` | Update an existing wanted gallery |
 
 ### DELETE Commands
@@ -361,5 +366,6 @@ Below is the complete list of available commands on `/api/v1/` (and the legacy `
 | `gid` | Gallery/Archive | `?gid=<gid>[&provider=<p>]` | `viewer.delete_archive` | Queue deletion of archive(s) associated with a gallery by GID; returns `task_ids`/`status_url` |
 | `gallery` | Gallery/Archive | `?gallery=<id>` | `viewer.delete_archive` | Queue deletion of archive(s) associated with a gallery by internal ID; returns `task_ids`/`status_url` |
 | `archive-group` | ArchiveGroup | `?archive-group=<group_id>` | `viewer.delete_archivegroup` | Delete an archive group |
+| `bookmark` | ArchiveBookmark | `?bookmark=<id>` | Owner | Delete one of your bookmarks |
 | `archive-group-entry` | ArchiveGroupEntry | `?archive-group-entry=<entry_id>` | `viewer.delete_archivegroupentry` | Delete an archive group entry |
 | `wanted-gallery` | WantedGallery | `?wanted-gallery=<id>` | `viewer.delete_wantedgallery` | Delete a wanted gallery |

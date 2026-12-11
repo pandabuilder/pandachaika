@@ -7,8 +7,9 @@ from django.core.paginator import Paginator
 from django.db.models import F, QuerySet
 from django.http import HttpRequest
 
-from viewer.models import Archive, SavedFilterPreset, UserArchivePrefs
+from viewer.models import Archive, SavedFilterPreset
 from viewer.services.archive_selection import apply_relative_date_filters
+from viewer.services.bookmarks import filter_favorite_archives
 from viewer.services.filter_presets import get_usable_preset, merge_preset_into_querydict
 from viewer.views.head import archive_filter_keys, filter_archives_simple
 
@@ -67,10 +68,7 @@ class LatestArchivesFeed(Feed):
             results = apply_relative_date_filters(results, relative_params)
 
         if authenticated and params.get("only_favorites") and isinstance(request.user.id, int):
-            user_arch_ids = UserArchivePrefs.objects.filter(user=request.user.id, favorite_group__gt=0).values_list(
-                "archive"
-            )
-            results = results.filter(id__in=user_arch_ids)
+            results = filter_favorite_archives(results, request.user.id)
 
         if not authenticated:
             results = results.filter(public=True).order_by(F("public_date").desc(nulls_last=True))

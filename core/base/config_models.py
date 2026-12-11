@@ -208,10 +208,6 @@ class GeneralSettings(BaseConfigModel):
         default=10.0,
         description="Polling interval (in seconds) for querying torrent client and H@H download progress.",
     )
-    cherrypy_auto_restart: bool = Field(
-        default=False,
-        description="Automatically reload the web server when source file modifications are detected (CherryPy engine only).",
-    )
     stop_on_seen_links: bool = Field(
         default=False,
         description="Global default to stop processing when encountering a link seen before.",
@@ -256,6 +252,13 @@ class GeneralSettings(BaseConfigModel):
     auto_match_phash_tags_archives: bool = Field(
         default=False,
         description="Automatically correlate perceptual hash tags across similar archives in the database.",
+    )
+    reciprocal_similarity_marks: bool = Field(
+        default=False,
+        description=(
+            "When an archive's similarity marks list another archive, also add it to the other archive's mark of "
+            "the same kind, and remove it when it's no longer found. Binned archives don't get new marks."
+        ),
     )
     default_wanted_publisher: str = Field(
         default="",
@@ -633,6 +636,94 @@ class CloningImageToolSettings(BaseConfigModel):
     )
 
 
+class ArchiveAnalysisToolConfig(BaseConfigModel):
+    """External command-line analyzer invoked per archive by /archive-analysis/."""
+
+    enable: bool = Field(
+        default=True,
+        description="Enable this archive analysis tool.",
+    )
+    name: str = Field(
+        default="",
+        description="Display name shown in the UI (defaults to the tool key if omitted).",
+    )
+    description: str = Field(
+        default="",
+        description="Human-readable description of what this analyzer detects.",
+    )
+    executable_path: str = Field(
+        default="",
+        description=(
+            "Command template executed without a shell. Supports '{archive}', '{archive_id}', and '{title}' "
+            "placeholders (if '{archive}' is omitted, the archive file path is appended as the final argument). "
+            "Must print a JSON verdict object to stdout."
+        ),
+    )
+    extra_arguments: list[str] | str = Field(
+        default_factory=list,
+        description="Optional extra CLI arguments appended to the command.",
+    )
+    timeout: int = Field(
+        default=120,
+        ge=5,
+        description="Per-archive subprocess timeout in seconds.",
+    )
+    default_mark_reason: str = Field(
+        default="bloated_archive",
+        description="Default ArchiveManageEntry mark_reason used when writing system marks if the tool omits one.",
+    )
+    default_priority: float = Field(
+        default=2.0,
+        description="Default mark priority (0-5) used if the tool omits severity/priority.",
+    )
+    clear_mark_on_pass: bool = Field(
+        default=False,
+        description="When writing marks during a run, clear any existing system mark with default_mark_reason if an archive passes.",
+    )
+
+    def get_label(self, fallback_key: str = "") -> str:
+        if self.name and self.name.strip():
+            return self.name.strip()
+        return fallback_key or "analyzer"
+
+
+class ArchiveAnalysisSettings(BaseConfigModel):
+    """Configuration for external archive quality / bloat / upscale analysis tools."""
+
+    enable: bool = Field(
+        default=False,
+        description="Enable the /archive-analysis/ external analyzer integration.",
+    )
+    default_tool: str = Field(
+        default="",
+        description="Key of the default analysis tool selected in the UI.",
+    )
+    tools: dict[str, ArchiveAnalysisToolConfig] = Field(
+        default_factory=dict,
+        description="Named external archive analysis tools (key -> ArchiveAnalysisToolConfig).",
+    )
+
+    def enabled_tools(self) -> dict[str, ArchiveAnalysisToolConfig]:
+        if not self.enable:
+            return {}
+        return {
+            key: tool
+            for key, tool in self.tools.items()
+            if tool.enable and bool((tool.executable_path or "").strip())
+        }
+
+    def get_tool(self, key: str) -> ArchiveAnalysisToolConfig | None:
+        return self.enabled_tools().get(key)
+
+    def resolve_default_tool_key(self) -> str:
+        enabled = self.enabled_tools()
+        if not enabled:
+            return ""
+        if self.default_tool and self.default_tool in enabled:
+            return self.default_tool
+        return next(iter(enabled))
+
+
 class MailSettings(BaseConfigModel):
     """SMTP email notifications for server errors and gallery submissions."""
 
@@ -666,7 +757,7 @@ class MailSettings(BaseConfigModel):
         description="SMTP password for authentication.",
     )
     subject: str = Field(
-        default="CherryPy Error",
+        default="Panda Backup Error",
         description="Subject line for error notification emails.",
     )
 
@@ -746,11 +837,11 @@ class ElasticSearchSettings(BaseConfigModel):
 
 
 class WebServerSettings(BaseConfigModel):
-    """Web server configuration for WSGI hosting (Gunicorn or CherryPy)."""
+    """Web server configuration for WSGI hosting (Gunicorn on Unix, Waitress on Windows)."""
 
     backend: str = Field(
         default="gunicorn",
-        description="Webserver backend to use: 'gunicorn' (recommended for production) or 'cherrypy'.",
+        description="Webserver backend to use: 'gunicorn' (default on Unix, recommended for production) or 'waitress' (Windows fallback).",
     )
     bind_address: str = Field(
         default="0.0.0.0",
@@ -766,7 +857,7 @@ class WebServerSettings(BaseConfigModel):
     )
     enable_ssl: bool = Field(
         default=False,
-        description="Enable HTTPS/SSL on the web server directly.",
+        description="Enable HTTPS/SSL on the web server directly (Gunicorn only).",
     )
     ssl_certificate: str = Field(
         default="/home/panda/certs/panda.crt",
@@ -784,13 +875,13 @@ class WebServerSettings(BaseConfigModel):
         default=False,
         description="Print web server logs to console screen / stdout.",
     )
+    auto_reload: bool = Field(
+        default=False,
+        description="Automatically reload the web server when Python source files change (Gunicorn only; for development).",
+    )
     socket_queue_size: int = Field(
         default=5,
         description="TCP listen backlog size for incoming connection queues.",
-    )
-    thread_pool: int = Field(
-        default=10,
-        description="Worker thread pool size for request handling (CherryPy only).",
     )
     workers: int = Field(
         default=4,
@@ -798,11 +889,11 @@ class WebServerSettings(BaseConfigModel):
     )
     threads: int = Field(
         default=1,
-        description="Number of threads per worker process (Gunicorn only).",
+        description="Number of threads per worker process (Gunicorn) or worker thread count (Waitress, defaults to 4 when left at 1).",
     )
     timeout: int = Field(
         default=60,
-        description="Worker timeout in seconds before restarting unresponsive workers (Gunicorn only).",
+        description="Worker/channel timeout in seconds before restarting unresponsive workers or closing idle channels.",
     )
 
     def update_from_dict(self, data: dict[str, Any]) -> None:
@@ -1194,6 +1285,13 @@ class RetentionSettings(BaseConfigModel):
             "Only real changes are stored, so keeping them for long is cheap."
         ),
     )
+    reading_history_days: int = Field(
+        default=0,
+        description=(
+            "Retention in days for reading sessions of the image viewer (0, the default, keeps them forever). "
+            "The per-page totals aren't pruned: there's one row per page read, so they don't grow over time."
+        ),
+    )
     session_days: int = Field(
         default=1,
         description=(
@@ -1255,6 +1353,45 @@ class AdminReportSettings(BaseConfigModel):
         default=15.0,
         gt=0,
         description="Minutes between checks for reports that are due.",
+    )
+
+
+class ReadingHistorySettings(BaseConfigModel):
+    """Reading history recorded by the image viewer (/new-image-viewer/) for the users who turn it on.
+
+    Only the viewer records it, and only for logged-in users who enabled it on their profile (and didn't pause it in
+    the viewer). Image requests and the other archive pages are never recorded.
+    """
+
+    enable: bool = Field(
+        default=False,
+        description=(
+            "Let users record their reading history in the image viewer. Each user still has to turn it on in their "
+            "profile."
+        ),
+    )
+    min_view_seconds: float = Field(
+        default=1.5,
+        ge=0,
+        description="Seconds a page must be on screen to count as viewed, so flipping through pages doesn't count.",
+    )
+    max_view_seconds: float = Field(
+        default=300.0,
+        gt=0,
+        description="Longest time one view of a page can add, so a viewer left open doesn't count as hours of reading.",
+    )
+    session_gap_minutes: float = Field(
+        default=30.0,
+        gt=0,
+        description="Minutes without reading an archive after which reading it again starts a new session.",
+    )
+    max_session_views: int = Field(
+        default=5000,
+        ge=0,
+        description=(
+            "Most page views kept in a session's page sequence. Later views still count in the session and page "
+            "totals."
+        ),
     )
 
 
@@ -1915,6 +2052,10 @@ class PandaGalleryConfig(BaseConfigModel):
         default_factory=CloningImageToolSettings,
         description="Tool configuration for external image post-processing during archive cloning.",
     )
+    archive_analysis: ArchiveAnalysisSettings = Field(
+        default_factory=ArchiveAnalysisSettings,
+        description="External archive quality, bloat, and upscale analysis tools for /archive-analysis/.",
+    )
     allowed: AllowedSettings = Field(
         default_factory=AllowedSettings,
         description="Operational permission flags for redownloads, metadata overwrites, and conversions.",
@@ -2007,7 +2148,7 @@ class PandaGalleryConfig(BaseConfigModel):
     )
     webserver: WebServerSettings = Field(
         default_factory=WebServerSettings,
-        description="WSGI web server configuration (Gunicorn / CherryPy).",
+        description="WSGI web server configuration (Gunicorn / Waitress).",
     )
     urls: UrlSettings = Field(
         default_factory=UrlSettings,
@@ -2028,6 +2169,10 @@ class PandaGalleryConfig(BaseConfigModel):
     admin_report: AdminReportSettings = Field(
         default_factory=AdminReportSettings,
         description="Admin report email scheduler.",
+    )
+    reading_history: ReadingHistorySettings = Field(
+        default_factory=ReadingHistorySettings,
+        description="Reading history recorded by the image viewer.",
     )
     cold_storage: ColdStorageSettings = Field(
         default_factory=ColdStorageSettings,
@@ -2184,10 +2329,6 @@ general:
   # Default: 10.0
   download_progress_checker_cycle_timer: 10.0
 
-  # Reload the web server when Python file modifications are detected (CherryPy engine only).
-  # Default: false
-  cherrypy_auto_restart: false
-
   # Automatically discard/skip galleries containing these tags during crawling and matching.
   # Default: filtered languages
   banned_tags:
@@ -2238,6 +2379,12 @@ general:
   # Automatically correlate perceptual hash tags across similar archives.
   # Default: false
   auto_match_phash_tags_archives: false
+
+  # When the similarity marks of an archive list another archive, also add this archive to the other archive's mark
+  # of the same kind (same CRC32, file info or title, shared SHA1 or pHash pages), and remove it when it's no longer
+  # found. Binned archives don't get new marks.
+  # Default: false
+  reciprocal_similarity_marks: false
 
   # Default publisher name applied when creating new wanted gallery entries.
   # Default: ''
@@ -2370,6 +2517,36 @@ cloning_image_tool:
   # Additional CLI arguments passed to the executable.
   # Default: []
   extra_arguments: []
+
+# ------------------------------------------------------------------------------
+# External Archive Analysis Tools (/archive-analysis/)
+# Optional command-line analyzers run per archive in background workers to detect
+# bloated containers, over-saved JPEGs, fake PNGs, or upscaled images.
+# Each tool prints a single JSON verdict object to stdout.
+# ------------------------------------------------------------------------------
+archive_analysis:
+  # Enable the /archive-analysis/ external analyzer integration.
+  # Default: false
+  enable: false
+
+  # Key of the default tool pre-selected in the UI (must match a key under 'tools').
+  # Default: ''
+  default_tool: ''
+
+  # Named external analysis tools. Example:
+  # tools:
+  #   bloat_analyzer:
+  #     enable: true
+  #     name: 'Bloat & Upscale Analyzer'
+  #     description: 'Checks PNG/JPEG encoding bloat, fake PNGs, 16-bit RGBA waste, and classical upscaling (resdet).'
+  #     executable_path: 'python3 scripts/archive_bloat_analyzer.py {archive}'
+  #     extra_arguments: ['--samples', '6']
+  #     timeout: 120
+  #     default_mark_reason: 'bloated_archive'
+  #     default_priority: 2.0
+  #     clear_mark_on_pass: false
+  # Default: {}
+  tools: {}
 
 # ------------------------------------------------------------------------------
 # Matchers & Downloaders Priorities
@@ -2538,8 +2715,8 @@ mail_logging:
   to: ''
 
   # Subject line for error emails.
-  # Default: 'CherryPy Error'
-  subject: 'CherryPy Error'
+  # Default: 'Panda Backup Error'
+  subject: 'Panda Backup Error'
 
   # SMTP authentication username.
   username: ''
@@ -2596,7 +2773,7 @@ elasticsearch:
 
   # Enable the content index (page transcripts, speech bubbles and contextual metrics from
   # manga-extractor) and the Content Search page. Archives are indexed when their contextual
-  # info is extracted; fill it for existing ones with: manage.py push-to-index -rc -pc
+  # info is extracted; fill it for existing ones with: manage.py push_to_index -rc -pc
   # Default: false
   enable_content: false
 
@@ -2861,10 +3038,10 @@ ftps:
 
 # ------------------------------------------------------------------------------
 # Web Server Configuration
-# WSGI web server hosting options for Gunicorn (production) or CherryPy.
+# WSGI web server hosting options for Gunicorn (Unix/production) or Waitress (Windows).
 # ------------------------------------------------------------------------------
 webserver:
-  # WSGI server engine: 'gunicorn' (recommended for production) or 'cherrypy'.
+  # WSGI server engine: 'gunicorn' (default on Unix, recommended for production) or 'waitress' (Windows fallback).
   # Default: gunicorn
   backend: gunicorn
 
@@ -2880,7 +3057,7 @@ webserver:
   # Default: null
   socket_file: null
 
-  # Enable direct HTTPS/SSL termination in the web server.
+  # Enable direct HTTPS/SSL termination in the web server (Gunicorn only).
   # Default: false
   enable_ssl: false
 
@@ -2898,23 +3075,23 @@ webserver:
   # Default: false
   log_to_screen: false
 
+  # Reload the web server when Python source file modifications are detected (Gunicorn only; for development).
+  # Default: false
+  auto_reload: false
+
   # Socket listen backlog queue size for incoming TCP connections.
   # Default: 5
   socket_queue_size: 5
-
-  # Thread pool size for handling concurrent requests (CherryPy only).
-  # Default: 10
-  thread_pool: 10
 
   # Number of worker processes (Gunicorn only).
   # Default: 4
   workers: 4
 
-  # Number of worker threads per process (Gunicorn only).
+  # Number of worker threads per process (Gunicorn), or worker thread count (Waitress; defaults to 4 when left at 1).
   # Default: 1
   threads: 1
 
-  # Worker request timeout in seconds before restarting unresponsive workers (Gunicorn only).
+  # Worker/channel timeout in seconds before restarting unresponsive workers or closing idle channels.
   # Default: 60
   timeout: 60
 
@@ -3041,6 +3218,11 @@ retention:
   # 0 to disable pruning for this entity (keep them forever). Default: 0
   history_days: 0
 
+  # Days to retain reading sessions recorded by the image viewer (reading_history).
+  # The per-page totals are kept: there's one row per page read.
+  # 0 to disable pruning for this entity (keep them forever). Default: 0
+  reading_history_days: 0
+
   # Days past expiry to retain expired Django sessions (django_session).
   # 0 to disable pruning for this entity. Default: 1
   session_days: 1
@@ -3064,6 +3246,37 @@ admin_report:
   # this long after its scheduled time.
   # Default: 15.0
   check_interval_minutes: 15.0
+
+# ------------------------------------------------------------------------------
+# Reading History
+# The image viewer (/new-image-viewer/) records what logged-in users read:
+# reading sessions (when, how long, the sequence of pages) and how many times
+# and how long each page was viewed. Each user turns it on in their profile,
+# and can pause it in the viewer. Image requests and the other archive pages
+# are never recorded. Anonymous visitors are never recorded.
+# ------------------------------------------------------------------------------
+reading_history:
+  # Let users record their reading history (off for everyone when false).
+  # Default: false
+  enable: false
+
+  # Seconds a page must be on screen to count as viewed.
+  # Default: 1.5
+  min_view_seconds: 1.5
+
+  # Longest time one view of a page can add (a viewer left open on a page).
+  # Default: 300.0
+  max_view_seconds: 300.0
+
+  # Minutes without reading an archive after which reading it again starts a
+  # new session.
+  # Default: 30.0
+  session_gap_minutes: 30.0
+
+  # Most page views kept in a session's page sequence. Later views still count
+  # in the totals.
+  # Default: 5000
+  max_session_views: 5000
 
 # ------------------------------------------------------------------------------
 # Archive Cold Storage (S3-compatible Object Storage)

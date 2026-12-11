@@ -14,7 +14,6 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from core.base.setup import Settings
 from viewer.forms import ReleaseSeriesForm
 from viewer.models import Archive, ArchiveGroup, ReleaseSeries, ReleaseSeriesDismissal
 from viewer.services import release_series as rs
@@ -357,19 +356,21 @@ def release_series_backlog_add(request: HttpRequest) -> JsonResponse:
         return JsonResponse({"error": f"Too many links (max {MAX_BACKLOG_URLS})."}, status=400)
     reason = request.POST.get("reason", "").strip()[:200]
 
-    current_settings = Settings(load_from_config=crawler_settings.config)
-    current_settings.replace_metadata = False
-    current_settings.retry_failed = True
+    from core.base.crawl_requests import WebCrawlRequest
+
+    overrides: dict[str, object] = {
+        "replace_metadata": False,
+        "retry_failed": True,
+        "archive_user": request.user,
+        "archive_origin": Archive.ORIGIN_ADD_URL,
+        "event_action": "ADD",
+    }
     if reason:
-        current_settings.archive_reason = reason
-        current_settings.gallery_reason = reason
-    current_settings.archive_user = request.user
-    current_settings.archive_origin = Archive.ORIGIN_ADD_URL
-    current_settings.event_action = "ADD"
-    task = client.enqueue(
-        args=urls,
-        task_type="web_crawler",
-        override_options=current_settings,
+        overrides["archive_reason"] = reason
+        overrides["gallery_reason"] = reason
+    task = client.enqueue_web_crawler(
+        WebCrawlRequest(urls=urls),
+        override_options=overrides,
         user=request.user,
         reason=reason,
         event_action="ADD",

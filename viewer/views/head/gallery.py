@@ -22,7 +22,6 @@ from django.http.request import QueryDict
 from django.shortcuts import redirect, render
 from django.templatetags.static import static
 
-from core.base.setup import Settings
 from viewer.forms import GallerySearchForm
 from viewer.models import (
     Archive,
@@ -59,27 +58,29 @@ def process_gallery_page(request: HttpRequest, gallery: Gallery, tool: str | Non
     response = safe_redirect_back(request, gallery.get_absolute_url())
 
     if request.user.has_perm("viewer.download_gallery") and tool == "download":
+        from core.base.crawl_requests import WebCrawlRequest
+
         downloader = request.POST.get("downloader") or request.GET.get("downloader")
         if downloader and request.user.is_staff:
-            current_settings = Settings(load_from_config=crawler_settings.config)
-            current_settings.allow_downloaders_only([downloader], True, True, True)
-            task = client.enqueue(
-                args=[gallery.get_link()],
-                task_type="web_crawler",
-                override_options=current_settings,
+            task = client.enqueue_web_crawler(
+                WebCrawlRequest(urls=[gallery.get_link()]),
+                override_options={
+                    "allow_downloaders_only": {
+                        "downloaders": [downloader],
+                        "replace_existing": True,
+                        "retry_failed": True,
+                        "redownload": True,
+                    }
+                },
                 user=request.user,
             )
             message = f"Queued gallery download with {downloader}."
         else:
             # Since this is used from the gallery page mainly to download an already added gallery using
             # downloader settings, force replace_metadata and retry_failed
-            current_settings = Settings(load_from_config=crawler_settings.config)
-            current_settings.replace_metadata = True
-            current_settings.retry_failed = True
-            task = client.enqueue(
-                args=[gallery.get_link()],
-                task_type="web_crawler",
-                override_options=current_settings,
+            task = client.enqueue_web_crawler(
+                WebCrawlRequest(urls=[gallery.get_link()]),
+                override_options={"replace_metadata": True, "retry_failed": True},
                 user=request.user,
             )
             message = "Queued gallery download."
@@ -230,25 +231,27 @@ def gallery_enter_reason(request: HttpRequest, pk: int, tool: str | None = None)
         if "confirm_tool" in p:
 
             if request.user.has_perm("viewer.download_gallery") and tool == "download":
+                from core.base.crawl_requests import WebCrawlRequest
+
                 if "downloader" in request.GET and request.user.is_staff:
-                    current_settings = Settings(load_from_config=crawler_settings.config)
-                    current_settings.allow_downloaders_only([request.GET["downloader"]], True, True, True)
-                    client.enqueue(
-                        args=[gallery.get_link()],
-                        task_type="web_crawler",
-                        override_options=current_settings,
+                    client.enqueue_web_crawler(
+                        WebCrawlRequest(urls=[gallery.get_link()]),
+                        override_options={
+                            "allow_downloaders_only": {
+                                "downloaders": [request.GET["downloader"]],
+                                "replace_existing": True,
+                                "retry_failed": True,
+                                "redownload": True,
+                            }
+                        },
                         user=request.user,
                     )
                 else:
                     # Since this is used from the gallery page mainly to download an already added gallery using
                     # downloader settings, force replace_metadata and retry_failed
-                    current_settings = Settings(load_from_config=crawler_settings.config)
-                    current_settings.replace_metadata = True
-                    current_settings.retry_failed = True
-                    client.enqueue(
-                        args=[gallery.get_link()],
-                        task_type="web_crawler",
-                        override_options=current_settings,
+                    client.enqueue_web_crawler(
+                        WebCrawlRequest(urls=[gallery.get_link()]),
+                        override_options={"replace_metadata": True, "retry_failed": True},
                         user=request.user,
                     )
                 return HttpResponseRedirect(gallery.get_absolute_url())

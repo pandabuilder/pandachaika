@@ -1,230 +1,188 @@
 /**
- * Directory Browser Module
- * Provides functionality to browse directories and add paths to the command area.
+ * Media root browser on the folder crawler page (templates/viewer/foldercrawler.html).
+ * Lists the folders and archives under MEDIA_ROOT (viewer:directory-parser) and appends the picked paths to the
+ * commands box.
  */
-const DirBrowser = (function () {
-  const DOM_IDS = {
-    FOLDER_LIST: 'id01',
-    CURRENT_PATH: 'id03',
-    LOADING_INDICATOR: 'id03b',
-    COMMANDS_AREA: 'commands',
-    ADD_CURRENT_TOP: 'id04',
-    ADD_CURRENT_BOTTOM: 'id05',
+(function () {
+  'use strict';
+
+  const IDS = {
+    TRIGGER: 'dir-browser-open',
+    LIST: 'dir-browser-list',
+    CURRENT_PATH: 'dir-browser-path',
+    STATUS: 'dir-browser-status',
+    ADD_CURRENT_TOP: 'dir-browser-add-current-top',
+    ADD_CURRENT_BOTTOM: 'dir-browser-add-current-bottom',
+    COMMANDS: 'commands',
   };
 
-  const CSS_CLASSES = {
-    FOLDER_ROW: 'folder-row',
-    FOLDER_NAME: 'folder-name',
-    FOLDER_ACTION: 'folder-action',
-    HEADER: 'header',
-    FOLDER: 'id02d',
-    FILE: 'id02f',
-    CURRENT_FOLDER: 'current-folder',
-    ADD_BUTTON: 'btn btn-sm btn-outline-info py-0 px-2',
-  };
+  const ADD_BUTTON_CLASS = 'btn btn-sm btn-outline-info py-0 px-2';
 
-  function init(directory) {
-    const url = buildApiUrl(directory);
-    const loadingNode = document.getElementById(DOM_IDS.LOADING_INDICATOR);
-    if (loadingNode) {
-      loadingNode.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Loading…';
-    }
-    fetchDirectoryData(url, loadingNode);
+  let apiUrl = null;
+
+  function icon(className) {
+    const i = document.createElement('i');
+    i.className = className;
+    i.setAttribute('aria-hidden', 'true');
+    return i;
   }
 
-  function buildApiUrl(directory) {
-    const trigger = document.getElementById('folder-browser');
-    const configuredBase = trigger && trigger.dataset && trigger.dataset.apiUrl;
-    let baseUrl = configuredBase;
-    if (!baseUrl) {
-      const currentUrl = window.location.href.split('?')[0];
-      const urlParts = currentUrl.split('/');
-      baseUrl = urlParts.slice(0, -2).join('/') + '/dir-browser/';
-    }
-    return directory ? `${baseUrl}?dir=${encodeURIComponent(directory)}` : baseUrl;
+  function button(className, iconClass, label, onClick) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = className;
+    btn.append(icon(iconClass), label);
+    btn.addEventListener('click', onClick);
+    return btn;
   }
 
-  function fetchDirectoryData(url, loadingNode) {
-    fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+  function setStatus(content) {
+    const status = document.getElementById(IDS.STATUS);
+    if (status) {
+      status.replaceChildren(...content);
+    }
+  }
+
+  function browse(directory) {
+    const url = new URL(apiUrl, window.location.href);
+    if (directory) {
+      url.searchParams.set('dir', directory);
+    }
+    setStatus([icon('fas fa-spinner fa-spin me-1'), 'Loading…']);
+    fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
       .then(function (res) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.json();
       })
       .then(function (response) {
-        if (loadingNode) loadingNode.textContent = '';
-        displayFolders(response);
+        if (!Array.isArray(response)) {
+          throw new Error((response && response.Error) || 'unexpected response');
+        }
+        setStatus([]);
+        render(response);
       })
       .catch(function (err) {
-        if (loadingNode) {
-          loadingNode.textContent = 'Error loading directory: ' + err.message;
-        }
+        setStatus(['Error loading directory: ' + err.message]);
       });
   }
 
-  function displayFolders(response) {
-    const [root, folders] = response;
-    const list = document.getElementById(DOM_IDS.FOLDER_LIST);
+  // response: [root, [[name, isFolder], ...]], root is "." for MEDIA_ROOT itself.
+  function render(response) {
+    const root = response[0];
+    const entries = response[1];
+    const list = document.getElementById(IDS.LIST);
     if (!list) return;
 
-    clearList(list);
-    removeById(DOM_IDS.ADD_CURRENT_TOP);
-    removeById(DOM_IDS.ADD_CURRENT_BOTTOM);
+    document.getElementById(IDS.ADD_CURRENT_TOP)?.remove();
+    document.getElementById(IDS.ADD_CURRENT_BOTTOM)?.remove();
 
-    createHeader(list);
-
-    if (!folders || folders.length === 0) {
-      const emptyRow = document.createElement('div');
-      emptyRow.className = 'p-3 text-center dm-muted small';
-      emptyRow.textContent = 'This directory is empty.';
-      list.appendChild(emptyRow);
+    const rows = [headerRow()];
+    if (!entries || entries.length === 0) {
+      const empty = document.createElement('li');
+      empty.className = 'p-3 text-center dm-muted small';
+      empty.textContent = 'This directory is empty.';
+      rows.push(empty);
     } else {
-      folders.forEach(function (folder, index) {
-        list.appendChild(createFolderRow(folder, root, index));
+      entries.forEach(function (entry) {
+        rows.push(entryRow(entry[0], entry[1], root));
       });
     }
+    list.replaceChildren(...rows);
 
-    updateCurrentPathDisplay(root, list);
-  }
-
-  function clearList(list) {
-    while (list.firstChild) {
-      list.removeChild(list.firstChild);
+    const currentPath = document.getElementById(IDS.CURRENT_PATH);
+    if (currentPath) {
+      currentPath.textContent = root === '.' ? '/' : root;
+    }
+    if (root !== '.') {
+      list.before(addCurrentFolder(root, IDS.ADD_CURRENT_TOP));
+      list.after(addCurrentFolder(root, IDS.ADD_CURRENT_BOTTOM));
     }
   }
 
-  function createHeader(list) {
-    const header = document.createElement('div');
-    header.className = `${CSS_CLASSES.FOLDER_ROW} ${CSS_CLASSES.HEADER}`;
-
-    const nameCell = document.createElement('div');
-    nameCell.className = CSS_CLASSES.FOLDER_NAME;
-    nameCell.textContent = 'Name';
-
-    const actionCell = document.createElement('div');
-    actionCell.className = CSS_CLASSES.FOLDER_ACTION;
-    actionCell.textContent = 'Action';
-
-    header.appendChild(nameCell);
-    header.appendChild(actionCell);
-    list.appendChild(header);
-  }
-
-  function createFolderRow(folder, root) {
-    const [name, isFolder] = folder;
-    const fullPath = root !== '.' ? `${root}/${name}` : name;
-
-    const row = document.createElement('div');
-    row.className = `${CSS_CLASSES.FOLDER_ROW} ${isFolder ? CSS_CLASSES.FOLDER : CSS_CLASSES.FILE}`;
-
-    const nameCell = document.createElement('div');
-    nameCell.className = CSS_CLASSES.FOLDER_NAME;
-
-    const icon = document.createElement('i');
-    icon.className = isFolder
-      ? (name === '..' ? 'fas fa-level-up-alt me-2 text-info' : 'fas fa-folder me-2 text-warning')
-      : 'fas fa-file-archive me-2 text-info';
-    nameCell.appendChild(icon);
-
-    const nameText = document.createElement('span');
-    nameText.textContent = name;
-    nameCell.appendChild(nameText);
-
-    const actionCell = document.createElement('div');
-    actionCell.className = CSS_CLASSES.FOLDER_ACTION;
-
-    if (isFolder) {
-      nameCell.addEventListener('click', function () {
-        init(fullPath);
-      });
-      if (name !== '..') {
-        const addButton = document.createElement('button');
-        addButton.type = 'button';
-        addButton.className = CSS_CLASSES.ADD_BUTTON;
-        addButton.innerHTML = '<i class="fas fa-plus me-1"></i>Add';
-        addButton.addEventListener('click', function (e) {
-          e.stopPropagation();
-          addPathToArea(fullPath);
-        });
-        actionCell.appendChild(addButton);
-      }
-    } else {
-      nameCell.addEventListener('click', function () {
-        addPathToArea(fullPath);
-      });
-      const addButton = document.createElement('button');
-      addButton.type = 'button';
-      addButton.className = CSS_CLASSES.ADD_BUTTON;
-      addButton.innerHTML = '<i class="fas fa-plus me-1"></i>Add';
-      addButton.addEventListener('click', function (e) {
-        e.stopPropagation();
-        addPathToArea(fullPath);
-      });
-      actionCell.appendChild(addButton);
-    }
-
-    row.appendChild(nameCell);
-    row.appendChild(actionCell);
+  function headerRow() {
+    const row = document.createElement('li');
+    row.className = 'folder-row header';
+    const name = document.createElement('div');
+    name.className = 'folder-name';
+    name.textContent = 'Name';
+    const action = document.createElement('div');
+    action.className = 'folder-action';
+    action.textContent = 'Action';
+    row.append(name, action);
     return row;
   }
 
-  function updateCurrentPathDisplay(root, list) {
-    const currentPathElement = document.getElementById(DOM_IDS.CURRENT_PATH);
-    if (!currentPathElement) return;
+  function entryRow(name, isFolder, root) {
+    const fullPath = root !== '.' ? root + '/' + name : name;
+    const isParent = isFolder && name === '..';
 
-    if (root === '.') {
-      currentPathElement.textContent = '/';
-    } else {
-      currentPathElement.textContent = root;
-      createAddCurrentFolderButton(root, list, DOM_IDS.ADD_CURRENT_TOP, true);
-      createAddCurrentFolderButton(root, list, DOM_IDS.ADD_CURRENT_BOTTOM, false);
+    const row = document.createElement('li');
+    row.className = 'folder-row ' + (isFolder ? 'is-folder' : 'is-file');
+
+    const nameCell = document.createElement('div');
+    nameCell.className = 'folder-name';
+    const iconClass = !isFolder ? 'fas fa-file-archive me-2 text-info'
+      : isParent ? 'fas fa-level-up-alt me-2 text-info' : 'fas fa-folder me-2 text-warning';
+    const label = document.createElement('span');
+    label.textContent = name;
+    nameCell.append(icon(iconClass), label);
+    // Clicking a folder opens it, clicking an archive adds it.
+    nameCell.addEventListener('click', function () {
+      if (isFolder) {
+        browse(fullPath);
+      } else {
+        addPath(fullPath);
+      }
+    });
+
+    const actionCell = document.createElement('div');
+    actionCell.className = 'folder-action';
+    if (!isParent) {
+      actionCell.append(button(ADD_BUTTON_CLASS, 'fas fa-plus me-1', 'Add', function (evt) {
+        evt.stopPropagation();
+        addPath(fullPath);
+      }));
     }
+
+    row.append(nameCell, actionCell);
+    return row;
   }
 
-  function createAddCurrentFolderButton(root, list, id, insertBefore) {
+  function addCurrentFolder(root, id) {
     const wrap = document.createElement('div');
     wrap.id = id;
     wrap.className = 'my-2';
+    wrap.append(button('btn btn-sm btn-outline-success', 'fas fa-folder-plus me-1', 'Add current folder', function () {
+      addPath(root);
+    }));
+    return wrap;
+  }
 
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn btn-sm btn-outline-success ' + CSS_CLASSES.CURRENT_FOLDER;
-    button.innerHTML = '<i class="fas fa-folder-plus me-1"></i>Add current folder';
-    button.addEventListener('click', function () {
-      addPathToArea(root);
+  // Appends the path as a new line of the commands box, unless it's already there.
+  function addPath(fullPath) {
+    const commands = document.getElementById(IDS.COMMANDS);
+    if (!commands) return;
+    const current = commands.value || '';
+    const lines = current.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+    if (lines.indexOf(fullPath) === -1) {
+      commands.value = current.trim() ? current.replace(/\s+$/, '') + '\n' + fullPath : fullPath;
+      commands.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    commands.focus();
+  }
+
+  function init() {
+    const trigger = document.getElementById(IDS.TRIGGER);
+    if (!trigger || !trigger.dataset.apiUrl) return;
+    apiUrl = trigger.dataset.apiUrl;
+    trigger.addEventListener('click', function () {
+      browse('');
     });
-    wrap.appendChild(button);
-
-    if (insertBefore) {
-      list.parentNode.insertBefore(wrap, list);
-    } else {
-      list.parentNode.appendChild(wrap);
-    }
   }
 
-  function addPathToArea(fullPath) {
-    const commandsArea = document.getElementById(DOM_IDS.COMMANDS_AREA);
-    if (!commandsArea) return;
-    const current = commandsArea.value || '';
-    const existingLines = current.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
-    if (existingLines.indexOf(fullPath) === -1) {
-      commandsArea.value = current.trim() ? current.replace(/\s+$/, '') + '\n' + fullPath : fullPath;
-      commandsArea.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-    commandsArea.focus();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
   }
-
-  function removeById(id) {
-    const element = document.getElementById(id);
-    if (element && element.parentNode) {
-      element.parentNode.removeChild(element);
-    }
-  }
-
-  return {
-    init: init,
-  };
 })();
-
-document.addEventListener('DOMContentLoaded', function () {
-  window.dirBrowser = DirBrowser.init;
-});

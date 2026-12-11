@@ -89,9 +89,7 @@ class WorkersModelAndClientTests(TestCase):
     def test_webqueue_interface_compatibility(self):
         web_queue = WebQueue(self.crawler_settings)
 
-        self.assertEqual(web_queue.queue_size(), 0)
-        self.assertIsNone(web_queue.current_processing_items)
-        self.assertEqual(len(web_queue.queue), 0)
+        self.assertEqual(client.queue_size(task_type="web_crawler"), 0)
 
         web_queue.enqueue_args_list(
             args=["https://example.com/test/"],
@@ -100,15 +98,15 @@ class WorkersModelAndClientTests(TestCase):
             event_action="DOWNLOAD",
         )
 
-        self.assertEqual(web_queue.queue_size(), 1)
-        items = web_queue.queue
+        self.assertEqual(client.queue_size(task_type="web_crawler"), 1)
+        items = list(client.get_pending_tasks(task_type="web_crawler"))
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0].args, ["https://example.com/test/"])
         self.assertEqual(items[0].reason, "test reason")
 
         # Test remove_by_index through WebQueue
         self.assertTrue(web_queue.remove_by_index(0))
-        self.assertEqual(web_queue.queue_size(), 0)
+        self.assertEqual(client.queue_size(task_type="web_crawler"), 0)
 
 
     def test_settings_serialization(self):

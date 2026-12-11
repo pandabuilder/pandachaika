@@ -354,6 +354,8 @@ html.hide-regular-viewer #regular-viewer-container { display: none; }
 .dt-mark-body { flex: 1; max-height: 8rem; margin: 0.4rem 0; padding: 0 0.75rem; overflow: auto; font-size: 0.88rem; overflow-wrap: anywhere; }
 .dt-mark-body.is-expanded { max-height: none; }
 .dt-mark-body p:last-child { margin-bottom: 0; }
+.dt-mark-body .mark-ref-missing { text-decoration: line-through; opacity: 0.7; }
+.dt-mark-body .mark-ref-state { font-size: 0.7em; font-weight: 500; vertical-align: middle; }
 .dt-mark-actions { display: flex; justify-content: flex-end; gap: 0.35rem; padding: 0 0.5rem 0.5rem; }
 .dt-mark-actions form { margin: 0; }
 .dt-mark-actions .btn { padding: 0 0.5rem; }

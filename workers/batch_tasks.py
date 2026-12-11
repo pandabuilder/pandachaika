@@ -139,30 +139,9 @@ def run_archive_batch_task(
         for archive in _ordered_archives(pks):
             _check_cancelled(settings_obj, "Recycle archives batch cancelled")
             _touch_activity(settings_obj)
-            if archive.is_recycled():
+            if not archive.move_to_recycle_bin(reason=reason, user=user, origin=ArchiveRecycleEntry.ORIGIN_USER):
                 skipped += 1
                 continue
-            entry = ArchiveRecycleEntry(
-                archive=archive,
-                reason=reason,
-                user=user,
-                origin=ArchiveRecycleEntry.ORIGIN_USER,
-            )
-            entry.save()
-            archive.binned = True
-            archive.simple_save()
-            if user:
-                event_log(
-                    user,
-                    "MOVE_TO_RECYCLE_BIN",
-                    reason=reason,
-                    content_object=archive,
-                    result="recycled",
-                )
-            if archive.public:
-                archive.set_private()
-                if user:
-                    event_log(user, "UNPUBLISH_ARCHIVE", content_object=archive, result="unpublished")
             processed += 1
 
     elif operation == "add_to_group":

@@ -16,10 +16,20 @@
       justify-content: space-between;
       gap: 0.5rem;
     }
+    /* Cover grid. Most thumbnails are ~200x282, so a column's cover box is
+       1:1.41 tall; wide thumbnails (CG sets, spreads) span two columns, which
+       gives them a ~1.41:1 box of the same height. Covers are never cropped. */
+    .as-grid-wrap {
+      container: as-results / inline-size;
+    }
     .as-grid {
+      --as-col-min: 185px;
+      --as-gap: 0.75rem;
+      --as-cover-ratio: 1.41;
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
-      gap: 0.75rem;
+      grid-template-columns: repeat(auto-fill, minmax(var(--as-col-min), 1fr));
+      grid-auto-flow: row dense;
+      gap: var(--as-gap);
     }
     .as-card {
       display: flex;
@@ -28,26 +38,37 @@
       border: 1px solid var(--pg-border-subtle);
       border-radius: var(--pg-radius-panel);
       overflow: hidden;
-      transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+      transition: border-color 0.15s ease;
     }
     .as-card:hover {
       border-color: var(--pg-accent-blue);
-      transform: translateY(-2px);
-      box-shadow: var(--pg-shadow-card-hover);
     }
     .as-card-cover-wrap {
-      display: flex;
-      align-items: center;
-      justify-content: center;
+      position: relative;
+      display: block;
+      height: 0;
+      padding-bottom: calc(var(--as-cover-ratio) * 100%);
       background: var(--pg-bg-darkest);
-      aspect-ratio: 3 / 4;
       overflow: hidden;
       text-decoration: none;
     }
+    /* Only when two columns fit: one wide card spans both, and its box keeps
+       a single column's height (percent padding resolves against the card
+       width, which includes one gap). */
+    @container as-results (min-width: 382px) { /* 2 * --as-col-min + --as-gap */
+      .as-card-wide {
+        grid-column: span 2;
+      }
+      .as-card-wide .as-card-cover-wrap {
+        padding-bottom: calc((100% - var(--as-gap)) / 2 * var(--as-cover-ratio));
+      }
+    }
     .as-card-cover {
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
-      object-fit: cover;
+      object-fit: contain;
       display: block;
       border: 0;
     }
@@ -259,14 +280,13 @@
 
         <!-- Results -->
         {% if prm.view == "cover" %}
-          <div class="p-3">
+          <div class="p-3 as-grid-wrap">
             <div class="as-grid">
               {% for archive in results.object_list %}
-                <div class="as-card">
+                {% with thumbnail_details=archive.get_available_thumbnail_plus_size %}
+                <div class="as-card{% if thumbnail_details.1 and thumbnail_details.2 > thumbnail_details.1 %} as-card-wide{% endif %}">
                   <a class="as-card-cover-wrap" href="{% url 'viewer:archive' archive.pk %}">
-                    {% with thumbnail_details=archive.get_available_thumbnail_plus_size %}
-                      <img class="as-card-cover" alt="" title="{{ archive.best_title }}" width="{{ thumbnail_details.2 }}" height="{{ thumbnail_details.1 }}" src="{{ thumbnail_details.0 }}" loading="lazy"/>
-                    {% endwith %}
+                    <img class="as-card-cover" alt="" title="{{ archive.best_title }}" width="{{ thumbnail_details.2 }}" height="{{ thumbnail_details.1 }}" src="{{ thumbnail_details.0 }}" loading="lazy"/>
                   </a>
                   <div class="as-card-body">
                     <a class="as-card-title{% if not archive.crc32 %} archive-incomplete{% endif %}" href="{% url 'viewer:archive' archive.pk %}" title="{{ archive.title }}">{{ archive.best_title }}</a>
@@ -282,6 +302,7 @@
                     </div>
                   </div>
                 </div>
+                {% endwith %}
               {% endfor %}
             </div>
           </div>

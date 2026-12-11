@@ -26,7 +26,7 @@ load_rc_config $name
 : ${pandabackup_user:=panda}
 : ${pandabackup_server_run:=/home/panda/pandabackup/server.py}
 : ${pandabackup_conf_dir:=/home/panda/pandabackup/}
-: ${pandabackup_python:=python3.6}
+: ${pandabackup_python:=/home/panda/pandabackup/.venv/bin/python}
 
 pidfile="${pandabackup_conf_dir}${name}.pid"
 
@@ -35,6 +35,6 @@ command_interpreter="${pandabackup_python}"
 
 pandabackup_flags="-c ${pandabackup_conf_dir} -pf ${pidfile} -d"
 
-sig_reload="USR2"
+sig_reload="HUP"
 
 run_rc_command "$1"

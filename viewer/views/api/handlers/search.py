@@ -1,5 +1,5 @@
-"""Elasticsearch search commands, used by the Explorer app: ``GET ?es-search=archive|gallery`` and
-``GET ?es-histogram=archive|gallery``.
+"""Elasticsearch search commands, used by the Explorer app: ``GET ?es-search=archive|gallery``,
+``GET ?es-facets=archive|gallery`` and ``GET ?es-histogram=archive|gallery``.
 
 The query is built server-side from the parameters (see viewer/services/es_search.py): callers can't send their own
 Elasticsearch queries, and anonymous callers only match public documents.
@@ -17,6 +17,7 @@ from viewer.services.es_search import (
     INDEXES,
     SearchIndex,
     SearchParamError,
+    execute_facets,
     execute_histogram,
     execute_search,
     parse_histogram_request,
@@ -69,6 +70,15 @@ def handle_get_es_search(request: HttpRequest, data: QueryDict, user_is_authenti
 
     def run() -> dict[str, Any]:
         return execute_search(es_client, parse_search_request(index, data, user_is_authenticated))
+
+    return _run(data, index, run)
+
+
+def handle_get_es_facets(request: HttpRequest, data: QueryDict, user_is_authenticated: bool) -> HttpResponse:
+    index, es_client = _index_and_client(data, "es-facets")
+
+    def run() -> dict[str, Any]:
+        return execute_facets(es_client, parse_search_request(index, data, user_is_authenticated))
 
     return _run(data, index, run)
 

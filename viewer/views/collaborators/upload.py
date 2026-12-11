@@ -1,19 +1,14 @@
-import json
 import logging
-from typing import Any
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import permission_required
 from django.core.paginator import Paginator, InvalidPage, EmptyPage
 from django.db.models import Count, Case, Exists, OuterRef, When, QuerySet, Q
-from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse, QueryDict
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, QueryDict
 from django.shortcuts import render
-from django.views.decorators.http import require_POST
 
-from core.base.setup import Settings
-from core.base.utilities import split_crawler_options
-from viewer.utils.general import PAGE_SIZE_OPTIONS, page_size, safe_redirect_back
+from viewer.utils.general import PAGE_SIZE_OPTIONS, page_size
 from viewer.utils.actions import event_log
 from viewer.models.change_log import batched_changes
 from workers import client
@@ -29,7 +24,6 @@ from viewer.models import (
     FoundGallery,
     GallerySubmitEntry,
 )
-from viewer.utils.types import AuthenticatedHttpRequest
 from viewer.views.head import (
     gallery_filter_keys,
     filter_galleries_simple,
@@ -208,30 +202,26 @@ def submit_queue(request: HttpRequest) -> HttpResponse:
                     gallery_entry.mark_as_approved(reason=entry_reason, comment=entry_comment)
 
                     # Force replace_metadata when queueing from this list, since it's mostly used to download non used.
-                    current_settings = Settings(load_from_config=crawler_settings.config)
+                    from core.base.crawl_requests import WebCrawlRequest
 
-                    current_settings.replace_metadata = True
-                    current_settings.retry_failed = True
-                    if request.user.is_authenticated:
-                        current_settings.archive_user = request.user
-                    current_settings.archive_origin = Archive.ORIGIN_ACCEPT_SUBMITTED
-
+                    overrides: dict[str, object] = {
+                        "replace_metadata": True,
+                        "retry_failed": True,
+                        "archive_origin": Archive.ORIGIN_ACCEPT_SUBMITTED,
+                        "archive_user": request.user,
+                        "event_action": "ADD",
+                    }
                     if "reason" in p and p["reason"] != "":
-                        reason = p["reason"]
-                        # Force limit string length (reason field max_length)
-                        current_settings.archive_reason = reason[:200]
-                        current_settings.archive_details = gallery.reason or ""
-                        current_settings.gallery_reason = reason[:200]
+                        reason = p["reason"][:200]
+                        overrides["archive_reason"] = reason
+                        overrides["archive_details"] = gallery.reason or ""
+                        overrides["gallery_reason"] = reason
                     elif gallery.reason:
-                        current_settings.archive_reason = gallery.reason
+                        overrides["archive_reason"] = gallery.reason
 
-                    current_settings.archive_user = request.user
-                    current_settings.event_action = "ADD"
-
-                    client.enqueue(
-                        args=[gallery.get_link()],
-                        task_type="web_crawler",
-                        override_options=current_settings,
+                    client.enqueue_web_crawler(
+                        WebCrawlRequest(urls=[gallery.get_link()]),
+                        override_options=overrides,
                         user=request.user,
                         reason=user_reason,
                         event_action="ADD",
@@ -250,24 +240,22 @@ def submit_queue(request: HttpRequest) -> HttpResponse:
 
                     gallery_entry.mark_as_approved(reason=entry_reason, comment=entry_comment)
 
-                    current_settings = Settings(load_from_config=crawler_settings.config)
+                    from core.base.crawl_requests import WebCrawlRequest
 
-                    current_settings.replace_metadata = True
-                    current_settings.retry_failed = True
-
+                    overrides = {
+                        "replace_metadata": True,
+                        "retry_failed": True,
+                        "archive_user": request.user,
+                        "event_action": "ADD",
+                    }
                     if "reason" in p and p["reason"] != "":
-                        reason = p["reason"]
-                        # Force limit string length (reason field max_length)
-                        current_settings.archive_reason = reason[:200]
-                        current_settings.gallery_reason = reason[:200]
+                        reason = p["reason"][:200]
+                        overrides["archive_reason"] = reason
+                        overrides["gallery_reason"] = reason
 
-                    current_settings.archive_user = request.user
-                    current_settings.event_action = "ADD"
-
-                    client.enqueue(
-                        args=[gallery_entry.submit_url],
-                        task_type="web_crawler",
-                        override_options=current_settings,
+                    client.enqueue_web_crawler(
+                        WebCrawlRequest(urls=[gallery_entry.submit_url]),
+                        override_options=overrides,
                         user=request.user,
                         reason=user_reason,
                         event_action="ADD",
@@ -383,342 +371,6 @@ def submit_queue(request: HttpRequest) -> HttpResponse:
         "per_page_options": PAGE_SIZE_OPTIONS,
     }
     return render(request, "viewer/collaborators/submit_queue.html", d)
-
-
-
-@permission_required("viewer.crawler_adder")
-def user_crawler(request: AuthenticatedHttpRequest) -> HttpResponse:
-    """Crawl given URLs."""
-
-    from viewer.services.crawler_tasks import build_crawler_tracker_snapshot
-
-    d: dict[str, Any] = {}
-    p = request.POST
-    is_ajax = request.headers.get("x-requested-with") == "XMLHttpRequest"
-
-    all_downloaders = crawler_settings.provider_context.get_downloaders_name_priority(
-        crawler_settings, filter_type="generic"
-    )
-
-    generic_downloaders = [x[0] for x in all_downloaders]
-
-    user_reason = p.get("reason", "")
-
-    if p:
-        current_settings = Settings(load_from_config=crawler_settings.config)
-        url_set = set()
-        # create a dictionary of properties for each archive
-        current_settings.replace_metadata = False
-        current_settings.config["allowed"]["replace_metadata"] = "no"
-        # Allow collaborators to readd a gallery if it failed.
-        current_settings.retry_failed = True
-        current_settings.config["allowed"]["retry_failed"] = "yes"
-        for k, v in p.items():
-            if isinstance(v, str):
-                if k == "downloader":
-                    if v == "no-generic":
-                        continue
-                    elif v in generic_downloaders:
-                        current_settings.enable_downloader_only(v)
-                elif k == "urls":
-                    url_list = v.split("\n")
-                    for item in url_list:
-                        url_set.add(item.rstrip("\r"))
-        urls, rejected = split_crawler_options(url_set)
-        if rejected and not is_ajax:
-            messages.error(request, "Ignored entries that aren't links: {}".format(", ".join(rejected)))
-
-        if not urls:
-            if is_ajax:
-                err_msg = "Submission is empty."
-                if rejected:
-                    err_msg = f"No valid links submitted (ignored: {', '.join(rejected)})."
-                return JsonResponse({"success": False, "error": err_msg, "rejected": rejected}, status=400)
-            messages.error(request, "Submission is empty.")
-            return safe_redirect_back(request, request.get_full_path())
-
-        if "reason" in p and p["reason"] != "":
-            reason = p["reason"]
-            # Force limit string length (reason field max_length)
-            current_settings.archive_reason = reason[:200]
-            current_settings.gallery_reason = reason[:200]
-        if "source" in p and p["source"] != "":
-            source = p["source"]
-            # Force limit string length (reason field max_length)
-            current_settings.archive_source = source[:50]
-
-        add_as_deleted = p.get("as-deleted") == "1" and request.user.has_perm("viewer.add_deleted_gallery")
-
-        skip_non_current = "skip-non-current" in p and p["skip-non-current"] == "1"
-        process_parents_first = "process-parents-first" in p and p["process-parents-first"] == "1"
-
-        event_action = "ADD"
-        if add_as_deleted:
-            current_settings.set_add_as_deleted()
-            event_action = "ADD_DELETED_GALLERY"
-
-        current_settings.archive_user = request.user
-        current_settings.archive_origin = Archive.ORIGIN_ADD_URL
-
-        if skip_non_current:
-            current_settings.non_current_links_as_deleted = True
-
-        if process_parents_first:
-            if "panda" in current_settings.providers:
-                current_settings.providers["panda"].auto_process_parent = True
-                current_settings.providers["panda"].auto_process_first = True
-
-        parsers = crawler_settings.provider_context.get_parsers(crawler_settings)
-
-        ignore_global_filters = "ignore-global-filters" in p and p["ignore-global-filters"] in ("1", "true", "on")
-        extra_args: list[str] = []
-        if ignore_global_filters:
-            current_settings.ignore_global_filters = True
-            extra_args.append("--ignore-global-filters")
-
-        current_settings.event_action = event_action
-
-        queued_task = client.enqueue(
-            args=urls + extra_args,
-            task_type="web_crawler",
-            override_options=current_settings,
-            user=request.user,
-            reason=user_reason,
-            event_action=event_action,
-        )
-        queued_pk = getattr(queued_task, "pk", None)
-        task_id = queued_pk if isinstance(queued_pk, int) else None
-
-        success_msg = (
-            f"Queued crawler task #{task_id} for {len(urls)} URL(s)."
-            if task_id is not None
-            else "Starting Crawler, if the links were correctly added, they should appear on the archive or gallery list."
-        )
-        if not is_ajax:
-            messages.success(
-                request,
-                "Starting Crawler, if the links were correctly added, they should appear on the archive or gallery list.",
-            )
-        for url in urls:
-            logger.info("User {}: queued link: {}".format(request.user.username, url))
-
-        found_valid_urls: list[str] = []
-        url_results: list[dict[str, Any]] = []
-
-        for parser in parsers:
-            if parser.id_from_url_implemented():
-                urls_filtered = parser.filter_accepted_urls(urls)
-                found_valid_urls.extend(urls_filtered)
-                for url_filtered in urls_filtered:
-                    gid = parser.id_from_url(url_filtered)
-                    gallery = Gallery.objects.filter(gid=gid, provider=parser.name).first()
-                    found_states: list[str] = []
-                    if not gallery:
-                        if add_as_deleted:
-                            if not is_ajax:
-                                messages.warning(
-                                    request, "{}: New URL, will be added as deleted".format(url_filtered)
-                                )
-                            url_results.append(
-                                {
-                                    "url": url_filtered,
-                                    "provider": parser.name,
-                                    "status": "new_deleted",
-                                    "message": "New URL, will be added as deleted",
-                                    "gallery_url": None,
-                                    "gallery_title": None,
-                                    "states": [],
-                                    "reason": "",
-                                }
-                            )
-                        else:
-                            if not is_ajax:
-                                messages.success(request, "{}: New URL, will be processed".format(url_filtered))
-                            url_results.append(
-                                {
-                                    "url": url_filtered,
-                                    "provider": parser.name,
-                                    "status": "new",
-                                    "message": "New URL, will be processed",
-                                    "gallery_url": None,
-                                    "gallery_title": None,
-                                    "states": [],
-                                    "reason": "",
-                                }
-                            )
-                        event_log(request.user, "CRAWL_URL", reason=user_reason, data=url_filtered, result="queued")
-                        continue
-
-                    if gallery.is_submitted():
-                        found_states.append("submitted")
-                    if gallery.is_deleted():
-                        found_states.append("deleted")
-                    if gallery.is_denied():
-                        found_states.append("denied")
-                    if gallery.public:
-                        found_states.append("public")
-                    else:
-                        found_states.append("private")
-                    if "failed" in gallery.dl_type:
-                        found_states.append("failed_download")
-
-                    gallery_rel_url = gallery.get_absolute_url()
-                    if not is_ajax:
-                        messages.info(
-                            request,
-                            "{}: Gallery present: {}, found states: [{}], reason: {}".format(
-                                url_filtered,
-                                request.build_absolute_uri(gallery_rel_url),
-                                ",".join(found_states),
-                                gallery.reason,
-                            ),
-                        )
-                    url_results.append(
-                        {
-                            "url": url_filtered,
-                            "provider": parser.name,
-                            "status": "present",
-                            "message": "Gallery already present",
-                            "gallery_url": gallery_rel_url,
-                            "gallery_title": gallery.best_title,
-                            "states": found_states,
-                            "reason": gallery.reason or "",
-                        }
-                    )
-
-                    if gallery.is_submitted():
-                        event_log(
-                            request.user, "CRAWL_URL", reason=user_reason, data=url_filtered, result="already_submitted"
-                        )
-                    elif gallery.public:
-                        event_log(
-                            request.user, "CRAWL_URL", reason=user_reason, data=url_filtered, result="already_public"
-                        )
-                    elif gallery.is_deleted():
-                        event_log(
-                            request.user, "CRAWL_URL", reason=user_reason, data=url_filtered, result="already_deleted"
-                        )
-                    elif gallery.is_denied():
-                        event_log(
-                            request.user, "CRAWL_URL", reason=user_reason, data=url_filtered, result="already_denied"
-                        )
-                    else:
-                        event_log(
-                            request.user, "CRAWL_URL", reason=user_reason, data=url_filtered, result="already_private"
-                        )
-
-        extra_urls = [x for x in urls if x not in found_valid_urls]
-
-        for extra_url in extra_urls:
-            if not is_ajax:
-                messages.info(request, "{}: Extra non-provider URLs".format(extra_url))
-            url_results.append(
-                {
-                    "url": extra_url,
-                    "provider": "",
-                    "status": "extra",
-                    "message": "Extra non-provider URL",
-                    "gallery_url": None,
-                    "gallery_title": None,
-                    "states": [],
-                    "reason": "",
-                }
-            )
-            event_log(request.user, "CRAWL_URL", reason=user_reason, data=extra_url, result="queued")
-
-        if is_ajax:
-            return JsonResponse(
-                {
-                    "success": True,
-                    "message": success_msg,
-                    "task_id": task_id,
-                    "links_count": len(urls),
-                    "rejected": rejected,
-                    "url_results": url_results,
-                }
-            )
-        return safe_redirect_back(request, request.get_full_path())
-
-    raw_task = request.GET.get("task", "").strip()
-    selected_task_id = int(raw_task) if raw_task.isdigit() else None
-    initial_snapshot = build_crawler_tracker_snapshot(
-        task_type="web_crawler",
-        user=request.user,
-        scope_user_only=True,
-        selected_task_id=selected_task_id,
-        include_staff_fields=False,
-        allow_batches=False,
-    )
-
-    d.update(
-        {
-            "downloaders": generic_downloaders,
-            "worker_running": initial_snapshot["worker_running"],
-            "initial_snapshot": initial_snapshot,
-            "initial_snapshot_json": json.dumps(initial_snapshot),
-            "selected_task_id": selected_task_id,
-        }
-    )
-
-    return render(request, "viewer/collaborators/gallery_crawler.html", d)
-
-
-@permission_required("viewer.crawler_adder")
-def user_crawler_status_api(request: AuthenticatedHttpRequest) -> JsonResponse:
-    """JSON live status snapshot for /user-crawler/, strictly scoped to the requesting user's tasks."""
-    from viewer.services.crawler_tasks import build_crawler_tracker_snapshot
-
-    raw_task = request.GET.get("task", "").strip()
-    selected_task_id = int(raw_task) if raw_task.isdigit() else None
-    try:
-        limit = max(1, min(50, int(request.GET.get("limit", "20") or "20")))
-    except ValueError:
-        limit = 20
-
-    snapshot = build_crawler_tracker_snapshot(
-        task_type="web_crawler",
-        user=request.user,
-        scope_user_only=True,
-        selected_task_id=selected_task_id,
-        limit=limit,
-        include_staff_fields=False,
-        allow_batches=False,
-    )
-    return JsonResponse(snapshot)
-
-
-@permission_required("viewer.crawler_adder")
-@require_POST
-def user_crawler_action_api(request: AuthenticatedHttpRequest) -> JsonResponse:
-    """Allow a collaborator to cancel one of their own active web_crawler tasks."""
-    from workers.models import TaskQueue
-
-    try:
-        payload = json.loads(request.body.decode("utf-8")) if request.body else {}
-    except (ValueError, UnicodeDecodeError):
-        payload = request.POST.dict()
-
-    action = str(payload.get("action", "")).strip()
-    if action != "cancel_task":
-        return JsonResponse({"error": f"Unknown action '{action}'."}, status=400)
-
-    raw_id = payload.get("task_id")
-    if raw_id is None:
-        return JsonResponse({"error": "Valid task_id is required."}, status=400)
-    try:
-        task_id = int(raw_id)
-    except (TypeError, ValueError):
-        return JsonResponse({"error": "Valid task_id is required."}, status=400)
-
-    aliases = client.get_task_type_aliases("web_crawler")
-    task = TaskQueue.objects.filter(pk=task_id, task_type__in=aliases, user=request.user).first()
-    if task is None:
-        return JsonResponse({"error": "Task not found."}, status=404)
-
-    if not client.cancel_by_id(task.pk):
-        return JsonResponse({"success": False, "error": f"Task #{task.pk} could not be cancelled."}, status=400)
-    logger.info("User %s cancelled their web_crawler task #%d", request.user, task.pk)
-    return JsonResponse({"success": True, "message": f"Task #{task.pk} cancelled."})
 
 
 @permission_required("viewer.upload_with_metadata_archive")

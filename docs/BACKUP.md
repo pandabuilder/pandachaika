@@ -12,7 +12,7 @@ Docker installs also need their deployment files: `.env` (database password, oft
 files, `nginx/` and `certs/`.
 
 Not needed in a backup (they're rebuilt): static files (`collectstatic` runs at container start), Elasticsearch
-indexes (`manage.py push-to-index -r -rg -rm`, plus `-rc -pc` for the content index, or the Elasticsearch
+indexes (`manage.py push_to_index -r -rg -rm`, plus `-rc -pc` for the content index, or the Elasticsearch
 Maintenance page), and logs. Archives offloaded to [cold storage](COLD_STORAGE.md) live in the bucket, which is their
 copy: the backup skips `cold_storage.local_prefix` (the bucket mount), and the bucket's own versioning or replication
 is what protects them.

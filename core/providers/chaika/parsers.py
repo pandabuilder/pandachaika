@@ -24,6 +24,17 @@ if typing.TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def without_aggregations(feed_url: str) -> str:
+    """The es-gallery-json URL with ``no_agg``: the crawler only reads the hits and the paginator, and counting the
+    facets takes the server longer than the hits (seconds on a large index)."""
+    parsed = urllib.parse.urlparse(feed_url)
+    query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+    if "no_agg" in query:
+        return feed_url
+    query["no_agg"] = ["1"]
+    return urllib.parse.urlunparse(parsed._replace(query=urllib.parse.urlencode(query, doseq=True)))
+
+
 # Generic parser, meaning that only downloads archives, no metadata.
 class Parser(BaseParser):
     name = constants.provider_name
@@ -99,6 +110,7 @@ class Parser(BaseParser):
         recorded as its seen links and, with stop on seen links, the crawl ends at the first one seen before."""
 
         unique_urls: dict[str, ChaikaGalleryData] = dict()
+        feed_url = without_aggregations(feed_url)
 
         while True:
 
@@ -219,7 +231,7 @@ class Parser(BaseParser):
         request_dict = construct_request_dict(self.settings, self.own_settings)
 
         response = self.web_request_function(
-            feed_url,
+            without_aggregations(feed_url),
             request_dict,
             post=False,
         )
@@ -530,24 +542,24 @@ class Parser(BaseParser):
                 )
 
             if wanted_only:
+                from core.base.crawl_requests import WebCrawlRequest
 
                 gallery_links = [x.link for x in gallery_data_list if x.link]
-
-                gallery_links.append("--no-wanted-check")
-
-                prev_matched = []
-
+                preselected_pairs: list[tuple[str, int]] = []
                 for matched_gallery_id, matched_gallery_wgs in gallery_wanted_lists.items():
                     for gallery_wg in matched_gallery_wgs:
-                        prev_matched.append("{},{}".format(matched_gallery_id, gallery_wg.pk))
+                        if gallery_wg.pk is not None:
+                            preselected_pairs.append((str(matched_gallery_id), int(gallery_wg.pk)))
 
-                if len(prev_matched) > 0:
-                    gallery_links.append("--preselect-wanted-match")
-                    for prev_matched_string in prev_matched:
-                        gallery_links.append(prev_matched_string)
-
-                if self.settings.workers.web_queue:
-                    self.settings.workers.web_queue.enqueue_args_list(gallery_links, override_options=self.settings)
+                if self.settings.workers.web_queue and gallery_links:
+                    self.settings.workers.web_queue.enqueue_request(
+                        WebCrawlRequest(
+                            urls=gallery_links,
+                            no_wanted_check=True,
+                            preselect_wanted_matches=preselected_pairs,
+                        ),
+                        override_options=self.settings,
+                    )
 
     def _process_crawled_galleries(
         self,
@@ -598,9 +610,6 @@ class Parser(BaseParser):
 
             if banned_result:
                 banned_count += 1
-                if self.gallery_callback:
-                    self.gallery_callback(None, gallery.link, "banned_data")
-
                 if not self.settings.silent_processing:
                     logger.info("Skipping gallery link {}, discarded reasons: {}".format(gallery.title, banned_reasons))
                 continue

@@ -64,15 +64,4 @@ class CallbackMigrationTests(TestCase):
         entry.refresh_from_db()
         self.assertEqual(entry.submit_result, "approved")
 
-    def test_legacy_callback_still_called_if_provided(self):
-        called = []
-
-        def my_callback(obj, url, result):
-            called.append((url, result))
-
-        self.parser.archive_callback = my_callback
-        self.parser.notify_archive(None, "https://example.com/test", "success")
-        self.assertEqual(len(called), 1)
-        self.assertEqual(called[0], ("https://example.com/test", "success"))
-
 

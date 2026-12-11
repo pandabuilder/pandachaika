@@ -298,16 +298,16 @@ class PostDownloaderFTPTest(TestCase):
         self.assertFalse(Archive.objects.filter(pk=archive.pk).exists())
 
         # Check requeue call
-        mock_web_queue.enqueue_args_list.assert_called_once()
-        call_args, call_kwargs = mock_web_queue.enqueue_args_list.call_args
-        self.assertEqual(call_args[0], (gallery.get_link(),))
+        mock_web_queue.enqueue_request.assert_called_once()
+        call_args, call_kwargs = mock_web_queue.enqueue_request.call_args
+        self.assertEqual(call_args[0].urls, [gallery.get_link()])
         override_options = call_kwargs["override_options"]
-        self.assertTrue(override_options.redownload)
-        self.assertTrue(override_options.replace_metadata)
-        self.assertTrue(override_options.retry_failed)
-        self.assertEqual(override_options.downloaders.get("panda_torrent"), -1)
-        self.assertEqual(override_options.downloaders.get("panda_torrent_api"), -1)
-        self.assertEqual(override_options.archive_reason, "backup_reason")
+        self.assertTrue(override_options["redownload"])
+        self.assertTrue(override_options["replace_metadata"])
+        self.assertTrue(override_options["retry_failed"])
+        self.assertEqual(override_options["downloaders"].get("panda_torrent"), -1)
+        self.assertEqual(override_options["downloaders"].get("panda_torrent_api"), -1)
+        self.assertEqual(override_options["archive_reason"], "backup_reason")
 
     def test_check_torrent_progress_lifespan_exceeded_without_archive(self):
         settings = Settings(load_from_disk=False)
@@ -334,7 +334,7 @@ class PostDownloaderFTPTest(TestCase):
         event.refresh_from_db()
         self.assertTrue(event.completed)
         self.assertTrue(event.failed)
-        mock_web_queue.enqueue_args_list.assert_called_once()
+        mock_web_queue.enqueue_request.assert_called_once()
 
     def test_check_torrent_progress_lifespan_units(self):
         settings = Settings(load_from_disk=False)
@@ -413,7 +413,7 @@ class PostDownloaderFTPTest(TestCase):
         self.assertTrue(event.completed)
         self.assertTrue(event.failed)
         self.assertFalse(Archive.objects.filter(pk=archive.pk).exists())
-        mock_web_queue.enqueue_args_list.assert_called_once()
+        mock_web_queue.enqueue_request.assert_called_once()
 
     @patch("core.workers.download_progress.close_old_connections")
     @patch("core.workers.download_progress.get_torrent_client")
@@ -463,7 +463,7 @@ class PostDownloaderFTPTest(TestCase):
         self.assertTrue(event.completed)
         self.assertTrue(event.failed)
         self.assertFalse(Archive.objects.filter(pk=archive.pk).exists())
-        mock_web_queue.enqueue_args_list.assert_called_once()
+        mock_web_queue.enqueue_request.assert_called_once()
 
     @patch("core.workers.download_progress.close_old_connections")
     @patch("core.workers.download_progress.get_torrent_client")
@@ -504,7 +504,7 @@ class PostDownloaderFTPTest(TestCase):
         self.assertTrue(event.completed)
         self.assertTrue(event.failed)
         self.assertFalse(Archive.objects.filter(pk=archive.pk).exists())
-        mock_web_queue.enqueue_args_list.assert_called_once()
+        mock_web_queue.enqueue_request.assert_called_once()
 
     def test_check_torrent_progress_fallback_to_event_name_url(self):
         settings = Settings(load_from_disk=False)
@@ -530,9 +530,9 @@ class PostDownloaderFTPTest(TestCase):
         event.refresh_from_db()
         self.assertTrue(event.completed)
         self.assertTrue(event.failed)
-        mock_web_queue.enqueue_args_list.assert_called_once()
-        call_args, _ = mock_web_queue.enqueue_args_list.call_args
-        self.assertEqual(call_args[0], ("https://e-hentai.org/g/12345/67890abcdef/",))
+        mock_web_queue.enqueue_request.assert_called_once()
+        call_args, _ = mock_web_queue.enqueue_request.call_args
+        self.assertEqual(call_args[0].urls, ["https://e-hentai.org/g/12345/67890abcdef/"])
 
     def test_check_torrent_progress_disables_custom_downloader_wrapping_torrent(self):
         config = {
@@ -571,12 +571,14 @@ class PostDownloaderFTPTest(TestCase):
         event.refresh_from_db()
         self.assertTrue(event.completed)
         self.assertTrue(event.failed)
-        mock_web_queue.enqueue_args_list.assert_called_once()
-        _, call_kwargs = mock_web_queue.enqueue_args_list.call_args
-        override = call_kwargs["override_options"]
-        self.assertEqual(override.downloaders.get("panda_torrent"), -1)
-        self.assertEqual(override.downloaders.get("custom_with_torrent"), -1)
-        self.assertEqual(override.downloaders.get("panda_archive"), 3)
+        from workers.serialization import deserialize_settings_options
+
+        mock_web_queue.enqueue_request.assert_called_once()
+        _, call_kwargs = mock_web_queue.enqueue_request.call_args
+        resolved = deserialize_settings_options(settings, call_kwargs["override_options"])
+        self.assertEqual(resolved.downloaders.get("panda_torrent"), -1)
+        self.assertEqual(resolved.downloaders.get("custom_with_torrent"), -1)
+        self.assertEqual(resolved.downloaders.get("panda_archive"), 3)
 
     def test_transmission_get_download_progress_handles_invalid_ids(self):
         from core.downloaders.torrent.transmission import Transmission
@@ -931,7 +933,7 @@ class PostDownloaderFTPTest(TestCase):
 
             self.assertTrue(any("NotImplementedError: That compression method is not supported" in msg for msg in cm.output))
             mock_save.assert_called_once()
-            mock_web_queue.enqueue_args_list.assert_called_once()
+            mock_web_queue.enqueue_request.assert_called_once()
 
     @patch("time.sleep", return_value=None)
     @patch("requests.get")

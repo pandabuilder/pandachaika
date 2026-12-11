@@ -1,9 +1,9 @@
 import datetime
 import logging
-from itertools import groupby
 
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
+from django.contrib.auth.decorators import user_passes_test
 from django.core.paginator import Paginator, InvalidPage, EmptyPage
 from django.db.models import Prefetch, Count, Q, Case, When, F, Exists, OuterRef, QuerySet
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse, QueryDict
@@ -12,11 +12,11 @@ from django.conf import settings
 import django.utils.timezone as django_tz
 
 from core.base.utilities import thread_exists_in_db, clamp
+from core.matching.engine import available_offline_methods
 from viewer.forms import (
     GallerySearchForm,
     ArchiveSearchForm,
     WantedGallerySearchForm,
-    GallerySearchFields,
     WantedGalleryCreateOrEditForm,
 )
 from viewer.models import (
@@ -55,7 +55,6 @@ from viewer.views.head import (
     filter_archives_simple,
     wanted_gallery_filter_keys,
     filter_wanted_galleries_simple,
-    gallery_list_filters_keys,
 )
 
 crawler_settings = settings.CRAWLER_SETTINGS
@@ -180,144 +179,6 @@ def repeated_archives_for_galleries(request: HttpRequest) -> HttpResponse:
 
 
 @staff_member_required(login_url="viewer:login")
-def repeated_galleries_by_field(request: HttpRequest) -> HttpResponse:
-    p = request.POST
-    get = request.GET
-
-    title = get.get("title", "")
-    tags = get.get("tags", "")
-
-    providers =  get.getlist("providers")
-    categories =  get.getlist("categories")
-
-    if "clear" in get:
-        form = GallerySearchForm()
-        fields_form = GallerySearchFields()
-    else:
-        form = GallerySearchForm(initial={"title": title, "tags": tags})
-        fields_form = GallerySearchFields(initial={"providers": providers, "categories": categories})
-
-    if p:
-        user_reason = p.get("reason", "")
-        if "delete_galleries" in p:
-            pks = []
-            for k in p:
-                if k.startswith("sel-"):
-                    v_keys = [int(x) for x in p.getlist(k)]
-                    pks.extend(v_keys)
-            gallery_pks = list(Gallery.objects.filter(id__in=pks).order_by("-create_date").values_list("pk", flat=True))
-            if gallery_pks:
-                client.enqueue(
-                    args=gallery_pks,
-                    task_type="gallery_batch_worker",
-                    override_options={"operation": "mark_deleted", "event_result": "deleted"},
-                    user=request.user,
-                    reason=user_reason,
-                    event_action="MARK_DELETE_GALLERY",
-                )
-                message = "Queued marking {} gallery(ies) as deleted".format(len(gallery_pks))
-                logger.info("User %s: %s", request.user.username, message)
-                messages.success(request, message)
-        elif "create_gallery_match_groups" in p:
-            groups = []
-            pks = []
-            order_by_pk = {}
-            for k in p:
-                if k.startswith("sel-"):
-                    v_keys = [int(x) for x in p.getlist(k)]
-                    groups.append(v_keys)
-                    pks.extend(v_keys)
-                elif k.startswith("ord-"):
-                    k_value = p.get(k)
-                    if k_value is not None:
-                        order_by_pk[int(k.replace("ord-", ""))] = int(k_value)
-
-            ordered_groups = [
-                sorted(group, key=lambda gid: order_by_pk.get(gid, 0))
-                for group in groups
-                if group
-            ]
-            if ordered_groups:
-                client.enqueue(
-                    args=list(dict.fromkeys(pks)),
-                    task_type="gallery_batch_worker",
-                    override_options={"operation": "create_match_groups", "groups": ordered_groups},
-                    user=request.user,
-                    reason=user_reason,
-                    event_action="CREATE_GALLERY_MATCH_GROUP",
-                )
-                message = "Queued creating {} gallery match group(s)".format(len(ordered_groups))
-                logger.info("User %s: %s", request.user.username, message)
-                messages.success(request, message)
-
-
-    params: dict[str, list[str] | str] = {
-        "sort": "create_date",
-        "asc_desc": "desc",
-    }
-
-    for k in get:
-        if k in gallery_list_filters_keys:
-            v: list[str] | str = get.getlist(k)
-        else:
-            v = get[k]
-        if isinstance(v, str) or isinstance(v, list):
-            params[k] = v
-
-    for k in gallery_filter_keys:
-        if k not in params:
-            params[k] = ""
-
-    results = filter_galleries_simple(params)
-
-    results = results.eligible_for_use().exclude(title__exact="")
-
-    if "has-archives" in get:
-        results = results.annotate(archives=Count("archive")).filter(archives__gt=0)
-
-    if "has-size" in get:
-        results = results.filter(filesize__gt=0)
-
-    by_title = {}
-    by_filesize = {}
-
-    if "by-title" in get:
-        if "same-uploader" in get:
-            for k_tu, v_tu in groupby(results.order_by("title", "uploader"), lambda x: (x.title, x.uploader)):
-                objects = list(v_tu)
-                if len(objects) > 1:
-                    by_title[str(k_tu)] = objects
-        else:
-            for k_title, v_title in groupby(results.order_by("title"), lambda x: x.title or ""):
-                objects = list(v_title)
-                if len(objects) > 1:
-                    by_title[k_title] = objects
-
-    if "by-filesize" in get:
-        for k_filesize, v_filesize in groupby(results.order_by("filesize"), lambda x: str(x.filesize or "")):
-            objects = list(v_filesize)
-            if len(objects) > 1:
-                by_filesize[k_filesize] = objects
-
-    try:
-        inline_thumbnails = bool(get.get("inline-thumbnails", ""))
-    except ValueError:
-        inline_thumbnails = False
-
-    d = {
-        "by_title": by_title,
-        "by_filesize": by_filesize,
-        "form": form,
-        "fields_form": fields_form,
-        "inline_thumbnails": inline_thumbnails,
-        "has_grouping": "by-title" in get or "by-filesize" in get,
-        "total_groups": len(by_title) + len(by_filesize),
-    }
-
-    return render(request, "viewer/galleries_repeated_by_fields.html", d)
-
-
-@staff_member_required(login_url="viewer:login")
 def archive_filesize_different_from_gallery(request: HttpRequest) -> HttpResponse:
     p = request.POST
     get = request.GET
@@ -389,10 +250,18 @@ def public_missing_archives_for_galleries(request: HttpRequest) -> HttpResponse:
     return render(request, "viewer/archives_missing_for_galleries.html", d)
 
 
-@staff_member_required(login_url="viewer:login")
+@user_passes_test(
+    lambda u: u.is_active and (u.is_staff or u.has_perm("viewer.match_archive")),
+    login_url="viewer:login",
+)
 def archives_not_matched_with_gallery(request: HttpRequest) -> HttpResponse:
     p = request.POST
     get = request.GET
+
+    is_staff = request.user.is_staff
+    can_delete = is_staff or request.user.has_perm("viewer.delete_archive")
+    can_web_match = is_staff
+    can_remote_find = is_staff or request.user.has_perm("viewer.use_remote_api")
 
     title = get.get("title", "")
     tags = get.get("tags", "")
@@ -431,7 +300,18 @@ def archives_not_matched_with_gallery(request: HttpRequest) -> HttpResponse:
             max_matches = int(p.get("max-matches", "10") or "10")
         except ValueError:
             max_matches = 10
+
+        is_legacy_local = "create_possible_matches" in p and (
+            "match_provider" in p or "matcher_type" in p or not can_web_match
+        )
+        is_web_match = "create_possible_matches_web" in p or (
+            "create_possible_matches" in p and not is_legacy_local
+        )
+
         if "delete_archives" in p or "delete_objects" in p:
+            if not can_delete:
+                messages.error(request, "You don't have permission to delete archives.", extra_tags="danger")
+                return HttpResponseRedirect(request.get_full_path())
             delete_files = "delete_archives" in p
             archive_pks = list(archives.values_list("pk", flat=True))
             if archive_pks:
@@ -458,12 +338,34 @@ def archives_not_matched_with_gallery(request: HttpRequest) -> HttpResponse:
             ArchiveMatches.objects.filter(archive__in=archives).delete()
             logger.info("User {}: Clearing possible matches for archives".format(request.user.username))
             messages.success(request, "Cleared the possible matches of {} archive(s).".format(len(pks)))
-        elif "create_possible_matches" in p:
+        elif "auto_select_first_match" in p:
+            archive_pks = list(archives.values_list("pk", flat=True))
+            if archive_pks:
+                client.enqueue(
+                    args=archive_pks,
+                    task_type="archive_batch_worker",
+                    override_options={"operation": "auto_select_first_match"},
+                    user=request.user,
+                    event_action="MATCH_ARCHIVE",
+                )
+                logger.info(
+                    "User %s: Queued auto-selecting first match for %d archive(s).",
+                    request.user.username,
+                    len(archive_pks),
+                )
+                messages.success(
+                    request,
+                    "Queued matching {} archive(s) with their first possible match.".format(len(archive_pks)),
+                )
+        elif is_web_match:
+            if not can_web_match:
+                messages.error(request, "Staff privileges required for web matching.", extra_tags="danger")
+                return HttpResponseRedirect(request.get_full_path())
             if thread_exists_in_db("web_match_worker"):
                 messages.error(request, "The web match worker is already running, wait for it to finish.", extra_tags="danger")
                 return HttpResponseRedirect(request.get_full_path())
 
-            matcher_filter = p["create_possible_matches"]
+            matcher_filter = p.get("create_possible_matches_web", p.get("create_possible_matches", ""))
 
             client.enqueue_matching_task(
                 task_type="web_match_worker",
@@ -479,16 +381,23 @@ def archives_not_matched_with_gallery(request: HttpRequest) -> HttpResponse:
                 user=request.user,
             )
             messages.success(request, "Starting web match worker.")
-        elif "create_possible_matches_internal" in p:
+        elif "create_possible_matches_internal" in p or is_legacy_local:
             if thread_exists_in_db("match_unmatched_worker"):
                 messages.error(request, "The local matching worker is already running, wait for it to finish.", extra_tags="danger")
                 return HttpResponseRedirect(request.get_full_path())
-            provider = p["create_possible_matches_internal"]
+            provider = (
+                p.get("match_provider", "")
+                or p.get("create_possible_matches_internal", "")
+                or p.get("create_possible_matches", "")
+            )
+            method = p.get("matcher_type", "all")
 
             logger.info(
-                "Looking for possible matches in gallery database "
+                "User {}: Looking for possible matches in gallery database "
                 "for non-matched archives (cutoff: {}, max matches: {}) "
-                'using provider filter "{}"'.format(cutoff, max_matches, provider)
+                'using provider filter "{}" and method filter: {}'.format(
+                    request.user.username, cutoff, max_matches, provider, method
+                )
             )
             client.enqueue_matching_task(
                 task_type="match_unmatched_worker",
@@ -499,11 +408,17 @@ def archives_not_matched_with_gallery(request: HttpRequest) -> HttpResponse:
                     "filters": (provider,),
                     "match_local": True,
                     "match_web": False,
+                    "methods": () if method == "all" else (method,),
                     "auto_link": "auto_link" in p,
                 },
                 user=request.user,
             )
-            messages.success(request, "Starting internal match worker.")
+            messages.success(
+                request,
+                "Looking for possible matches in gallery database "
+                "for non-matched archives (cutoff: {}, max matches: {}) "
+                'using provider filter "{}" and method filter: {}'.format(cutoff, max_matches, provider, method),
+            )
 
         # Post/redirect/get: reloading the page must not repeat the action.
         return HttpResponseRedirect(request.get_full_path())
@@ -521,9 +436,12 @@ def archives_not_matched_with_gallery(request: HttpRequest) -> HttpResponse:
         if k not in params:
             params[k] = ""
 
-    results = filter_archives_simple(params, True)
+    results = filter_archives_simple(params, authenticated=request.user.is_authenticated)
 
-    results = results.filter(gallery__isnull=True).prefetch_related(  # type:ignore[misc]
+    if "show-matched" not in get:
+        results = results.filter(gallery__isnull=True)
+
+    results = results.prefetch_related(  # type:ignore[misc]
         Prefetch(
             "archivematches_set",
             queryset=ArchiveMatches.objects.select_related("gallery", "archive")
@@ -570,23 +488,30 @@ def archives_not_matched_with_gallery(request: HttpRequest) -> HttpResponse:
         setattr(archive, "best_accuracy", candidates[0]["best"] if candidates else None)
 
     unmatched = Archive.objects.filter(gallery__isnull=True)
+    local_running = thread_exists_in_db("match_unmatched_worker")
+    web_running = thread_exists_in_db("web_match_worker") if can_web_match else False
     stats = {
         "unmatched": unmatched.count(),
         "with_possible": unmatched.filter(Exists(ArchiveMatches.objects.filter(archive_id=OuterRef("pk")))).count(),
-        "local_running": thread_exists_in_db("match_unmatched_worker"),
-        "web_running": thread_exists_in_db("web_match_worker"),
+        "local_running": local_running,
+        "matcher_running": local_running,
+        "web_running": web_running,
     }
     stats["without_possible"] = stats["unmatched"] - stats["with_possible"]
 
     d = {
         "results": results_page,
         "providers": Gallery.objects.order_by("provider").values_list("provider", flat=True).distinct(),
-        "matchers": crawler_settings.provider_context.get_matchers(crawler_settings, force=True),
+        "matcher_types": ["all", *available_offline_methods()],
+        "matchers": crawler_settings.provider_context.get_matchers(crawler_settings, force=True) if can_web_match else [],
         "form": form,
         "inline_thumbnails": inline_thumbnails,
         "stats": stats,
         "limit": limit,
         "per_page_options": PAGE_SIZE_OPTIONS,
+        "can_delete": can_delete,
+        "can_web_match": can_web_match,
+        "can_remote_find": can_remote_find,
     }
     return render(request, "viewer/archives_not_matched.html", d)
 

@@ -11,6 +11,7 @@ from django.urls import reverse
 from core.base.utilities import timestamp_or_zero, timestamp_or_null
 
 from viewer.models import Gallery, Archive, Image, ArchiveGroupEntry, WantedGallery, FoundGallery
+from viewer.services.archive_marks import ArchiveMarkService
 from workers import client
 
 
@@ -142,6 +143,8 @@ def archive_manage_results_to_json(
                     "mark_user": x.mark_user.username if x.mark_user else None,
                     "mark_reason": x.mark_reason,
                     "mark_comment": x.mark_comment,
+                    # The comment rendered to HTML (escaped, with its references as links), to show it as is.
+                    "mark_comment_html": ArchiveMarkService.html(x),
                     "mark_priority": x.mark_priority,
                     "mark_date": timestamp_or_null(x.mark_date),
                 } for x in getattr(archive, "indexed_entries", [])

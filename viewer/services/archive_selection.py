@@ -21,9 +21,9 @@ from viewer.models import (
     ArchiveTag,
     Gallery,
     GallerySubmitEntry,
-    UserArchivePrefs,
 )
 from viewer.services import cold_storage
+from viewer.services.bookmarks import filter_favorite_archives
 from viewer.services.content_index import has_contextual_info
 from viewer.views.head import (
     archive_filter_keys,
@@ -525,8 +525,8 @@ def filter_archives(
     Binned and file deleted archives are excluded unless ``can_view_recycled``. Users who can view them choose with
     "recycled" and "file_deleted": "1" for only those archives, "any" to ignore the filter, absent or "0" to exclude
     them. ``flags`` receives whether mark and extra file filters were used. "only_favorites" keeps the archives that
-    ``favorites_user_id`` marked as favorite, and is ignored without it. "archive_group" keeps the archives in that
-    group (by id), or the ones in no group with "none". "gallery-has-child" keeps the archives whose gallery has a newer
+    ``favorites_user_id`` marked as favorite or bookmarked, and is ignored without it. "archive_group" keeps the
+    archives in that group (by id), or the ones in no group with "none". "gallery-has-child" keeps the archives whose gallery has a newer
     version (``gallery_has_newer_version``). "gallery_deleted" and "gallery_denied" keep the archives
     whose gallery has that status; with both, the archives whose gallery has either one. "storage" keeps the "local"
     or the "cold" (offloaded) archives; it doesn't check who asks, callers drop it for users who can't use the cold storage.
@@ -581,8 +581,7 @@ def filter_archives(
     results = filter_by_archive_group(results, params.get("archive_group"), can_view_recycled=can_view_recycled)
 
     if params.get("only_favorites") and favorites_user_id is not None:
-        favorites = UserArchivePrefs.objects.filter(user_id=favorites_user_id, favorite_group__gt=0).values("archive")
-        results = results.filter(pk__in=favorites)
+        results = filter_favorite_archives(results, favorites_user_id)
 
     if "downloading" in params:
         results = results.filter(crc32="")

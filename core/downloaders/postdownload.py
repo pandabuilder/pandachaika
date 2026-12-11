@@ -34,7 +34,8 @@ from core.base.utilities import (
 )
 from core.providers.chaika import constants as chaika_constants
 from core.providers.panda.parsers import Parser as PandaParser
-from viewer.models import Archive, ArchiveManageEntry
+from viewer.models import Archive
+from viewer.services.archive_marks import ArchiveMarkService
 
 logger = logging.getLogger(__name__)
 
@@ -102,21 +103,23 @@ class PostDownloader(object):
 
     def _requeue_archive(self, archive: Archive, downloader: str | list[str]) -> None:
         if self.web_queue and archive.gallery:
-            config = getattr(self.settings, "config", None)
-            temp_settings = Settings(load_from_config=config) if config else Settings(load_from_disk=False)
-            if hasattr(self.settings, "custom_downloaders") and self.settings.custom_downloaders:
-                temp_settings.custom_downloaders.update(self.settings.custom_downloaders)
-            if hasattr(self.settings, "custom_downloader_providers") and self.settings.custom_downloader_providers:
-                temp_settings.custom_downloader_providers.update(self.settings.custom_downloader_providers)
-            if hasattr(self.settings, "downloaders") and self.settings.downloaders:
-                for k, v in self.settings.downloaders.items():
-                    temp_settings.downloaders.setdefault(k, v)
+            from core.base.crawl_requests import WebCrawlRequest
 
             downloaders = downloader if isinstance(downloader, list) else [downloader]
-            temp_settings.allow_downloaders_only(downloaders, True, True, True)
+            overrides: dict[str, Any] = {
+                "allow_downloaders_only": {
+                    "downloaders": downloaders,
+                    "replace_existing": True,
+                    "retry_failed": True,
+                    "redownload": True,
+                }
+            }
             if archive.reason:
-                temp_settings.archive_reason = archive.reason
-            self.web_queue.enqueue_args_list((archive.gallery.get_link(),), override_options=temp_settings)
+                overrides["archive_reason"] = archive.reason
+            self.web_queue.enqueue_request(
+                WebCrawlRequest(urls=[archive.gallery.get_link()]),
+                override_options=overrides,
+            )
 
     def _requeue_archive_safely(self, archive: Archive, downloader: str | list[str]) -> None:
         """Requeue after a failed check without letting an enqueue error skip the rest of the failure handling.
@@ -268,16 +271,7 @@ class PostDownloader(object):
                 " (different filesize or filecount). This file must be replaced if the correct one"
                 " is found."
             )
-            manager_entry, _ = ArchiveManageEntry.objects.update_or_create(
-                archive=archive,
-                mark_reason="wrong_file",
-                defaults={
-                    "mark_comment": mark_comment,
-                    "mark_priority": 4.3,
-                    "mark_check": True,
-                    "origin": ArchiveManageEntry.ORIGIN_SYSTEM,
-                },
-            )
+            ArchiveMarkService.set_system_mark(archive, "wrong_file", mark_comment, 4.3)
             if Archive.objects.filter(gallery=archive.gallery, filesize=archive.gallery.filesize):
                 logger.info(
                     "For archive: {} size does not match gallery, "

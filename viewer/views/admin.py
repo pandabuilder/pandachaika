@@ -2,7 +2,6 @@ import datetime
 import json
 import logging
 import os.path
-import signal
 import typing
 import uuid
 
@@ -20,15 +19,11 @@ from django_db_logger.models import StatusLog
 
 from viewer.utils.actions import event_log
 
-from core.base.setup import Settings
-from core.base.setup_utilities import get_thread_status
-from core.base.utilities import get_schedulers_status, timestamp_or_zero
-from core.workers.archive_work import ArchiveWorker
+from core.base.utilities import split_crawler_options, timestamp_or_zero
 
 from viewer.models import Archive, Tag, Gallery, ArchiveMatches, WantedGallery, FoundGallery, DownloadEvent
-from viewer.utils.general import get_safe_referer, safe_redirect_back
-from viewer.utils.task_actions import task_action_response
-from viewer.utils.webserver import WebServerRestartError, restart_web_server
+from viewer.utils.general import safe_redirect_back
+from viewer.utils.types import AuthenticatedHttpRequest
 from django.conf import settings
 from viewer.views.head import render_error
 from workers import client
@@ -55,33 +50,10 @@ def stats_workers(request: HttpRequest) -> HttpResponse:
 
         return workers_status_api(request)
 
-    if crawler_settings.workers.web_queue is None:
-        from core.workers.webqueue import WebQueue
-
-        crawler_settings.workers.web_queue = WebQueue(crawler_settings)
-
-    if crawler_settings.workers.archive_download_queue is None:
-        from core.workers.archive_download_queue import ArchiveDownloadQueue
-
-        crawler_settings.workers.archive_download_queue = ArchiveDownloadQueue(crawler_settings)
-
     from viewer.views.workers_dashboard import get_workers_dashboard_snapshot, get_list_limits_from_request
 
-    dashboard_snapshot = get_workers_dashboard_snapshot(**get_list_limits_from_request(request))
-
-    stats_dict = {
-        "current_settings": crawler_settings,
-        "thread_status": get_thread_status(),
-        "web_queue": crawler_settings.workers.web_queue,
-        "download_transfers": crawler_settings.workers.download_progress_checker,
-        "archive_download_queue": crawler_settings.workers.archive_download_queue,
-        "download_progress_checker": DownloadEvent.objects.in_progress().select_related("archive", "gallery"),
-        "schedulers": get_schedulers_status(crawler_settings.workers.get_active_initialized_workers_from_db()),
-    }
-
     d = {
-        "stats": stats_dict,
-        "dashboard": dashboard_snapshot,
+        "dashboard": get_workers_dashboard_snapshot(**get_list_limits_from_request(request)),
     }
 
     return render(request, "viewer/stats_workers.html", d)
@@ -286,29 +258,6 @@ def stats_collection(request: HttpRequest) -> HttpResponse:
     return render(request, "viewer/stats_collection.html", d)
 
 
-@login_required
-@require_POST
-def queue_operations(request: HttpRequest, operation: str, arguments: str = "") -> HttpResponse:
-
-    if not request.user.is_staff:
-        return render_error(request, "You need to be an admin to operate the queue.")
-    if operation == "remove_by_index":
-        if arguments:
-            try:
-                client.remove_by_index(int(arguments), task_type="web_crawler")
-            except ValueError:
-                return render_error(request, "Invalid index.")
-        else:
-            return render_error(request, "Unknown argument.")
-    elif operation in ("clear", "clear_all"):
-        task_type = arguments or "web_crawler"
-        client.clear_pending_tasks(task_type=task_type if task_type != "all" else None)
-    else:
-        return render_error(request, "Unknown queue operation.")
-
-    return safe_redirect_back(request, reverse("viewer:stats-workers"))
-
-
 def _active_admin_tools_tasks() -> dict[str, TaskQueue]:
     """Return active background tasks corresponding to /tools/ actions, keyed by tool name."""
     thumb_aliases = client.get_task_type_aliases("thumbnails_worker")
@@ -369,11 +318,13 @@ def _active_admin_tools_tasks() -> dict[str, TaskQueue]:
         elif task.task_type in wanted_local_aliases:
             _record("wanted_galleries_possible_matches", task)
         elif task.task_type in crawler_aliases:
-            if "--retry-failed" in args:
+            raw_crawl_req = opts.get("crawl_request")
+            crawl_req: dict[str, typing.Any] = raw_crawl_req if isinstance(raw_crawl_req, dict) else {}
+            if crawl_req.get("retry_failed") or "--retry-failed" in args:
                 _record("retry_failed", task)
-            elif "-unt" in args:
+            elif crawl_req.get("update_newer_than") or "-unt" in args:
                 _record("update_newer_than", task)
-            elif "-umt" in args:
+            elif crawl_req.get("update_missing_thumbnails") is not None or "-umt" in args:
                 _record("update_missing_thumbnails", task)
         elif task.task_type in reconcile_aliases:
             _record("reconcile_downloads", task)
@@ -384,347 +335,21 @@ def _active_admin_tools_tasks() -> dict[str, TaskQueue]:
 
 @login_required
 def tools(request: HttpRequest, tool: str = "main", tool_arg: str = "") -> HttpResponse:
-    """Tools listing."""
+    """Admin tools dashboard and HTMX/POST action dispatcher (backed by ``viewer.views.admin_tools``)."""
+    from viewer.views.admin_tools import ADMIN_TOOLS, render_view_tool_result
+
     if not request.user.is_staff:
         return render_error(request, "You need to be an admin to use the tools.")
-    if tool not in ("main", "modify_settings", "modify_settings_editor"):
-        if request.method != "POST":
-            return HttpResponseNotAllowed(["POST"])
-    target_url = get_safe_referer(request, reverse("viewer:tools"))
-    if tool == "reconcile_downloads":
-        active_task = client.get_active_task_by_type("reconcile_downloads_worker")
-        if active_task is not None:
-            return task_action_response(
-                request, active_task, target_url, "Reconcile downloads worker is already running.", messages.ERROR
-            )
-        task = client.enqueue(
-            args=[],
-            task_type="reconcile_downloads_worker",
-            override_options=crawler_settings,
-            user=request.user,
-            event_action="RECONCILE_DOWNLOADS",
-        )
-        return task_action_response(request, task, target_url, "Queued download reconciliation.")
-    elif tool == "cleanup_media_dirs":
-        active_task = client.get_active_task_by_type("media_cleanup_worker")
-        if active_task is not None:
-            return task_action_response(
-                request, active_task, target_url, "Media folder cleanup is already running.", messages.ERROR
-            )
-        task = client.enqueue(
-            args=[],
-            task_type="media_cleanup_worker",
-            override_options=crawler_settings,
-            user=request.user,
-            event_action="CLEANUP_MEDIA_DIRS",
-        )
-        return task_action_response(request, task, target_url, "Queued media folder cleanup.")
-    elif tool == "retry_failed":
-        task = client.enqueue(
-            args=["--retry-failed"], task_type="web_crawler", override_options=crawler_settings, user=request.user
-        )
-        return task_action_response(request, task, target_url, "Queued retry of failed downloads.")
-    elif tool == "update_newer_than":
-        p = request.POST if request.POST else request.GET
-        if p and "newer_than" in p:
-            newer_than_date = p["newer_than"]
-            try:
-                if parse_date(newer_than_date) is not None:
-                    task = client.enqueue(
-                        args=["-unt", newer_than_date],
-                        task_type="web_crawler",
-                        override_options=crawler_settings,
-                        user=request.user,
-                    )
-                    return task_action_response(
-                        request, task, target_url, "Updating galleries posted after " + newer_than_date
-                    )
-                else:
-                    return task_action_response(request, None, target_url, "Invalid date format.", messages.ERROR)
-            except ValueError:
-                return task_action_response(request, None, target_url, "Invalid date.", messages.ERROR)
-        return task_action_response(request, None, target_url, "Please enter a date.", messages.ERROR)
-    elif tool == "update_missing_thumbnails":
-        p = request.POST if request.POST else request.GET
-        if p and "limit_number" in p:
-            try:
-                limit_number = int(p["limit_number"])
+    spec = ADMIN_TOOLS.get(tool)
+    if spec is not None and "view" in spec.surfaces:
+        if request.method not in spec.methods:
+            return HttpResponseNotAllowed(sorted(spec.methods))
+        if spec.superuser_only and not request.user.is_superuser:
+            return render_error(request, spec.superuser_error)
+        return render_view_tool_result(request, spec.handler(request))
 
-                provider = p.get("provider", "")
-                if provider:
-                    task = client.enqueue(
-                        args=["-umt", str(limit_number), "-ip", provider],
-                        task_type="web_crawler",
-                        override_options=crawler_settings,
-                        user=request.user,
-                    )
-                else:
-                    task = client.enqueue(
-                        args=["-umt", str(limit_number)],
-                        task_type="web_crawler",
-                        override_options=crawler_settings,
-                        user=request.user,
-                    )
-                return task_action_response(
-                    request,
-                    task,
-                    target_url,
-                    "Updating galleries missing thumbnails, limiting to older {}".format(limit_number),
-                )
-
-            except ValueError:
-                return task_action_response(request, None, target_url, "Invalid limit.", messages.ERROR)
-        return task_action_response(request, None, target_url, "Invalid limit.", messages.ERROR)
-    elif tool == "generate_missing_thumbs":
-        active_task = client.get_active_task_by_type("thumbnails_worker")
-        if active_task is not None:
-            return task_action_response(
-                request, active_task, target_url, "Thumbnails worker is already running.", messages.ERROR
-            )
-
-        archives_no_thumbnail = Archive.objects.filter_by_missing_thumbnails()
-        archive_pks = list(archives_no_thumbnail.values_list("pk", flat=True))
-        if not archive_pks:
-            return task_action_response(
-                request, None, target_url, "No archives missing thumbnails found.", messages.INFO
-            )
-
-        logger.info("Generating thumbs for %d archives missing thumbnails", len(archive_pks))
-        if crawler_settings.workers.archive_worker:
-            task = crawler_settings.workers.archive_worker.regenerate_all_thumbs(
-                archives=archive_pks, user=request.user
-            )
-        else:
-            archive_worker_thread = ArchiveWorker(crawler_settings, 4)
-            task = archive_worker_thread.regenerate_all_thumbs(archives=archive_pks, user=request.user)
-        return task_action_response(
-            request, task, target_url, f"Thumbnails worker started in background for {len(archive_pks)} archives."
-        )
-    elif tool == "calculate_missing_info":
-        active_task = client.get_active_task_by_type("fileinfo_worker")
-        if active_task is not None:
-            return task_action_response(
-                request, active_task, target_url, "File info worker is already running.", messages.ERROR
-            )
-
-        archives_missing_info = Archive.objects.filter_by_missing_file_info()
-        archive_pks = list(archives_missing_info.values_list("pk", flat=True))
-        if not archive_pks:
-            return task_action_response(
-                request, None, target_url, "No archives with missing file info found.", messages.INFO
-            )
-
-        logger.info("Calculating file info for %d archives missing info", len(archive_pks))
-        if crawler_settings.workers.archive_worker:
-            task = crawler_settings.workers.archive_worker.recalc_all_file_info(
-                archives=archive_pks, user=request.user
-            )
-        else:
-            archive_worker_thread = ArchiveWorker(crawler_settings, 4)
-            task = archive_worker_thread.recalc_all_file_info(archives=archive_pks, user=request.user)
-        return task_action_response(
-            request, task, target_url, f"File info worker started in background for {len(archive_pks)} archives."
-        )
-    elif tool == "recalc_all_file_info":
-        active_task = client.get_active_task_by_type("fileinfo_worker")
-        if active_task is not None:
-            return task_action_response(
-                request, active_task, target_url, "File info worker is already running.", messages.ERROR
-            )
-
-        logger.info("Recalculating file info for all archives")
-        if crawler_settings.workers.archive_worker:
-            task = crawler_settings.workers.archive_worker.recalc_all_file_info(user=request.user)
-        else:
-            archive_worker_thread = ArchiveWorker(crawler_settings, 4)
-            task = archive_worker_thread.recalc_all_file_info(user=request.user)
-        return task_action_response(request, task, target_url, "File info worker started in background.")
-    elif tool == "set_all_hidden_as_public":
-        active_task = client.get_active_task_by_type("publish_worker")
-        if active_task is not None:
-            return task_action_response(
-                request, active_task, target_url, "Publish worker is already running.", messages.ERROR
-            )
-
-        archives = Archive.objects.filter(gallery__hidden=True)
-        archive_pks = list(archives.values_list("pk", flat=True))
-        if not archive_pks:
-            return task_action_response(
-                request, None, target_url, "No archives with hidden galleries found.", messages.INFO
-            )
-
-        logger.info("Publishing %d archives with hidden galleries", len(archive_pks))
-        if crawler_settings.workers.archive_worker:
-            task = crawler_settings.workers.archive_worker.publish_archives(archives=archive_pks, user=request.user)
-        else:
-            archive_worker_thread = ArchiveWorker(crawler_settings, 4)
-            task = archive_worker_thread.publish_archives(archives=archive_pks, user=request.user)
-        return task_action_response(
-            request, task, target_url, f"Publish worker started in background for {len(archive_pks)} archives."
-        )
-    elif tool == "regenerate_all_thumbs":
-        active_task = client.get_active_task_by_type("thumbnails_worker")
-        if active_task is not None:
-            return task_action_response(
-                request, active_task, target_url, "Thumbnails worker is already running.", messages.ERROR
-            )
-
-        logger.info("Generating thumbs for all archives")
-        if crawler_settings.workers.archive_worker:
-            task = crawler_settings.workers.archive_worker.regenerate_all_thumbs(user=request.user)
-        else:
-            archive_worker_thread = ArchiveWorker(crawler_settings, 4)
-            task = archive_worker_thread.regenerate_all_thumbs(user=request.user)
-        return task_action_response(request, task, target_url, "Thumbnails worker started in background.")
-    elif tool == "generate_possible_matches_internally":
-        active_task = client.get_active_task_by_type("match_unmatched_worker")
-        if active_task is not None:
-            return task_action_response(
-                request, active_task, target_url, "Matching worker is already running.", messages.ERROR
-            )
-        p = request.POST if request.POST else request.GET
-        provider = p.get("provider", "")
-        try:
-            cutoff = float(p.get("cutoff", "0.4"))
-        except ValueError:
-            cutoff = 0.4
-        try:
-            max_matches = int(p.get("max-matches", p.get("max_matches", "10")))
-        except ValueError:
-            max_matches = 10
-        logger.info(
-            "Looking for possible matches in gallery database "
-            "for non-matched archives (cutoff: {}, max matches: {}) "
-            'using provider filter "{}"'.format(cutoff, max_matches, provider)
-        )
-        task = client.enqueue_matching_task(
-            task_type="match_unmatched_worker",
-            args=None,
-            matching_kwargs={
-                "cutoff": cutoff,
-                "max_matches": max_matches,
-                "filters": (provider,),
-                "match_local": True,
-                "match_web": False,
-                "auto_link": bool(p.get("auto_link")),
-            },
-            user=request.user,
-        )
-        return task_action_response(
-            request,
-            task,
-            target_url,
-            "Looking for possible matches, filtering providers: {}, cutoff: {}.".format(provider, cutoff),
-        )
-    elif tool == "clear_all_archive_possible_matches":
-        ArchiveMatches.objects.all().delete()
-        logger.info("Clearing all possible matches for archives.")
-        messages.success(request, "Clearing all possible matches for archives.")
-        return safe_redirect_back(request, reverse("viewer:tools"))
-    elif tool == "search_wanted_galleries_provider_titles":
-        active_task = client.get_active_task_by_type("web_search_worker")
-        if active_task is not None:
-            return task_action_response(
-                request, active_task, target_url, "Web search worker is already running.", messages.ERROR
-            )
-        results = WantedGallery.objects.eligible_to_search()
-
-        if not results:
-            logger.info("No wanted galleries eligible to search.")
-            return task_action_response(request, None, target_url, "No wanted galleries eligible to search.")
-
-        p = request.POST if request.POST else request.GET
-        provider = p.get("provider", "")
-
-        logger.info("Searching for gallery matches in panda for wanted galleries, starting thread.")
-
-        task = client.enqueue_matching_task(
-            task_type="web_search_worker",
-            args=results,
-            provider=provider,
-            user=request.user,
-        )
-        return task_action_response(
-            request, task, target_url, "Searching for gallery matches in panda for wanted galleries, starting thread."
-        )
-    elif tool == "wanted_galleries_possible_matches":
-        active_task = client.get_active_task_by_type("wanted_local_search_worker")
-        if active_task is not None:
-            return task_action_response(
-                request, active_task, target_url, "Wanted local matching worker is already running.", messages.ERROR
-            )
-
-        non_match_wanted = WantedGallery.objects.eligible_to_search()
-
-        if not non_match_wanted:
-            logger.info("No wanted galleries eligible to search.")
-            return task_action_response(request, None, target_url, "No wanted galleries eligible to search.")
-
-        logger.info("Looking for possible matches in gallery database for wanted galleries (fixed 0.4 cutoff)")
-
-        p = request.POST if request.POST else request.GET
-        provider = p.get("provider", "")
-
-        try:
-            cutoff = float(p.get("cutoff", "0.4"))
-        except ValueError:
-            cutoff = 0.4
-        try:
-            max_matches = int(p.get("max-matches", p.get("max_matches", "10")))
-        except ValueError:
-            max_matches = 10
-
-        task = client.enqueue_matching_task(
-            task_type="wanted_local_search_worker",
-            args=non_match_wanted,
-            matching_kwargs={"provider_filter": provider, "cutoff": cutoff, "max_matches": max_matches},
-            user=request.user,
-        )
-        return task_action_response(
-            request, task, target_url, "Queued wanted galleries local matching."
-        )
-    elif tool == "restart_viewer":
-        try:
-            message = restart_web_server(request)
-        except WebServerRestartError as e:
-            return render_error(request, str(e))
-        messages.success(request, message)
-        return safe_redirect_back(request, reverse("viewer:tools"))
-    elif tool == "restart_workers":
-        import socket
-        from datetime import timedelta
-        import django.utils.timezone as django_tz
-        from workers.models import WorkerProcess, SchedulerState
-
-        heartbeat_cutoff = django_tz.now() - timedelta(seconds=60)
-        active_workers = list(WorkerProcess.objects.filter(status="running", last_heartbeat__gte=heartbeat_cutoff))
-        current_host = socket.gethostname()
-        for wp in active_workers:
-            if hasattr(signal, "SIGHUP") and (not wp.hostname or wp.hostname == current_host):
-                try:
-                    os.kill(wp.pid, signal.SIGHUP)
-                except (OSError, ProcessLookupError, PermissionError) as e:
-                    logger.warning("Could not send SIGHUP to worker PID %d: %s", wp.pid, e)
-
-        SchedulerState.request_command("worker_runner", "restart", schedule_type=SchedulerState.TYPE_CONTROL)
-        if active_workers:
-            messages.success(request, f"Restart requested for {len(active_workers)} running worker process(es).")
-        else:
-            messages.warning(request, "Restart command queued, but no running worker processes were found.")
-        return safe_redirect_back(request, reverse("viewer:tools"))
-    elif tool == "modify_settings":
-        return HttpResponseRedirect(reverse("viewer:tools-id", args=["modify_settings_editor"]))
-    elif tool == "modify_settings_editor":
-        if not request.user.is_superuser:
-            return render_error(request, "You need to be a superuser to modify the settings file.")
-        return render(request, "viewer/settings.html")
-    elif tool == "reload_settings":
-        if not request.user.is_superuser:
-            return render_error(request, "You need to be a superuser to reload the config.")
-        crawler_settings.load_config_from_file()
-        logger.info("Reloaded settings file for Panda Backup")
-        messages.success(request, "Reloaded settings file for Panda Backup")
-        return safe_redirect_back(request, reverse("viewer:tools"))
+    if tool != "main" and request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
 
     context: dict[str, typing.Any] = {"tool": tool}
     if tool == "main":
@@ -1129,93 +754,246 @@ def _recent_log_level_counts(hours: int = 24) -> dict[str, int]:
     }
 
 
+def _record_user_crawler_url_results(
+    request: HttpRequest,
+    urls: list[str],
+    *,
+    user_reason: str,
+    add_as_deleted: bool,
+    is_ajax: bool,
+) -> list[dict[str, typing.Any]]:
+    """Log CRAWL_URL events and build per-URL DB status feedback for collaborator crawler submissions."""
+    parsers = crawler_settings.provider_context.get_parsers(crawler_settings)
+    found_valid_urls: list[str] = []
+    url_results: list[dict[str, typing.Any]] = []
+
+    for parser in parsers:
+        if not parser.id_from_url_implemented():
+            continue
+        urls_filtered = parser.filter_accepted_urls(urls)
+        found_valid_urls.extend(urls_filtered)
+        for url_filtered in urls_filtered:
+            gid = parser.id_from_url(url_filtered)
+            gallery = Gallery.objects.filter(gid=gid, provider=parser.name).first()
+            if not gallery:
+                if add_as_deleted:
+                    if not is_ajax:
+                        messages.warning(request, "{}: New URL, will be added as deleted".format(url_filtered))
+                    url_results.append(
+                        {
+                            "url": url_filtered,
+                            "provider": parser.name,
+                            "status": "new_deleted",
+                            "message": "New URL, will be added as deleted",
+                            "gallery_url": None,
+                            "gallery_title": None,
+                            "states": [],
+                            "reason": "",
+                        }
+                    )
+                else:
+                    if not is_ajax:
+                        messages.success(request, "{}: New URL, will be processed".format(url_filtered))
+                    url_results.append(
+                        {
+                            "url": url_filtered,
+                            "provider": parser.name,
+                            "status": "new",
+                            "message": "New URL, will be processed",
+                            "gallery_url": None,
+                            "gallery_title": None,
+                            "states": [],
+                            "reason": "",
+                        }
+                    )
+                event_log(request.user, "CRAWL_URL", reason=user_reason, data=url_filtered, result="queued")
+                continue
+
+            found_states: list[str] = []
+            if gallery.is_submitted():
+                found_states.append("submitted")
+            if gallery.is_deleted():
+                found_states.append("deleted")
+            if gallery.is_denied():
+                found_states.append("denied")
+            if gallery.public:
+                found_states.append("public")
+            else:
+                found_states.append("private")
+            if "failed" in gallery.dl_type:
+                found_states.append("failed_download")
+
+            gallery_rel_url = gallery.get_absolute_url()
+            if not is_ajax:
+                messages.info(
+                    request,
+                    "{}: Gallery present: {}, found states: [{}], reason: {}".format(
+                        url_filtered,
+                        request.build_absolute_uri(gallery_rel_url),
+                        ",".join(found_states),
+                        gallery.reason,
+                    ),
+                )
+            url_results.append(
+                {
+                    "url": url_filtered,
+                    "provider": parser.name,
+                    "status": "present",
+                    "message": "Gallery already present",
+                    "gallery_url": gallery_rel_url,
+                    "gallery_title": gallery.best_title,
+                    "states": found_states,
+                    "reason": gallery.reason or "",
+                }
+            )
+
+            if gallery.is_submitted():
+                log_result = "already_submitted"
+            elif gallery.public:
+                log_result = "already_public"
+            elif gallery.is_deleted():
+                log_result = "already_deleted"
+            elif gallery.is_denied():
+                log_result = "already_denied"
+            else:
+                log_result = "already_private"
+            event_log(request.user, "CRAWL_URL", reason=user_reason, data=url_filtered, result=log_result)
+
+    for extra_url in (x for x in urls if x not in found_valid_urls):
+        if not is_ajax:
+            messages.info(request, "{}: Extra non-provider URLs".format(extra_url))
+        url_results.append(
+            {
+                "url": extra_url,
+                "provider": "",
+                "status": "extra",
+                "message": "Extra non-provider URL",
+                "gallery_url": None,
+                "gallery_title": None,
+                "states": [],
+                "reason": "",
+            }
+        )
+        event_log(request.user, "CRAWL_URL", reason=user_reason, data=extra_url, result="queued")
+
+    return url_results
+
+
 @login_required
 def crawler(request: HttpRequest) -> HttpResponse:
-    """Crawl given URLs."""
-
-    if not request.user.is_staff:
-        return render_error(request, "You need to be an admin to crawl a link.")
+    """Crawl given URLs. Accessible to staff and collaborators with ``viewer.crawler_adder``."""
+    is_staff = request.user.is_staff
+    if not (is_staff or request.user.has_perm("viewer.crawler_adder")):
+        return render_error(request, "You need to be an admin or have crawler permissions to crawl a link.")
 
     from urllib.parse import urlencode
     from viewer.services.crawler_tasks import build_crawler_tracker_snapshot
+
+    can_add_deleted = is_staff or request.user.has_perm("viewer.add_deleted_gallery")
+    generic_downloaders = [
+        x[0]
+        for x in crawler_settings.provider_context.get_downloaders_name_priority(
+            crawler_settings, filter_type="generic"
+        )
+    ]
 
     d: dict[str, typing.Any] = {}
     p = request.POST
     is_ajax = request.headers.get("x-requested-with") == "XMLHttpRequest"
 
-    if p or request.FILES:
-        if "keep_this_settings" in p:
-            current_settings = crawler_settings
-        else:
-            current_settings = Settings(load_from_config=crawler_settings.config)
+    if p or (is_staff and request.FILES):
+        from core.base.crawl_requests import ArgumentParserError, WebCrawlRequest
+
+        saved_settings = is_staff and ("keep_this_settings" in p)
         url_dict: dict[str, bool] = {}
+        rejected: list[str] = []
+        overrides: dict[str, typing.Any] = {}
+        dl_overrides: dict[str, int] = {}
 
-        # Update transferable options (allowed section)
-        if "allowed" not in current_settings.config or not isinstance(current_settings.config["allowed"], dict):
-            current_settings.config["allowed"] = {}
-        if "downloaders" not in current_settings.config or not isinstance(current_settings.config["downloaders"], dict):
-            current_settings.config["downloaders"] = {}
+        if is_staff:
+            replace_metadata_val = "replace_metadata" in p
+            skip_non_current_val = "skip-non-current" in p and p.get("skip-non-current", "") not in ("0", "false")
 
-        current_settings.replace_metadata = "replace_metadata" in p
-        current_settings.config["allowed"]["replace_metadata"] = current_settings.replace_metadata
-
-        current_settings.non_current_links_as_deleted = "skip-non-current" in p
-        current_settings.config["allowed"]["non_current_links_as_deleted"] = (
-            current_settings.non_current_links_as_deleted
-        )
-        if "general" in current_settings.config and isinstance(current_settings.config["general"], dict):
-            if "non_current_links_as_deleted" in current_settings.config["general"]:
-                current_settings.config["general"]["non_current_links_as_deleted"] = (
-                    current_settings.non_current_links_as_deleted
-                )
-
-        for k, v in p.items():
-            if isinstance(v, str):
-                if k.startswith("downloaders-"):
-                    dl = k.split("-", 1)[1]
-                    try:
-                        dl_priority = int(v)
-                        current_settings.config["downloaders"][dl] = dl_priority
-                        current_settings.downloaders[dl] = dl_priority
-                    except (ValueError, TypeError):
-                        pass
-                elif k == "urls":
-                    url_list = v.split("\n")
-                    for item in url_list:
-                        cleaned = item.rstrip("\r").strip()
-                        if cleaned:
-                            url_dict[cleaned] = True
-
-        for file_key in ("urls_file", "file"):
-            if file_key in request.FILES:
-                for uploaded_file in request.FILES.getlist(file_key):
-                    try:
-                        content = uploaded_file.read().decode("utf-8-sig", errors="replace")
-                        for line in content.splitlines():
-                            cleaned = line.strip()
+            for k, v in p.items():
+                if isinstance(v, str):
+                    if k.startswith("downloaders-"):
+                        dl = k.split("-", 1)[1]
+                        try:
+                            dl_overrides[dl] = int(v)
+                        except (ValueError, TypeError):
+                            pass
+                    elif k == "urls":
+                        for item in v.split("\n"):
+                            cleaned = item.rstrip("\r").strip()
                             if cleaned:
                                 url_dict[cleaned] = True
-                    except Exception as e:
-                        logger.warning(
-                            "Error reading uploaded URLs file %s: %s",
-                            getattr(uploaded_file, "name", file_key),
-                            e,
-                        )
 
-        urls = list(url_dict.keys())
-        saved_settings = "keep_this_settings" in p
+            for file_key in ("urls_file", "file"):
+                if file_key in request.FILES:
+                    for uploaded_file in request.FILES.getlist(file_key):
+                        try:
+                            content = uploaded_file.read().decode("utf-8-sig", errors="replace")
+                            for line in content.splitlines():
+                                cleaned = line.strip()
+                                if cleaned:
+                                    url_dict[cleaned] = True
+                        except Exception as e:
+                            logger.warning(
+                                "Error reading uploaded URLs file %s: %s",
+                                getattr(uploaded_file, "name", file_key),
+                                e,
+                            )
 
-        if saved_settings:
-            current_settings.write()
-            current_settings.load_config_from_file()
-            if not is_ajax:
-                messages.info(
-                    request,
-                    "Settings saved to settings.yaml (note: these settings will only be applied to background workers when restarted).",
-                )
-            job_settings = Settings(load_from_config=crawler_settings.config)
+            urls = list(url_dict.keys())
+
+            if saved_settings:
+                if "allowed" not in crawler_settings.config or not isinstance(crawler_settings.config["allowed"], dict):
+                    crawler_settings.config["allowed"] = {}
+                if "downloaders" not in crawler_settings.config or not isinstance(
+                    crawler_settings.config["downloaders"], dict
+                ):
+                    crawler_settings.config["downloaders"] = {}
+                crawler_settings.replace_metadata = replace_metadata_val
+                crawler_settings.config["allowed"]["replace_metadata"] = replace_metadata_val
+                crawler_settings.non_current_links_as_deleted = skip_non_current_val
+                crawler_settings.config["allowed"]["non_current_links_as_deleted"] = skip_non_current_val
+                if "general" in crawler_settings.config and isinstance(crawler_settings.config["general"], dict):
+                    if "non_current_links_as_deleted" in crawler_settings.config["general"]:
+                        crawler_settings.config["general"]["non_current_links_as_deleted"] = skip_non_current_val
+                for dl, dl_priority in dl_overrides.items():
+                    crawler_settings.config["downloaders"][dl] = dl_priority
+                    crawler_settings.downloaders[dl] = dl_priority
+                crawler_settings.write()
+                crawler_settings.load_config_from_file()
+                if not is_ajax:
+                    messages.info(
+                        request,
+                        "Settings saved to settings.yaml (note: these settings will only be applied to background workers when restarted).",
+                    )
+            elif dl_overrides:
+                changed_dls = {
+                    dl: prio for dl, prio in dl_overrides.items() if crawler_settings.downloaders.get(dl) != prio
+                }
+                if changed_dls:
+                    overrides["downloaders"] = changed_dls
         else:
-            job_settings = current_settings
+            overrides["replace_metadata"] = False
+            # Allow collaborators to re-add a gallery if it failed previously.
+            overrides["retry_failed"] = True
+
+            url_set: set[str] = set()
+            for k, v in p.items():
+                if isinstance(v, str):
+                    if k == "downloader":
+                        if v != "no-generic" and v in generic_downloaders:
+                            overrides["enable_downloader_only"] = v
+                    elif k == "urls":
+                        for item in v.split("\n"):
+                            url_set.add(item.rstrip("\r"))
+
+            urls, rejected = split_crawler_options(url_set)
+            if rejected and not is_ajax:
+                messages.error(request, "Ignored entries that aren't links: {}".format(", ".join(rejected)))
 
         if not urls:
             if saved_settings:
@@ -1225,99 +1003,142 @@ def crawler(request: HttpRequest) -> HttpResponse:
                 if is_ajax:
                     return JsonResponse({"success": True, "saved_settings": True, "task_count": 0, "message": saved_msg})
                 return HttpResponseRedirect(reverse("viewer:crawler"))
-            err_msg = "Please enter at least one URL/command or upload a URL file."
+            if is_staff:
+                err_msg = "Please enter at least one URL/command or upload a URL file."
+            else:
+                err_msg = (
+                    f"No valid links submitted (ignored: {', '.join(rejected)})."
+                    if rejected
+                    else "Submission is empty."
+                )
             if is_ajax:
-                return JsonResponse({"success": False, "error": err_msg}, status=400)
+                payload_err: dict[str, typing.Any] = {"success": False, "error": err_msg}
+                if rejected:
+                    payload_err["rejected"] = rejected
+                return JsonResponse(payload_err, status=400)
             messages.error(request, err_msg, extra_tags="danger")
-            return HttpResponseRedirect(reverse("viewer:crawler"))
+            return (
+                HttpResponseRedirect(reverse("viewer:crawler"))
+                if is_staff
+                else safe_redirect_back(request, request.get_full_path())
+            )
 
-        if "reason" in p and p["reason"] != "":
-            reason = p["reason"]
-            # Force limit string length (reason field max_length)
-            job_settings.archive_reason = reason[:200]
-            job_settings.gallery_reason = reason[:200]
+        user_reason = p.get("reason", "")
+        if user_reason:
+            overrides["archive_reason"] = user_reason[:200]
+            overrides["gallery_reason"] = user_reason[:200]
 
-        if "gallery_only" in p:
-            job_settings.allow_type_downloaders_only("info")
+        user_source = p.get("source", "")
+        if user_source:
+            overrides["archive_source"] = user_source[:50]
 
-        job_settings.non_current_links_as_deleted = "skip-non-current" in p
-        job_settings.replace_metadata = "replace_metadata" in p
-        if "silent_processing" in p:
-            job_settings.silent_processing = True
+        add_as_deleted = can_add_deleted and p.get("as-deleted") in ("1", "true", "on")
+        process_parents_first = p.get("process-parents-first") in ("1", "true", "on")
+        skip_non_current = "skip-non-current" in p and p.get("skip-non-current", "") not in ("0", "false")
 
-        raw_links = [u for u in urls if not u.startswith("-")]
-        flag_args = [u for u in urls if u.startswith("-")]
+        event_action = "ADD"
+        if add_as_deleted:
+            overrides["add_as_deleted"] = True
+            event_action = "ADD_DELETED_GALLERY"
 
-        extra_prefix = []
-        extra_suffix = []
-        if "ignore_global_filters" in p or "ignore-global-filters" in p:
-            job_settings.ignore_global_filters = True
-            extra_suffix.append("--ignore-global-filters")
+        if process_parents_first and "panda" in crawler_settings.providers:
+            overrides.setdefault("providers", {})["panda"] = {
+                "auto_process_parent": True,
+                "auto_process_first": True,
+            }
 
-        if "wanted_only" in p:
-            extra_prefix.append("--wanted-only")
+        overrides["archive_user"] = request.user
+        overrides["archive_origin"] = Archive.ORIGIN_ADD_URL
+        overrides["event_action"] = event_action
 
-        # Parse task queue priority (1 to 10, default: 10) with backward compatibility for run_separate
-        priority = 10
-        if "priority" in p:
+        if is_staff:
+            if "gallery_only" in p:
+                overrides["allow_type_downloaders_only"] = "info"
+            overrides["non_current_links_as_deleted"] = skip_non_current
+            overrides["replace_metadata"] = "replace_metadata" in p
+            if "silent_processing" in p:
+                overrides["silent_processing"] = True
             try:
-                priority = int(p["priority"])
-                if not 1 <= priority <= 10:
-                    priority = 10
-            except (ValueError, TypeError):
-                priority = 10
-        elif "run_separate" in p:
-            priority = 5
+                parsed_req = WebCrawlRequest.from_argv(urls)
+            except ArgumentParserError as exc:
+                err_msg = f"Invalid crawler command: {exc}"
+                if is_ajax:
+                    return JsonResponse({"success": False, "error": err_msg}, status=400)
+                messages.error(request, err_msg, extra_tags="danger")
+                return HttpResponseRedirect(reverse("viewer:crawler"))
+            raw_links = list(parsed_req.urls)
+        else:
+            if skip_non_current:
+                overrides["non_current_links_as_deleted"] = True
+            parsed_req = WebCrawlRequest(urls=list(urls))
+            raw_links = list(urls)
 
-        # Parse split/group size (e.g. groups of X links to decrease args per worker)
-        split_size = None
-        for split_key in ("split_size", "group_size", "batch_size"):
-            if split_key in p and p[split_key]:
+        ignore_global_filters = any(
+            p.get(k) in ("1", "true", "on") for k in ("ignore_global_filters", "ignore-global-filters")
+        ) or (is_staff and ("ignore_global_filters" in p or "ignore-global-filters" in p))
+        if ignore_global_filters:
+            overrides["ignore_global_filters"] = True
+            parsed_req.ignore_global_filters = True
+
+        if is_staff and "wanted_only" in p:
+            parsed_req.wanted_only = True
+
+        priority = 10
+        split_size: int | None = None
+        if is_staff:
+            if "priority" in p:
                 try:
-                    val = int(p[split_key])
-                    if val > 0:
-                        split_size = val
-                        break
+                    priority = int(p["priority"])
+                    if not 1 <= priority <= 10:
+                        priority = 10
                 except (ValueError, TypeError):
-                    pass
+                    priority = 10
+            elif "run_separate" in p:
+                priority = 5
+
+            for split_key in ("split_size", "group_size", "batch_size"):
+                if split_key in p and p[split_key]:
+                    try:
+                        val = int(p[split_key])
+                        if val > 0:
+                            split_size = val
+                            break
+                    except (ValueError, TypeError):
+                        pass
 
         if split_size and raw_links:
             link_chunks = [raw_links[i : i + split_size] for i in range(0, len(raw_links), split_size)]
         else:
             link_chunks = [raw_links]
 
-        chunks = []
+        chunk_requests: list[WebCrawlRequest] = []
+        base_payload = parsed_req.to_payload()
         for chunk in link_chunks:
-            chunk_args = (
-                extra_prefix
-                + [f for f in flag_args if f not in extra_prefix]
-                + chunk
-                + [f for f in extra_suffix if f not in flag_args]
-            )
-            chunks.append(chunk_args)
+            chunk_requests.append(WebCrawlRequest.from_payload(base_payload, urls=chunk))
 
-        batch_id = uuid.uuid4().hex[:12] if len(chunks) > 1 else None
-        batch_created_at = timezone.now().isoformat() if len(chunks) > 1 else None
+        batch_id = uuid.uuid4().hex[:12] if len(chunk_requests) > 1 else None
+        batch_created_at = timezone.now().isoformat() if len(chunk_requests) > 1 else None
 
         created_task_ids: list[int] = []
-        for idx, chunk_args in enumerate(chunks, start=1):
+        for idx, chunk_req in enumerate(chunk_requests, start=1):
             extra_options: dict[str, typing.Any] | None = None
             if batch_id is not None:
                 extra_options = {
                     "crawl_batch": {
                         "id": batch_id,
                         "index": idx,
-                        "total": len(chunks),
+                        "total": len(chunk_requests),
                         "total_links": len(raw_links),
                         "created_at": batch_created_at,
                     }
                 }
-            queued_task = client.enqueue(
-                args=chunk_args,
-                task_type="web_crawler",
-                override_options=job_settings,
+            queued_task = client.enqueue_web_crawler(
+                chunk_req,
+                override_options=overrides,
                 user=request.user,
                 priority=priority,
+                reason=user_reason or None,
+                event_action=event_action,
                 extra_options=extra_options,
             )
             queued_pk = getattr(queued_task, "pk", None)
@@ -1325,9 +1146,21 @@ def crawler(request: HttpRequest) -> HttpResponse:
                 created_task_ids.append(queued_pk)
 
         first_task_id = created_task_ids[0] if created_task_ids else None
-        if len(chunks) > 1:
+        url_results: list[dict[str, typing.Any]] = []
+        if not is_staff:
+            for url in urls:
+                logger.info("User {}: queued link: {}".format(request.user.username, url))
+            url_results = _record_user_crawler_url_results(
+                request,
+                urls,
+                user_reason=user_reason,
+                add_as_deleted=add_as_deleted,
+                is_ajax=is_ajax,
+            )
+
+        if len(chunk_requests) > 1:
             success_msg = (
-                f"Queued {len(chunks)} web crawler tasks (batch {batch_id}, split into groups of {split_size}) "
+                f"Queued {len(chunk_requests)} web crawler tasks (batch {batch_id}, split into groups of {split_size}) "
                 f"for {len(raw_links)} link(s)."
             )
         elif first_task_id is not None:
@@ -1342,10 +1175,13 @@ def crawler(request: HttpRequest) -> HttpResponse:
                 "task_id": first_task_id,
                 "task_ids": created_task_ids,
                 "batch_id": batch_id,
-                "task_count": len(chunks),
+                "task_count": len(chunk_requests),
                 "links_count": len(raw_links),
                 "saved_settings": saved_settings,
             }
+            if not is_staff:
+                payload["rejected"] = rejected
+                payload["url_results"] = url_results
             if saved_settings:
                 payload["settings_note"] = (
                     "Settings saved to settings.yaml (will apply to background workers on restart)."
@@ -1353,6 +1189,8 @@ def crawler(request: HttpRequest) -> HttpResponse:
             return JsonResponse(payload)
 
         messages.success(request, success_msg)
+        if not is_staff:
+            return safe_redirect_back(request, request.get_full_path())
         params: dict[str, str] = {}
         if batch_id:
             params["batch"] = batch_id
@@ -1363,26 +1201,33 @@ def crawler(request: HttpRequest) -> HttpResponse:
 
     raw_task = request.GET.get("task", "").strip()
     selected_task_id = int(raw_task) if raw_task.isdigit() else None
-    selected_batch_id = request.GET.get("batch", "").strip() or None
-    scope_filter = request.GET.get("scope", "all").strip().lower()
+    selected_batch_id = request.GET.get("batch", "").strip() or None if is_staff else None
+    scope_filter = request.GET.get("scope", "all").strip().lower() if is_staff else "mine"
     if scope_filter not in ("all", "active", "mine"):
         scope_filter = "all"
 
     initial_snapshot = build_crawler_tracker_snapshot(
         task_type="web_crawler",
         user=request.user,
-        scope_user_only=False,
+        scope_user_only=not is_staff,
         scope_filter=scope_filter,
         selected_task_id=selected_task_id,
         selected_batch_id=selected_batch_id,
-        include_staff_fields=True,
-        allow_batches=True,
+        include_staff_fields=is_staff,
+        allow_batches=is_staff,
     )
 
     d.update(
         {
-            "settings": crawler_settings,
-            "downloaders": crawler_settings.provider_context.get_downloaders_name_priority(crawler_settings),
+            "is_staff": is_staff,
+            "can_add_deleted": can_add_deleted,
+            "settings": crawler_settings if is_staff else None,
+            "downloaders": (
+                crawler_settings.provider_context.get_downloaders_name_priority(crawler_settings)
+                if is_staff
+                else generic_downloaders
+            ),
+            "generic_downloaders": generic_downloaders,
             "worker_running": initial_snapshot["worker_running"],
             "initial_snapshot": initial_snapshot,
             "initial_snapshot_json": json.dumps(initial_snapshot),
@@ -1397,47 +1242,61 @@ def crawler(request: HttpRequest) -> HttpResponse:
 
 @login_required
 def crawler_status_api(request: HttpRequest) -> JsonResponse:
-    """JSON live status snapshot for /web-crawler/ and /folder-crawler/ task tracking."""
-    if not request.user.is_staff:
-        return JsonResponse({"error": "Staff privileges required."}, status=403)
+    """JSON live status snapshot for web/folder crawler task tracking.
+
+    Staff can view all web_crawler and folder_crawler tasks and split batches.
+    Collaborators with ``viewer.crawler_adder`` are strictly scoped to their own ``web_crawler`` tasks.
+    """
+    is_staff = request.user.is_staff
+    if not (is_staff or request.user.has_perm("viewer.crawler_adder")):
+        return JsonResponse({"error": "Crawler permission required."}, status=403)
 
     from viewer.services.crawler_tasks import build_crawler_tracker_snapshot
 
     task_type = request.GET.get("type", "web_crawler").strip().lower()
     if task_type not in ("web_crawler", "folder_crawler"):
         return JsonResponse({"error": "Invalid crawler task type."}, status=400)
+    if task_type == "folder_crawler" and not is_staff:
+        return JsonResponse({"error": "Staff privileges required."}, status=403)
 
     raw_task = request.GET.get("task", "").strip()
     selected_task_id = int(raw_task) if raw_task.isdigit() else None
-    selected_batch_id = request.GET.get("batch", "").strip() or None
-    scope_filter = request.GET.get("scope", "all").strip().lower()
+    selected_batch_id = (request.GET.get("batch", "").strip() or None) if is_staff else None
+    scope_filter = request.GET.get("scope", "all").strip().lower() if is_staff else "mine"
     if scope_filter not in ("all", "active", "mine"):
         scope_filter = "all"
+    max_limit = 100 if is_staff else 50
+    default_limit = "25" if is_staff else "20"
     try:
-        limit = max(1, min(100, int(request.GET.get("limit", "25") or "25")))
+        limit = max(1, min(max_limit, int(request.GET.get("limit", default_limit) or default_limit)))
     except ValueError:
-        limit = 25
+        limit = int(default_limit)
 
     snapshot = build_crawler_tracker_snapshot(
         task_type=task_type,
         user=request.user,
-        scope_user_only=False,
+        scope_user_only=not is_staff,
         scope_filter=scope_filter,
         selected_task_id=selected_task_id,
         selected_batch_id=selected_batch_id,
         limit=limit,
-        include_staff_fields=True,
-        allow_batches=(task_type == "web_crawler"),
+        include_staff_fields=is_staff,
+        allow_batches=is_staff and (task_type == "web_crawler"),
     )
     return JsonResponse(snapshot)
 
 
 @login_required
 @require_POST
-def crawler_action_api(request: HttpRequest) -> JsonResponse:
-    """Staff actions on tracked crawler tasks or split batches (cancel, reprioritize)."""
-    if not request.user.is_staff:
-        return JsonResponse({"error": "Staff privileges required."}, status=403)
+def crawler_action_api(request: AuthenticatedHttpRequest) -> JsonResponse:
+    """Actions on tracked crawler tasks or split batches.
+
+    Staff can cancel or reprioritize any task or split batch.
+    Collaborators with ``viewer.crawler_adder`` can only cancel their own active ``web_crawler`` tasks.
+    """
+    is_staff = request.user.is_staff
+    if not (is_staff or request.user.has_perm("viewer.crawler_adder")):
+        return JsonResponse({"error": "Crawler permission required."}, status=403)
 
     from viewer.services.crawler_tasks import validate_priority
 
@@ -1455,11 +1314,19 @@ def crawler_action_api(request: HttpRequest) -> JsonResponse:
             task_id = int(raw_id)
         except (TypeError, ValueError):
             return JsonResponse({"error": "Valid task_id is required."}, status=400)
+        if not is_staff:
+            aliases = client.get_task_type_aliases("web_crawler")
+            task = TaskQueue.objects.filter(pk=task_id, task_type__in=aliases, user=request.user).first()
+            if task is None:
+                return JsonResponse({"error": "Task not found."}, status=404)
         cancelled = client.cancel_by_id(task_id)
         if not cancelled:
             return JsonResponse({"success": False, "error": f"Task #{task_id} could not be cancelled."}, status=400)
-        logger.info("Admin %s cancelled crawler task #%d", request.user, task_id)
+        logger.info("User %s cancelled crawler task #%d", request.user, task_id)
         return JsonResponse({"success": True, "message": f"Task #{task_id} cancelled."})
+
+    if action in ("cancel_batch", "reprioritize_task", "reprioritize_batch") and not is_staff:
+        return JsonResponse({"error": "Staff privileges required."}, status=403)
 
     if action == "cancel_batch":
         batch_id = str(payload.get("batch_id", "")).strip()
@@ -1533,22 +1400,20 @@ def foldercrawler(request: HttpRequest) -> HttpResponse:
     is_ajax = request.headers.get("x-requested-with") == "XMLHttpRequest"
 
     if p:
+        from core.base.crawl_requests import ArgumentParserError, FolderCrawlRequest
+
         saved_settings = "keep_this_settings" in p
-        if saved_settings:
-            current_settings = crawler_settings
-        else:
-            current_settings = Settings(load_from_config=crawler_settings.config)
         commands_list: list[str] = []
         seen_commands: set[str] = set()
-        # create dictionary of properties for each command
+        matcher_overrides: dict[str, int] = {}
+        overrides: dict[str, typing.Any] = {}
+
         for k, v in p.items():
             if isinstance(v, str):
                 if k.startswith("matchers-"):
                     _, matcher = k.split("-", 1)
                     try:
-                        matcher_priority = int(v)
-                        current_settings.config["matchers"][matcher] = matcher_priority
-                        current_settings.matchers[matcher] = matcher_priority
+                        matcher_overrides[matcher] = int(v)
                     except (ValueError, TypeError):
                         pass
                 elif k == "commands":
@@ -1558,22 +1423,28 @@ def foldercrawler(request: HttpRequest) -> HttpResponse:
                             seen_commands.add(cleaned)
                             commands_list.append(cleaned)
                 elif k == "internal_matches":
-                    current_settings.internal_matches_for_non_matches = True
+                    overrides["internal_matches_for_non_matches"] = True
 
         if "reason" in p and p["reason"] != "":
-            reason = p["reason"]
-            # Force limit string length (reason field max_length)
-            current_settings.archive_reason = reason[:200]
-            current_settings.gallery_reason = reason[:200]
+            reason = p["reason"][:200]
+            overrides["archive_reason"] = reason
+            overrides["gallery_reason"] = reason
 
         if "source" in p and p["source"] != "":
-            source = p["source"]
-            # Force limit string length (reason field max_length)
-            current_settings.archive_source = source[:50]
+            overrides["archive_source"] = p["source"][:50]
 
         if saved_settings:
-            current_settings.write()
-            current_settings.load_config_from_file()
+            for matcher, matcher_priority in matcher_overrides.items():
+                crawler_settings.config["matchers"][matcher] = matcher_priority
+                crawler_settings.matchers[matcher] = matcher_priority
+            crawler_settings.write()
+            crawler_settings.load_config_from_file()
+        elif matcher_overrides:
+            changed_matchers = {
+                m: prio for m, prio in matcher_overrides.items() if crawler_settings.matchers.get(m) != prio
+            }
+            if changed_matchers:
+                overrides["matchers"] = changed_matchers
 
         if not commands_list:
             if saved_settings:
@@ -1588,10 +1459,18 @@ def foldercrawler(request: HttpRequest) -> HttpResponse:
             messages.error(request, err_msg, extra_tags="danger")
             return HttpResponseRedirect(reverse("viewer:folder-crawler"))
 
-        queued_task = client.enqueue(
-            args=commands_list,
-            task_type="folder_crawler",
-            override_options=current_settings,
+        try:
+            folder_request = FolderCrawlRequest.from_argv(commands_list)
+        except ArgumentParserError as exc:
+            err_msg = f"Invalid folder crawler command: {exc}"
+            if is_ajax:
+                return JsonResponse({"success": False, "error": err_msg}, status=400)
+            messages.error(request, err_msg, extra_tags="danger")
+            return HttpResponseRedirect(reverse("viewer:folder-crawler"))
+
+        queued_task = client.enqueue_folder_crawler(
+            folder_request,
+            override_options=overrides or None,
             user=request.user,
             reason=p.get("reason", "")[:200],
         )

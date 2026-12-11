@@ -324,18 +324,17 @@ class ProcessedLinksStopOnSeenUnitTests(unittest.TestCase):
              patch.object(monitor, "update_last_run"):
             monitor.job()
 
-        web_queue.enqueue_args_list.assert_called_once()
-        _, kwargs = web_queue.enqueue_args_list.call_args
+        web_queue.enqueue_request.assert_called_once()
+        _, kwargs = web_queue.enqueue_request.call_args
         override = kwargs["override_options"]
-        self.assertTrue(override.stop_on_seen_links)
-        self.assertEqual(override.monitored_link, ml_on)
-        self.assertEqual(override.already_seen_links_mode, "use_before_now")
-        self.assertEqual(override.how_long_after_already_seen, timedelta(hours=4))
-        for prov in override.providers.values():
-            self.assertTrue(prov.stop_on_seen_links)
-            self.assertEqual(prov.monitored_link, ml_on)
-            self.assertEqual(prov.already_seen_links_mode, "use_before_now")
-            self.assertEqual(prov.how_long_after_already_seen, timedelta(hours=4))
+        self.assertTrue(override["stop_on_seen_links"])
+        self.assertEqual(override["monitored_link_id"], ml_on.pk)
+        self.assertEqual(override["already_seen_links_mode"], "use_before_now")
+        self.assertEqual(override["how_long_after_already_seen"], timedelta(hours=4).total_seconds())
+        all_prov = override["all_providers"]
+        self.assertTrue(all_prov["stop_on_seen_links"])
+        self.assertEqual(all_prov["already_seen_links_mode"], "use_before_now")
+        self.assertEqual(all_prov["how_long_after_already_seen"], timedelta(hours=4).total_seconds())
 
     def test_serialization_of_monitored_link_and_already_seen(self):
         """Serialization should preserve monitored_link_id, already_seen_links_mode, and how_long_after_already_seen."""

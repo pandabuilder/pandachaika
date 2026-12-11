@@ -6,8 +6,6 @@
 {% compress css %}
   <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
 {% endcompress %}
-<script src="{% static 'js/vendor/chart.umd.min.js' %}"></script>
-<script src="{% static 'js/vendor/d3.min.js' %}"></script>
 <style>
     .chart-container {
         position: relative;
@@ -232,6 +230,37 @@
     let currentFilters = "";
     let timelineChartInstance = null;
 
+    // The chart libraries are only loaded when a chart that uses them is turned on: Chart.js for the timeline,
+    // d3 for the treemap, heatmap and sunburst (Chart.js has no treemap or zoomable sunburst).
+    const CHART_LIBS = {
+        chartjs: { src: "{% static 'js/vendor/chart.umd.min.js' %}", global: 'Chart' },
+        d3: { src: "{% static 'js/vendor/d3.min.js' %}", global: 'd3' },
+    };
+    const CHART_LIB_FOR = { timeline: 'chartjs', treemap: 'd3', heatmap: 'd3', sunburst: 'd3' };
+    const chartLibPromises = {};
+
+    function loadChartLib(name) {
+        const lib = CHART_LIBS[name];
+        if (window[lib.global]) {
+            return Promise.resolve();
+        }
+        if (!chartLibPromises[name]) {
+            chartLibPromises[name] = new Promise(function (resolve, reject) {
+                const script = document.createElement('script');
+                script.src = lib.src;
+                script.onload = resolve;
+                script.onerror = function () {
+                    // Allow trying again.
+                    delete chartLibPromises[name];
+                    script.remove();
+                    reject(new Error('Could not load ' + lib.src));
+                };
+                document.head.appendChild(script);
+            });
+        }
+        return chartLibPromises[name];
+    }
+
     document.addEventListener('DOMContentLoaded', function () {
         // Reset checkboxes on load to prevent cache issues
         document.getElementById('checkTimeline').checked = false;
@@ -339,7 +368,8 @@
         // Clear cache
         timelineData = null;
         treemapData = null;
-        networkData = null;
+        heatmapData = null;
+        sunburstData = null;
 
         // Reload active charts
         if (document.getElementById('checkTimeline').checked) loadData('timeline');
@@ -371,23 +401,46 @@
         applyFilters();
     }
 
+    function setLoading(loadingEl, errorMessage) {
+        loadingEl.replaceChildren();
+        if (errorMessage) {
+            const error = document.createElement('p');
+            error.className = 'text-danger';
+            error.textContent = errorMessage;
+            loadingEl.appendChild(error);
+        } else {
+            const spinner = document.createElement('div');
+            spinner.className = 'spinner-border text-primary';
+            spinner.setAttribute('role', 'status');
+            const label = document.createElement('span');
+            label.className = 'visually-hidden';
+            label.textContent = 'Loading...';
+            spinner.appendChild(label);
+            loadingEl.appendChild(spinner);
+        }
+        loadingEl.style.display = 'block';
+    }
+
     function loadData(type) {
         const loadingEl = document.getElementById(type + 'Loading');
-        loadingEl.style.display = 'block';
+        setLoading(loadingEl);
 
         // Clear existing content if reloading
-        if (type === 'treemap') document.getElementById('treemap').innerHTML = '';
-        if (type === 'heatmap') document.getElementById('heatmap').innerHTML = '';
-        if (type === 'sunburst') document.getElementById('sunburst').innerHTML = '';
+        if (type === 'treemap') document.getElementById('treemap').replaceChildren();
+        if (type === 'heatmap') document.getElementById('heatmap').replaceChildren();
+        if (type === 'sunburst') document.getElementById('sunburst').replaceChildren();
 
         let url = '{% url "viewer:api-stats" %}?chart=' + type;
         if (currentFilters) {
             url += '&' + currentFilters;
         }
 
-        fetch(url)
-            .then(response => response.json())
-            .then(data => {
+        const dataRequest = fetch(url).then(response => {
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            return response.json();
+        });
+        Promise.all([dataRequest, loadChartLib(CHART_LIB_FOR[type])])
+            .then(([data]) => {
                 loadingEl.style.display = 'none';
                 if (type === 'timeline') {
                     timelineData = data.timeline;
@@ -405,7 +458,7 @@
             })
             .catch(error => {
                 console.error('Error fetching ' + type + ':', error);
-                loadingEl.innerHTML = '<p class="text-danger">Error loading. Please try again.</p>';
+                setLoading(loadingEl, 'Error loading. Please try again.');
             });
     }
 
@@ -567,8 +620,11 @@
             d3.select(this).style("stroke", "var(--pg-accent-blue)").style("opacity", 1);
         }
         const mousemove = function (event, d) {
+            // Tag names are user data: set as text, not HTML.
+            tooltip.text("");
+            tooltip.append("div").text(`Tags: ${d.x} & ${d.y}`);
+            tooltip.append("div").text(`Count: ${d.value}`);
             tooltip
-                .html(`Tags: ${d.x} & ${d.y}<br>Count: ${d.value}`)
                 .style("left", (event.pageX + 10) + "px")
                 .style("top", (event.pageY - 10) + "px");
         }

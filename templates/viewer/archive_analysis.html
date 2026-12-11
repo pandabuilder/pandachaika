@@ -1,0 +1,614 @@
+{% extends "viewer/base.html" %}
+{% block title %}Archive Quality & Bloat Analysis | {{ block.super }}{% endblock %}
+{% block sidebar %}{% endblock %}
+
+{% block extra_head %}
+{% load static compress django_vite %}
+{% compress css %}
+  <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
+{% endcompress %}
+{% vite_asset 'src/main.tsx' app="admin_widgets" %}
+<style>
+  .aa-stat {
+    background: var(--pg-bg-inset);
+    border: 1px solid var(--pg-border-subtle);
+    border-radius: var(--pg-radius-panel);
+    padding: 0.5rem 0.65rem;
+    height: 100%;
+  }
+  .aa-progress {
+    height: 1.35rem;
+    background: var(--pg-bg-darkest);
+    border: 1px solid var(--pg-border-subtle);
+  }
+  .aa-current {
+    font-size: 0.8rem;
+    color: var(--pg-text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .scope-panel { display: none; }
+  .scope-panel.active { display: block; }
+  .table-dm tr.selected-run > td { background-color: var(--pg-bg-selected) !important; }
+  .aa-archive-cell { max-width: 34rem; }
+  .aa-summary { max-width: 28rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  {% include "viewer/include/dm_messages.html" %}
+
+  <!-- Header -->
+  <div class="dm-page-header d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4 pb-2">
+    <div>
+      <h2 class="h3 text-light mb-1">
+        <i class="fas fa-microscope text-info me-2"></i>Archive Quality &amp; Bloat Analysis
+      </h2>
+      <p class="text-muted mb-0 small">
+        Run configured external analyzers in background workers to detect bloated PNG/JPEG containers, fake PNGs,
+        over-saved JPEGs, extreme resolutions, or classical upscaling. Results stay isolated here until you choose
+        to write system marks.
+      </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <a href="{% url 'viewer:archive-file-check' %}" class="btn btn-outline-secondary btn-sm">
+        <i class="fas fa-file-medical me-1"></i>File Check
+      </a>
+      <a href="{% url 'viewer:stats-workers' %}" class="btn btn-outline-info btn-sm">
+        <i class="fas fa-tasks me-1"></i>Workers Dashboard
+      </a>
+      <a href="{% url 'viewer:logs' %}" class="btn btn-outline-secondary btn-sm">
+        <i class="fas fa-file-alt me-1"></i>Server Logs
+      </a>
+    </div>
+  </div>
+
+  <div id="worker-warning" class="alert alert-warning{% if worker_running %} d-none{% endif %}" role="alert">
+    <i class="fas fa-exclamation-circle me-1"></i>
+    No worker process is running. Queued analyses start once <code>run_workers</code> is up.
+  </div>
+
+  {% if not enabled_tools %}
+    <div class="alert alert-info" role="alert">
+      <i class="fas fa-info-circle me-1"></i>
+      No external archive analysis tools are currently enabled. Configure <code>archive_analysis</code> in
+      <code>settings.yaml</code> (see <code>default.yaml</code> for an example using
+      <code>scripts/archive_bloat_analyzer.py</code>).
+    </div>
+  {% endif %}
+
+  <div class="row g-3 mb-3">
+    <!-- New analysis -->
+    <div class="col-lg-5">
+      <div class="dm-card h-100">
+        <div class="card-header py-2 px-3 text-light"><i class="fas fa-play-circle me-2"></i>New analysis</div>
+        <form method="post" action="{% url 'viewer:archive-analysis' %}" class="p-3" id="start-form">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="start">
+
+          <div class="mb-3">
+            <label class="form-label dm-lbl mb-1" for="tool-select">Analyzer tool</label>
+            <select name="tool_key" id="tool-select" class="form-select form-select-sm" {% if not enabled_tools %}disabled{% endif %}>
+              {% for tool in enabled_tools %}
+                <option value="{{ tool.key }}"
+                        data-desc="{{ tool.description }}"
+                        data-reason="{{ tool.default_mark_reason }}"
+                        data-timeout="{{ tool.timeout }}"
+                        {% if tool.key == default_tool_key %}selected{% endif %}>
+                  {{ tool.name }} ({{ tool.key }})
+                </option>
+              {% empty %}
+                <option value="">No enabled tools configured</option>
+              {% endfor %}
+            </select>
+            <div id="tool-preview" class="form-text"></div>
+          </div>
+
+          <div class="dm-lbl mb-2">What to analyze</div>
+          <div class="mb-2">
+            <div class="form-check">
+              <input class="form-check-input" type="radio" name="scope" id="scope-all" value="all"{% if not prefill_archive_ids and not prefill_preset %} checked{% endif %}>
+              <label class="form-check-label text-light" for="scope-all">
+                All archives <span class="text-muted small">({{ collection_count }} archives, {{ collection_size|filesizeformat }})</span>
+              </label>
+            </div>
+            <div class="form-check">
+              <input class="form-check-input" type="radio" name="scope" id="scope-folders" value="folders">
+              <label class="form-check-label text-light" for="scope-folders">Archives in media subfolders</label>
+            </div>
+            <div class="form-check">
+              <input class="form-check-input" type="radio" name="scope" id="scope-archives" value="archives"{% if prefill_archive_ids and not prefill_preset %} checked{% endif %}>
+              <label class="form-check-label text-light" for="scope-archives">Specific archives <span class="text-muted small">(search, pick or filter)</span></label>
+            </div>
+            <div class="form-check">
+              <input class="form-check-input" type="radio" name="scope" id="scope-preset" value="preset"{% if prefill_preset %} checked{% endif %}>
+              <label class="form-check-label text-light" for="scope-preset">
+                Saved filter preset <span class="text-muted small">(Smart View)</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="scope-panel mb-3" data-scope="preset">
+            {% if archive_presets %}
+              <label class="form-label text-light small mb-1" for="preset-select">Smart View</label>
+              <select name="preset_id" id="preset-select" class="form-select form-select-sm mb-2">
+                <option value="">— Select a saved filter preset —</option>
+                {% for preset in archive_presets %}
+                  <option value="{{ preset.id }}"
+                          data-filter-desc="{{ preset.filter_description }}"
+                          data-desc="{{ preset.description }}"
+                          {% if prefill_preset and prefill_preset.pk == preset.id %} selected{% endif %}>
+                    {{ preset.name }}
+                  </option>
+                {% endfor %}
+              </select>
+              <div id="preset-preview" class="form-text font-monospace"></div>
+            {% else %}
+              <div class="form-text">
+                No saved archive presets yet. Create one in
+                <a href="{% url 'viewer:manage-archives' %}" class="link-info">Manage Archives</a>.
+              </div>
+            {% endif %}
+            <div class="form-text">The preset's filter is evaluated when the run starts.</div>
+          </div>
+
+          <div class="scope-panel mb-3" data-scope="folders">
+            <div data-chaika-widget="media-folder-picker"
+                 data-input-name="folders"
+                 data-api-url="{% url 'viewer:directory-parser' %}"
+                 data-media-root="{{ media_root }}"></div>
+            <noscript>
+              <label class="form-label text-light small mb-1" for="folders-input">Folders, one per line</label>
+              <textarea name="folders" id="folders-input" class="form-control form-control-sm font-monospace" rows="3"
+                        placeholder="galleries/2024"></textarea>
+            </noscript>
+            <div class="form-text">Archives in the chosen folders inside <code>{{ media_root }}</code>.</div>
+          </div>
+
+          <div class="scope-panel mb-3" data-scope="archives">
+            <div data-chaika-widget="archive-picker"
+                 id="archive-picker"
+                 data-input-name="archive_selection"
+                 data-api-url="{% url 'viewer:api-archive-picker' %}"
+                 data-allow-filter="true"
+                 data-initial-ids="{{ prefill_archive_ids|join:',' }}"></div>
+            <noscript>
+              <label class="form-label text-light small mb-1" for="archive-ids-input">Archive ids</label>
+              <textarea name="archive_ids" id="archive-ids-input" class="form-control form-control-sm font-monospace" rows="3"
+                        placeholder="12, 15 100-200">{{ prefill_archive_ids|join:', ' }}</textarea>
+            </noscript>
+            <div class="form-text">Selected archives are always analyzed, even if binned or marked deleted.</div>
+          </div>
+
+          <div class="dm-lbl mb-2">Options</div>
+          <div class="form-check mb-1">
+            <input class="form-check-input" type="checkbox" name="write_marks" value="1" id="write-marks">
+            <label class="form-check-label text-light" for="write-marks">
+              Write system marks for flagged archives
+              <span class="text-muted small">(optional — you can also mark selectively from the results table)</span>
+            </label>
+          </div>
+          <div class="form-check mb-3" id="include-binned-row">
+            <input class="form-check-input" type="checkbox" name="include_binned" value="1" id="include-binned">
+            <label class="form-check-label text-light" for="include-binned">Include binned archives</label>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm" {% if not enabled_tools %}disabled{% endif %}>
+            <i class="fas fa-play me-1"></i>Queue analysis
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Current run -->
+    <div class="col-lg-7">
+      <div class="dm-card h-100">
+        {% if run %}
+          <div class="card-header d-flex justify-content-between align-items-center py-2 px-3">
+            <span class="text-light"><i class="fas fa-heartbeat me-2"></i>Analysis #{{ run.pk }} · {{ run.display_tool_name }}</span>
+            <span id="aa-status-badge" class="badge bg-secondary">{{ run.get_status_display }}</span>
+          </div>
+          <div class="p-3" id="progress-panel" data-run-id="{{ run.pk }}" data-finished="{% if run.is_finished %}1{% else %}0{% endif %}"
+               data-status-url="{% url 'viewer:api-archive-analysis-status' run.pk %}">
+            <div class="small mb-2">
+              <div>
+                <strong class="text-light">Scope:</strong> <span class="text-break">{{ run.scope_description }}</span>
+                {% if run.filter_preset %}
+                  <a href="{% url 'viewer:manage-archives' %}?preset={{ run.filter_preset.slug }}" class="badge bg-info text-dark text-decoration-none ms-1">Open preset</a>
+                {% endif %}
+                {% if run.include_binned %} <span class="badge bg-secondary">+ binned</span>{% endif %}
+                {% if run.write_marks %} <span class="badge bg-warning text-dark">Writes marks</span>{% endif %}
+              </div>
+              <div>
+                <strong class="text-light">Tool:</strong> <code>{{ run.tool_key }}</code>
+                <span class="ms-2"><strong class="text-light">By:</strong> {{ run.user.username|default:"System" }}</span>
+                {% if run.task_id %}<span class="ms-2"><strong class="text-light">Task:</strong> <code>#{{ run.task_id }}</code></span>{% endif %}
+              </div>
+              <div class="text-muted">
+                Created {{ run.created_at|date:"Y-m-d H:i:s" }}
+                · <span id="aa-elapsed"></span>
+                <span id="aa-eta"></span>
+              </div>
+              {% if queued_ahead > 1 %}<div class="text-warning" id="aa-queued-note">{{ queued_ahead }} analysis runs are queued.</div>{% endif %}
+            </div>
+
+            <div class="progress aa-progress mb-1">
+              <div id="aa-progress-bar" class="progress-bar progress-bar-striped" role="progressbar" style="width: 0%;"
+                   aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">0%</div>
+            </div>
+            <div class="d-flex justify-content-between small text-muted mb-1">
+              <span id="aa-checked-label"></span>
+              <span id="aa-savings-label"></span>
+            </div>
+            <div class="aa-current mb-3" id="aa-current" title=""></div>
+
+            <div class="row g-2 mb-3">
+              <div class="col-6 col-md-4"><div class="aa-stat"><div class="dm-lbl">Clean (OK)</div><div class="dm-val text-success" id="aa-ok">{{ run.ok_count }}</div></div></div>
+              <div class="col-6 col-md-4"><div class="aa-stat"><div class="dm-lbl">Flagged</div><div class="dm-val text-warning" id="aa-flagged">{{ run.flagged_count }}</div></div></div>
+              <div class="col-6 col-md-4"><div class="aa-stat"><div class="dm-lbl">Est. Reclaimable</div><div class="dm-val text-info" id="aa-savings">{{ run.total_estimated_savings_bytes|filesizeformat }}</div></div></div>
+              <div class="col-6 col-md-4"><div class="aa-stat"><div class="dm-lbl">Flagged Size</div><div class="dm-val text-light" id="aa-current-bytes">{{ run.total_current_bytes|filesizeformat }}</div></div></div>
+              <div class="col-6 col-md-4"><div class="aa-stat"><div class="dm-lbl">Skipped</div><div class="dm-val text-muted" id="aa-skipped">{{ run.skipped_count }}</div></div></div>
+              <div class="col-6 col-md-4"><div class="aa-stat"><div class="dm-lbl">Errors</div><div class="dm-val text-danger" id="aa-errors">{{ run.error_count }}</div></div></div>
+            </div>
+
+            <div id="aa-error" class="alert alert-danger small py-2{% if not run.error_message %} d-none{% endif %}">{{ run.error_message }}</div>
+
+            <div class="d-flex flex-wrap gap-2">
+              <form method="post" action="{% url 'viewer:archive-analysis' %}" class="d-inline" id="cancel-form"{% if run.is_finished %} hidden{% endif %}>
+                {% csrf_token %}
+                <input type="hidden" name="action" value="cancel">
+                <input type="hidden" name="run" value="{{ run.pk }}">
+                <button type="submit" class="btn btn-sm btn-outline-danger"><i class="fas fa-stop me-1"></i>Cancel</button>
+              </form>
+              <form method="post" action="{% url 'viewer:archive-analysis' %}" class="d-inline" id="rerun-form"{% if not run.is_finished %} hidden{% endif %}>
+                {% csrf_token %}
+                <input type="hidden" name="action" value="rerun">
+                <input type="hidden" name="run" value="{{ run.pk }}">
+                <button type="submit" class="btn btn-sm btn-outline-info"><i class="fas fa-redo me-1"></i>Run again</button>
+              </form>
+              <form method="post" action="{% url 'viewer:archive-analysis' %}" class="d-inline" id="delete-run-form"{% if not run.is_finished %} hidden{% endif %}
+                    data-pg-confirm="Delete analysis #{{ run.pk }} and its results? Archives and existing marks are not changed.">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="delete_run">
+                <input type="hidden" name="run" value="{{ run.pk }}">
+                <button type="submit" class="btn btn-sm btn-outline-secondary"><i class="fas fa-trash-alt me-1"></i>Delete run</button>
+              </form>
+            </div>
+          </div>
+        {% else %}
+          <div class="card-header py-2 px-3 text-light"><i class="fas fa-heartbeat me-2"></i>No analyses yet</div>
+          <div class="p-4 text-center text-muted">Queue an analysis run to see live progress and flagged archives here.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  {% if run %}
+    <div class="dm-card mb-3">
+      <div id="results-wrapper">
+        {% include "viewer/include/archive_analysis_results.html" %}
+      </div>
+      <div id="results-stale" class="alert alert-info small m-3 py-2 d-none">
+        New findings were recorded. <a href="#" id="results-reload" class="alert-link">Refresh the list</a> (your selection will be lost).
+      </div>
+    </div>
+  {% endif %}
+
+  <!-- Recent runs -->
+  <div class="dm-card">
+    <div class="card-header d-flex justify-content-between align-items-center py-2 px-3">
+      <span class="text-light"><i class="fas fa-history me-2"></i>Recent analyses</span>
+      <span class="small text-muted">Click a row to inspect its findings</span>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-dm table-hover mb-0">
+        <thead>
+          <tr>
+            <th>Run #</th>
+            <th>Tool</th>
+            <th>Status</th>
+            <th>Scope</th>
+            <th class="text-end">Checked</th>
+            <th class="text-end">Flagged</th>
+            <th class="text-end">Est. Reclaimable</th>
+            <th>By</th>
+            <th>Created</th>
+            <th>Finished</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for recent in recent_runs %}
+            <tr class="{% if run and recent.pk == run.pk %}selected-run{% endif %}" style="cursor: pointer;"
+                onclick="window.location='?run={{ recent.pk }}'">
+              <td><a href="?run={{ recent.pk }}"><code>#{{ recent.pk }}</code></a></td>
+              <td class="small">{{ recent.display_tool_name }}</td>
+              <td>
+                {% if recent.status == "completed" %}<span class="badge bg-success">Completed</span>
+                {% elif recent.status == "running" %}<span class="badge bg-warning text-dark">Running</span>
+                {% elif recent.status == "failed" %}<span class="badge bg-danger">Failed</span>
+                {% elif recent.status == "cancelled" %}<span class="badge bg-secondary">Cancelled</span>
+                {% else %}<span class="badge bg-light text-dark">Queued</span>{% endif %}
+              </td>
+              <td class="small text-break">{{ recent.scope_description|truncatechars:60 }}</td>
+              <td class="text-end font-monospace small">{{ recent.checked }} / {{ recent.total }}</td>
+              <td class="text-end">
+                {% if recent.flagged_count %}<span class="badge bg-warning text-dark">{{ recent.flagged_count }}</span>{% else %}<span class="badge bg-secondary">0</span>{% endif %}
+                {% if recent.error_count %}<span class="badge bg-danger ms-1">{{ recent.error_count }} err</span>{% endif %}
+              </td>
+              <td class="text-end font-monospace small text-info">{{ recent.total_estimated_savings_bytes|filesizeformat }}</td>
+              <td class="small">{{ recent.user.username|default:"System" }}</td>
+              <td class="small text-muted">{{ recent.created_at|date:"Y-m-d H:i" }}</td>
+              <td class="small text-muted">{{ recent.finished_at|date:"Y-m-d H:i"|default:"-" }}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="10" class="text-center text-muted py-3">No archive analyses yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block afterJQ %}
+<script>
+(function() {
+  const toolSelect = document.getElementById('tool-select');
+  const toolPreview = document.getElementById('tool-preview');
+  function updateToolPreview() {
+    if (!toolSelect || !toolPreview) return;
+    const opt = toolSelect.options[toolSelect.selectedIndex];
+    if (!opt || !opt.value) {
+      toolPreview.textContent = '';
+      return;
+    }
+    const parts = [];
+    if (opt.dataset.desc) parts.push(opt.dataset.desc);
+    if (opt.dataset.reason) parts.push(`Default mark reason: ${opt.dataset.reason}`);
+    if (opt.dataset.timeout) parts.push(`Timeout: ${opt.dataset.timeout}s/archive`);
+    toolPreview.textContent = parts.join(' · ');
+  }
+  if (toolSelect) {
+    toolSelect.addEventListener('change', updateToolPreview);
+    updateToolPreview();
+  }
+
+  const scopeRadios = document.querySelectorAll('input[name="scope"]');
+  function updateScope() {
+    const scope = document.querySelector('input[name="scope"]:checked')?.value || 'all';
+    document.querySelectorAll('.scope-panel').forEach(p => p.classList.toggle('active', p.dataset.scope === scope));
+    const binnedRow = document.getElementById('include-binned-row');
+    if (binnedRow) binnedRow.style.display = (scope === 'archives' || scope === 'preset') ? 'none' : '';
+  }
+  const presetSelect = document.getElementById('preset-select');
+  const presetPreview = document.getElementById('preset-preview');
+  function updatePresetPreview() {
+    if (!presetSelect || !presetPreview) return;
+    const opt = presetSelect.options[presetSelect.selectedIndex];
+    if (!opt || !opt.value) {
+      presetPreview.textContent = '';
+      return;
+    }
+    const desc = opt.dataset.desc ? `${opt.dataset.desc} — ` : '';
+    presetPreview.textContent = `${desc}${opt.dataset.filterDesc || ''}`;
+  }
+  if (presetSelect) {
+    presetSelect.addEventListener('change', updatePresetPreview);
+    updatePresetPreview();
+  }
+  scopeRadios.forEach(r => r.addEventListener('change', () => {
+    updateScope();
+    const picker = document.getElementById('archive-picker');
+    if (r.value === 'archives' && r.checked && picker && !picker.dataset.hasSelection) {
+      picker.dispatchEvent(new CustomEvent('chaika:open'));
+    }
+  }));
+  updateScope();
+
+  const pickerEl = document.getElementById('archive-picker');
+  if (pickerEl) {
+    pickerEl.addEventListener('chaika:change', e => {
+      if (e.detail && e.detail.count) pickerEl.dataset.hasSelection = '1'; else delete pickerEl.dataset.hasSelection;
+    });
+  }
+
+  function bindResults() {
+    const toggle = document.getElementById('results-toggle-all');
+    if (toggle) {
+      toggle.addEventListener('change', () => {
+        document.querySelectorAll('.result-checkbox').forEach(cb => { cb.checked = toggle.checked; });
+      });
+    }
+    const form = document.getElementById('results-form');
+    if (form) {
+      form.addEventListener('submit', e => {
+        const action = form.querySelector('[name="result_action"]').value;
+        const all = form.querySelector('[name="apply_to_all_filtered"]').checked;
+        const selected = form.querySelectorAll('.result-checkbox:checked').length;
+        if (!all && selected === 0) {
+          e.preventDefault();
+          PG.alert('Select at least one result, or apply to all results in this filter.', { title: 'Nothing selected' });
+          return;
+        }
+        const target = all ? 'ALL results in this filter' : `${selected} selected result(s)`;
+        let message = null;
+        if (action === 'write_marks') {
+          message = `Write/update system marks for ${target}?`;
+        } else if (action === 'dismiss' && all) {
+          message = `Dismiss ${target} from this analysis run?`;
+        } else if (all) {
+          message = `Apply '${action}' to ${target}?`;
+        }
+        if (message) PG.confirmEvent(e, message);
+      });
+    }
+  }
+  bindResults();
+
+  const panel = document.getElementById('progress-panel');
+  if (!panel) return;
+
+  const statusUrl = panel.dataset.statusUrl;
+  const pollIntervalMs = 2000;
+  let pollTimer = null;
+  let lastResultCount = parseInt(document.getElementById('results-container')?.dataset.resultCount || '0', 10);
+  let rateSamples = [];
+
+  const STATUS_BADGES = {
+    queued: 'bg-light text-dark',
+    running: 'bg-warning text-dark',
+    completed: 'bg-success',
+    failed: 'bg-danger',
+    cancelled: 'bg-secondary',
+  };
+
+  function formatBytes(bytes) {
+    if (!bytes) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let i = 0;
+    let value = bytes;
+    while (value >= 1024 && i < units.length - 1) { value /= 1024; i++; }
+    return `${value.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+  }
+
+  function formatDuration(seconds) {
+    if (seconds === null || seconds === undefined || !isFinite(seconds)) return '';
+    seconds = Math.max(0, Math.round(seconds));
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = seconds % 60;
+    if (h) return `${h}h ${m}m`;
+    if (m) return `${m}m ${s}s`;
+    return `${s}s`;
+  }
+
+  function setText(id, value) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+  }
+
+  function estimateRemaining(data) {
+    const done = data.checked || 0;
+    const total = data.total || 0;
+    const now = Date.now() / 1000;
+    rateSamples.push([now, done]);
+    rateSamples = rateSamples.filter(([t]) => now - t <= 60);
+    if (rateSamples.length < 2) return null;
+    const [t0, d0] = rateSamples[0];
+    const rate = (done - d0) / (now - t0);
+    if (rate <= 0) return null;
+    return { seconds: (total - done) / rate, rate };
+  }
+
+  function render(data) {
+    const badge = document.getElementById('aa-status-badge');
+    if (badge) {
+      badge.className = 'badge ' + (STATUS_BADGES[data.status] || 'bg-secondary');
+      badge.textContent = data.status_display;
+    }
+    const bar = document.getElementById('aa-progress-bar');
+    const pct = data.percent || 0;
+    bar.style.width = pct + '%';
+    bar.setAttribute('aria-valuenow', pct);
+    bar.textContent = pct.toFixed(1) + '%';
+    bar.classList.toggle('progress-bar-animated', data.status === 'running');
+    bar.classList.toggle('bg-success', data.status === 'completed');
+    bar.classList.toggle('bg-danger', data.status === 'failed');
+    bar.classList.toggle('bg-secondary', data.status === 'cancelled' || data.status === 'queued');
+
+    setText('aa-checked-label', data.status === 'queued' ? 'Waiting for a worker…' : `${data.checked} / ${data.total} archives analyzed`);
+    setText('aa-savings-label', data.total_estimated_savings_bytes ? `~${formatBytes(data.total_estimated_savings_bytes)} reclaimable` : '');
+    const current = document.getElementById('aa-current');
+    if (current) {
+      current.textContent = data.current_item ? 'Analyzing ' + data.current_item : '';
+      current.title = data.current_item || '';
+    }
+    setText('aa-ok', data.ok_count);
+    setText('aa-flagged', data.flagged_count);
+    setText('aa-savings', formatBytes(data.total_estimated_savings_bytes));
+    setText('aa-current-bytes', formatBytes(data.total_current_bytes));
+    setText('aa-skipped', data.skipped_count);
+    setText('aa-errors', data.error_count);
+    setText('aa-elapsed', data.elapsed_seconds !== null ? 'elapsed ' + formatDuration(data.elapsed_seconds) : 'not started');
+
+    let etaText = '';
+    if (data.status === 'running') {
+      const eta = estimateRemaining(data);
+      if (eta) {
+        etaText = `· ~${formatDuration(eta.seconds)} left (${eta.rate.toFixed(2)} archives/s)`;
+      }
+    }
+    setText('aa-eta', etaText);
+
+    const errorEl = document.getElementById('aa-error');
+    if (errorEl) {
+      errorEl.textContent = data.error_message || '';
+      errorEl.classList.toggle('d-none', !data.error_message);
+    }
+    const warning = document.getElementById('worker-warning');
+    if (warning) warning.classList.toggle('d-none', !!data.worker_running || data.is_finished);
+
+    document.getElementById('cancel-form').hidden = data.is_finished;
+    document.getElementById('rerun-form').hidden = !data.is_finished;
+    document.getElementById('delete-run-form').hidden = !data.is_finished;
+  }
+
+  async function refreshResults() {
+    const url = new URL(window.location.href);
+    url.searchParams.set('run', panel.dataset.runId);
+    url.searchParams.set('partial', 'results');
+    try {
+      const res = await fetch(url.toString(), { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+      if (!res.ok) return;
+      document.getElementById('results-wrapper').innerHTML = await res.text();
+      document.getElementById('results-stale').classList.add('d-none');
+      bindResults();
+    } catch (e) {
+      console.warn('Could not refresh analysis results:', e);
+    }
+  }
+
+  const reloadLink = document.getElementById('results-reload');
+  if (reloadLink) reloadLink.addEventListener('click', e => { e.preventDefault(); refreshResults(); });
+
+  function hasSelection() {
+    return document.querySelectorAll('.result-checkbox:checked').length > 0 ||
+      document.getElementById('apply-all-filtered')?.checked;
+  }
+
+  async function poll() {
+    try {
+      const res = await fetch(statusUrl, { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      render(data);
+      if (data.result_count !== lastResultCount || (data.is_finished && panel.dataset.finished === '0')) {
+        const changed = data.result_count !== lastResultCount;
+        lastResultCount = data.result_count;
+        if (!hasSelection()) {
+          await refreshResults();
+        } else if (changed) {
+          document.getElementById('results-stale').classList.remove('d-none');
+        }
+      }
+      if (data.is_finished) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+        if (panel.dataset.finished === '0') {
+          panel.dataset.finished = '1';
+          if (!hasSelection()) setTimeout(() => window.location.reload(), 800);
+        }
+      }
+    } catch (e) {
+      console.warn('Analysis status fetch failed:', e);
+    }
+  }
+
+  poll();
+  if (panel.dataset.finished === '0') {
+    pollTimer = setInterval(poll, pollIntervalMs);
+  }
+})();
+</script>
+{% endblock %}

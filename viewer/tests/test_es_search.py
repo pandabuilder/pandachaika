@@ -1,5 +1,5 @@
-"""Tests for the faceted Elasticsearch search (``/api/v1/?es-search=``, viewer/services/es_search.py), the Explorer
-page, and the visibility of the title suggestion endpoints."""
+"""Tests for the faceted Elasticsearch search (``/api/v1/?es-search=`` and ``es-facets=``,
+viewer/services/es_search.py), the Explorer page, and the visibility of the title suggestion endpoints."""
 
 import json
 import unittest
@@ -39,6 +39,26 @@ def parse(index: es_search.SearchIndex, query: str, authenticated: bool = False)
 
 def body_for(index: es_search.SearchIndex, query: str, authenticated: bool = False) -> dict[str, Any]:
     return es_search.build_search_body(parse(index, query, authenticated))
+
+
+def aggs_for(index: es_search.SearchIndex, query: str, authenticated: bool = False) -> dict[str, Any]:
+    return es_search.build_aggs_body(parse(index, query, authenticated))
+
+
+def agg_filters(body: dict[str, Any]) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
+    """Each aggregation of an aggregations body with the filter it runs under (match_all outside the groups)."""
+    found: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+    for name, value in body["aggs"].items():
+        if name.startswith("group_"):
+            for inner, aggregation in value["aggs"].items():
+                found[inner] = (value["filter"], aggregation)
+        else:
+            found[name] = ({"match_all": {}}, value)
+    return found
+
+
+def msearch_result(*responses: dict[str, Any]) -> dict[str, Any]:
+    return {"responses": list(responses)}
 
 
 class SearchRequestParsingTests(SimpleTestCase):
@@ -88,6 +108,10 @@ class SearchRequestParsingTests(SimpleTestCase):
             ("expunged=maybe", "expunged"),
             ("q=" + "x" * (es_search.MAX_QUERY_LENGTH + 1), "q"),
             ("tag=" + ",".join(f"t{i}" for i in range(es_search.MAX_TAGS + 1)), "tag"),
+            ("facet_size=many", "facet_size"),
+            ("facets=uploader,secret", "facets"),
+            # Auth-only facets can't be asked for anonymously.
+            ("facets=public", "facets"),
         ):
             with self.subTest(query=query[:40]):
                 index = es_search.GALLERY_INDEX
@@ -96,16 +120,24 @@ class SearchRequestParsingTests(SimpleTestCase):
                 self.assertEqual(ctx.exception.param, param)
 
     def test_numbers_are_clamped(self) -> None:
-        request = parse(es_search.ARCHIVE_INDEX, "page=0&limit=1000&tag_facet_size=9999")
+        request = parse(es_search.ARCHIVE_INDEX, "page=0&limit=1000&tag_facet_size=9999&facet_size=0")
         self.assertEqual(request.page, 1)
         self.assertEqual(request.limit, es_search.MAX_LIMIT)
         self.assertEqual(request.tag_facet_size, es_search.MAX_TAG_FACET_SIZE)
+        self.assertEqual(request.facet_size, 1)
+
+    def test_facets_limits_the_counted_facets(self) -> None:
+        self.assertIsNone(parse(es_search.GALLERY_INDEX, "").only_facets)
+        request = parse(es_search.GALLERY_INDEX, "facets=uploader,tags&facets=uploader")
+        self.assertEqual(request.only_facets, ("uploader", "tags"))
+        self.assertEqual(parse(es_search.GALLERY_INDEX, "facets=public", authenticated=True).only_facets, ("public",))
 
 
 class SearchBodyTests(SimpleTestCase):
     def test_anonymous_visibility_filter_is_in_the_query_so_aggregations_respect_it(self) -> None:
         body = body_for(es_search.ARCHIVE_INDEX, "category=Manga")
         self.assertIn({"term": {"public": True}}, body["query"]["bool"]["filter"])
+        self.assertEqual(aggs_for(es_search.ARCHIVE_INDEX, "category=Manga")["query"], body["query"])
         self.assertNotIn("public", json.dumps(body["post_filter"]))
         self.assertNotIn("public", body["_source"])
         self.assertNotIn("create_date", body["_source"])
@@ -131,26 +163,75 @@ class SearchBodyTests(SimpleTestCase):
         self.assertIn({"bool": {"filter": [{"terms": {"category": ["Manga"]}}]}}, post_filter)
         self.assertIn({"range": {"size": {"gte": 10}}}, post_filter)
 
+    def test_the_hits_body_has_no_aggregations(self) -> None:
+        body = body_for(es_search.ARCHIVE_INDEX, "category=Manga")
+        self.assertNotIn("aggs", body)
+        self.assertEqual(body["size"], es_search.DEFAULT_LIMIT)
+        aggs_body = aggs_for(es_search.ARCHIVE_INDEX, "category=Manga")
+        # Without hits, so Elasticsearch caches it; the selections are in the aggregations, not in a post_filter.
+        self.assertEqual(aggs_body["size"], 0)
+        self.assertNotIn("post_filter", aggs_body)
+        self.assertNotIn("sort", aggs_body)
+
     def test_each_facet_aggregation_skips_its_own_selection(self) -> None:
-        body = body_for(es_search.ARCHIVE_INDEX, "category=Manga&reason=-spam&size_to=100")
-        aggs = body["aggs"]
-        category_filter = json.dumps(aggs["facet_category"]["filter"])
+        aggs = agg_filters(aggs_for(es_search.ARCHIVE_INDEX, "category=Manga&reason=-spam&size_to=100"))
+        category_filter = json.dumps(aggs["facet_category"][0])
         self.assertNotIn("Manga", category_filter)
         self.assertIn("spam", category_filter)
         self.assertIn('"size"', category_filter)
-        reason_filter = json.dumps(aggs["facet_reason"]["filter"])
+        reason_filter = json.dumps(aggs["facet_reason"][0])
         self.assertIn("Manga", reason_filter)
         self.assertNotIn("spam", reason_filter)
-        size_filter = json.dumps(aggs["range_size"]["filter"])
+        size_filter = json.dumps(aggs["range_size"][0])
         self.assertIn("Manga", size_filter)
         self.assertNotIn('"lte"', size_filter)
         # Tags and totals apply every selection.
-        for key in ("facet_tags", "totals"):
-            self.assertIn("Manga", json.dumps(aggs[key]["filter"]))
-            self.assertIn("spam", json.dumps(aggs[key]["filter"]))
-        self.assertEqual(aggs["facet_reason"]["aggs"]["values"]["terms"]["exclude"], [""])
+        for key in ("facet_tags", "totals_size"):
+            self.assertIn("Manga", json.dumps(aggs[key][0]))
+            self.assertIn("spam", json.dumps(aggs[key][0]))
+            self.assertIn('"lte"', json.dumps(aggs[key][0]))
+        self.assertEqual(aggs["facet_reason"][1]["terms"]["exclude"], [""])
         self.assertNotIn("facet_public", aggs)
         self.assertNotIn("range_created", aggs)
+
+    def test_aggregations_with_the_same_filter_share_it(self) -> None:
+        body = aggs_for(es_search.GALLERY_INDEX, "")
+        # Without selections, nothing to filter: every aggregation runs on the query alone.
+        self.assertFalse([name for name in body["aggs"] if name.startswith("group_")])
+        # The totals are the sums of the size and image count range bounds.
+        self.assertNotIn("totals_size", body["aggs"])
+        self.assertNotIn("totals_image_count", body["aggs"])
+        self.assertEqual(body["aggs"]["range_size"], {"stats": {"field": "size"}})
+
+        body = aggs_for(es_search.GALLERY_INDEX, "category=Manga&size_from=10")
+        groups = {name: value for name, value in body["aggs"].items() if name.startswith("group_")}
+        # Every selection (tags, totals, unselected facets and ranges), all but category's, all but size's.
+        self.assertEqual(len(groups), 3)
+        self.assertEqual(set(body["aggs"]), set(groups))
+        aggs = agg_filters(body)
+        self.assertEqual(aggs["facet_tags"][0], aggs["facet_provider"][0])
+        self.assertEqual(aggs["facet_tags"][0], aggs["range_rating"][0])
+        # The size bounds don't apply size_from, the size total does.
+        self.assertIn("totals_size", aggs)
+        self.assertNotIn("totals_image_count", aggs)
+
+    def test_only_some_facets(self) -> None:
+        aggs = agg_filters(aggs_for(es_search.GALLERY_INDEX, "facets=uploader&facet_size=50&category=Manga"))
+        self.assertEqual(set(aggs), {"facet_uploader"})
+        self.assertEqual(aggs["facet_uploader"][1]["terms"]["size"], 50)
+        self.assertIn("Manga", json.dumps(aggs["facet_uploader"][0]))
+        aggs = agg_filters(aggs_for(es_search.GALLERY_INDEX, "facets=tags&tag_facet_size=200"))
+        self.assertEqual(set(aggs), {"facet_tags"})
+        self.assertEqual(aggs["facet_tags"][1]["terms"]["size"], 200)
+
+    def test_facet_sizes(self) -> None:
+        aggs = agg_filters(aggs_for(es_search.GALLERY_INDEX, ""))
+        self.assertEqual(aggs["facet_reason"][1]["terms"]["size"], es_search.DEFAULT_FACET_SIZE)
+        self.assertEqual(aggs["facet_tags"][1]["terms"]["size"], es_search.DEFAULT_TAG_FACET_SIZE)
+        self.assertEqual(aggs["facet_expunged"][1]["terms"]["size"], 2)
+        aggs = agg_filters(aggs_for(es_search.GALLERY_INDEX, "facet_size=1&tag_facet_size=0"))
+        self.assertEqual(aggs["facet_expunged"][1]["terms"]["size"], 2)
+        self.assertNotIn("facet_tags", aggs)
 
     def test_boolean_facets_and_exclusions(self) -> None:
         body = body_for(es_search.GALLERY_INDEX, "expunged=false&public=-false", authenticated=True)
@@ -178,12 +259,9 @@ class SearchBodyTests(SimpleTestCase):
         body = body_for(es_search.ARCHIVE_INDEX, "page=50&limit=24")
         self.assertEqual((body["from"], body["size"]), (76, 24))
 
-    def test_aggregations_can_be_skipped(self) -> None:
-        self.assertNotIn("aggs", body_for(es_search.ARCHIVE_INDEX, "aggs=0"))
-
     def test_tag_filter_becomes_an_escaped_case_insensitive_pattern(self) -> None:
-        body = body_for(es_search.ARCHIVE_INDEX, "tag_filter=Big.Ta g(")
-        include = body["aggs"]["facet_tags"]["aggs"]["values"]["terms"]["include"]
+        aggs = agg_filters(aggs_for(es_search.ARCHIVE_INDEX, "tag_filter=Big.Ta g("))
+        include = aggs["facet_tags"][1]["terms"]["include"]
         self.assertEqual(include, ".*[bB][iI][gG]\\.[tT][aA] [gG]\\(.*")
 
 
@@ -197,19 +275,27 @@ class SearchResponseFormatTests(SimpleTestCase):
                 "total": {"value": 30, "relation": "eq"},
                 "hits": [{"_id": "7", "_source": {"title": "T", "public": False, "size": 10}}],
             },
+        }
+        aggs_raw = {
             "aggregations": {
-                "facet_category": {"values": {"buckets": [{"key": "Manga", "doc_count": 4}]}},
-                "facet_source_type": {"values": {"buckets": []}},
-                "facet_reason": {"values": {"buckets": []}},
-                "facet_tags": {"values": {"buckets": [{"key": "artist:a", "doc_count": 30}]}},
-                "range_size": {"bounds": {"min": 1.0, "max": 99.0}},
-                "range_image_count": {"bounds": {"min": None, "max": None}},
-                "range_posted": {"bounds": {"min": 0, "min_as_string": "2001-01-01T00:00:00.000Z", "max": 1}},
-                "range_published": {"bounds": {}},
-                "totals": {"size": {"value": 1234.0}, "image_count": {"value": 56.0}},
+                "group_0": {
+                    "doc_count": 30,
+                    "facet_category": {"buckets": [{"key": "Manga", "doc_count": 4}], "sum_other_doc_count": 0},
+                    "range_size": {"min": 1.0, "max": 99.0, "sum": 500.0},
+                },
+                "group_1": {
+                    "doc_count": 12,
+                    "facet_source_type": {"buckets": [], "sum_other_doc_count": 0},
+                    "facet_reason": {"buckets": [], "sum_other_doc_count": 0},
+                    "facet_tags": {"buckets": [{"key": "artist:a", "doc_count": 30}], "sum_other_doc_count": 8},
+                    "range_image_count": {"min": None, "max": None, "sum": 56.0},
+                    "range_posted": {"min": 0, "min_as_string": "2001-01-01T00:00:00.000Z", "max": 1},
+                    "range_published": {},
+                    "totals_size": {"value": 1234.0},
+                },
             },
         }
-        response = es_search.format_search_response(request, body, raw)
+        response = es_search.format_search_response(request, body, raw, aggs_raw)
         self.assertEqual(response["total"], 30)
         self.assertEqual(response["num_pages"], 2)
         self.assertEqual(response["hits"][0]["id"], 7)
@@ -225,20 +311,68 @@ class SearchResponseFormatTests(SimpleTestCase):
         self.assertTrue(response["facets"]["tags"][0]["selected"])
         self.assertEqual(response["ranges"]["size"], {"min": 1, "max": 99, "from": 5, "to": None})
         self.assertEqual(response["ranges"]["posted"]["min"], "2001-01-01T00:00:00.000Z")
+        # size_from is selected: the size total is its own sum, the image count total comes from the bounds.
         self.assertEqual(response["totals"], {"size": 1234, "image_count": 56})
+        self.assertEqual(response["facets_more"], {"category": False, "source_type": False, "reason": False, "tags": True})
+
+    def test_only_some_facets_answer_without_ranges_and_totals(self) -> None:
+        request = parse(es_search.GALLERY_INDEX, "facets=uploader")
+        raw = {"aggregations": {"facet_uploader": {"buckets": [{"key": "u", "doc_count": 2}], "sum_other_doc_count": 5}}}
+        response = es_search.format_aggregations(request, raw)
+        self.assertEqual(response, {
+            "facets": {"uploader": [{"value": "u", "count": 2, "selected": False, "excluded": False}]},
+            "facets_more": {"uploader": True},
+        })
 
     def test_page_past_the_end_answers_with_the_last_page(self) -> None:
         client = MagicMock()
-        client.search.side_effect = [
-            {"took": 1, "hits": {"total": {"value": 30}, "hits": []}, "aggregations": {}},
-            {"took": 1, "hits": {"total": {"value": 30}, "hits": [{"_id": "1", "_source": {}}]}},
-        ]
+        client.msearch.return_value = msearch_result(
+            {"took": 1, "hits": {"total": {"value": 30}, "hits": []}}, {"took": 1, "aggregations": {}}
+        )
+        client.search.return_value = {"took": 1, "hits": {"total": {"value": 30}, "hits": [{"_id": "1", "_source": {}}]}}
         response = es_search.execute_search(client, parse(es_search.ARCHIVE_INDEX, "page=9&limit=24"))
         self.assertEqual(response["page"], 2)
         self.assertEqual(len(response["hits"]), 1)
-        second_call = client.search.call_args_list[1].kwargs
+        self.assertIn("facets", response)
+        second_call = client.search.call_args.kwargs
         self.assertEqual(second_call["from_"], 24)
         self.assertNotIn("aggs", second_call)
+
+    def test_hits_and_aggregations_go_in_one_msearch(self) -> None:
+        client = MagicMock()
+        client.msearch.return_value = msearch_result(
+            {"took": 4, "hits": {"total": {"value": 1}, "hits": [{"_id": "1", "_source": {}}]}},
+            {"took": 900, "aggregations": {"facet_category": {"buckets": [{"key": "Manga", "doc_count": 1}]}}},
+        )
+        response = es_search.execute_search(client, parse(es_search.ARCHIVE_INDEX, ""))
+        client.search.assert_not_called()
+        searches = client.msearch.call_args.kwargs["searches"]
+        self.assertEqual(len(searches), 4)
+        self.assertEqual(searches[0], {})
+        self.assertEqual(searches[2], {"request_cache": True})
+        self.assertEqual(searches[3]["size"], 0)
+        self.assertEqual(response["took"], 4)
+        self.assertEqual(response["facets"]["category"][0]["value"], "Manga")
+
+    def test_aggregations_can_be_skipped(self) -> None:
+        client = MagicMock()
+        client.search.return_value = {"took": 1, "hits": {"total": {"value": 0}, "hits": []}}
+        response = es_search.execute_search(client, parse(es_search.ARCHIVE_INDEX, "aggs=0"))
+        client.msearch.assert_not_called()
+        self.assertNotIn("aggs", client.search.call_args.kwargs)
+        self.assertNotIn("facets", response)
+
+    def test_facets_alone_are_a_cached_request_without_hits(self) -> None:
+        client = MagicMock()
+        client.search.return_value = {"took": 7, "aggregations": {}}
+        response = es_search.execute_facets(client, parse(es_search.ARCHIVE_INDEX, "page=3"))
+        kwargs = client.search.call_args.kwargs
+        self.assertEqual(kwargs["size"], 0)
+        self.assertTrue(kwargs["request_cache"])
+        self.assertNotIn("from_", kwargs)
+        self.assertEqual(response["took"], 7)
+        self.assertNotIn("hits", response)
+        self.assertEqual(set(response["ranges"]), {"size", "image_count", "posted", "published"})
 
 
 class HistogramTests(SimpleTestCase):
@@ -346,10 +480,21 @@ class EsSearchCommandTests(TestCase):
     def test_elasticsearch_errors_are_reported_in_the_envelope(self) -> None:
         client = MagicMock()
         client.search.side_effect = elasticsearch.ConnectionError("down")
+        client.msearch.side_effect = elasticsearch.ConnectionError("down")
         with override_settings(ES_ENABLED=True, ES_CLIENT=client):
+            for params in ({"es-search": "gallery"}, {"es-search": "gallery", "aggs": "0"}, {"es-facets": "gallery"}):
+                response = self.client.get(V1, params)
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.json()["error"]["code"], "search_unavailable")
+            # An error in one of the msearch answers is raised like the error of a search.
+            client.msearch.side_effect = None
+            client.msearch.return_value = msearch_result(
+                {"took": 1, "hits": {"total": {"value": 0}, "hits": []}},
+                {"error": {"type": "search_phase_execution_exception"}, "status": 400},
+            )
             response = self.client.get(V1, {"es-search": "gallery"})
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.json()["error"]["code"], "search_unavailable")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"]["code"], "bad_request")
 
     def test_a_missing_index_is_a_404_and_not_a_server_error(self) -> None:
         # An instance that only uses galleries never creates the archive index: the admins must not get an error
@@ -358,12 +503,16 @@ class EsSearchCommandTests(TestCase):
         client.search.side_effect = elasticsearch.NotFoundError(
             "index_not_found_exception", meta=MagicMock(status=404), body={}
         )
+        missing = {"error": {"type": "index_not_found_exception"}, "status": 404}
+        client.msearch.return_value = msearch_result(missing, missing)
         with override_settings(ES_ENABLED=True, ES_CLIENT=client), self.assertLogs("django.request") as logs:
             response = self.client.get(V1, {"es-search": "archive"})
+            facets = self.client.get(V1, {"es-facets": "archive"})
             histogram = self.client.get(V1, {"es-histogram": "archive", "field": "posted"})
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()["error"]["code"], "index_not_found")
         self.assertIn("archive", response.json()["error"]["message"])
+        self.assertEqual(facets.status_code, 404)
         self.assertEqual(histogram.status_code, 404)
         self.assertEqual({r.levelname for r in logs.records}, {"WARNING"})
 
@@ -371,11 +520,11 @@ class EsSearchCommandTests(TestCase):
         client = MagicMock()
         client.search.return_value = {"took": 1, "hits": {"total": {"value": 0}, "hits": []}}
         with override_settings(ES_ENABLED=True, ES_CLIENT=client):
-            response = self.client.get(V1, {"es-search": "archive", "public": "false"})
+            response = self.client.get(V1, {"es-search": "archive", "public": "false", "aggs": "0"})
             self.assertEqual(response.status_code, 200)
             anonymous_query = client.search.call_args.kwargs["query"]
             self.client.force_login(self.user)
-            response = self.client.get(V1, {"es-search": "archive", "public": "false"})
+            response = self.client.get(V1, {"es-search": "archive", "public": "false", "aggs": "0"})
             self.assertEqual(response.status_code, 200)
             auth_kwargs = client.search.call_args.kwargs
         self.assertIn({"term": {"public": True}}, anonymous_query["bool"]["filter"])
@@ -478,6 +627,11 @@ class EsSearchLiveTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()
 
+    def facets(self, client: Client, **params: Any) -> dict[str, Any]:
+        response = client.get(V1, {"es-facets": "archive", **params})
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
     def test_anonymous_callers_never_see_non_public_documents(self) -> None:
         anonymous = Client()
         result = self.search(anonymous, limit=50)
@@ -527,6 +681,28 @@ class EsSearchLiveTests(TestCase):
         self.assertEqual([t["value"] for t in tags], ["artist:known-artist"])
         # Query syntax that would target another field is just text.
         self.assertEqual(self.search(anonymous, q="public:false")["total"], 0)
+
+    def test_facets_alone_match_the_facets_of_the_search(self) -> None:
+        anonymous = Client()
+        for params in ({}, {"category": "Manga"}, {"size_from": "200"}, {"category": "Manga", "size_from": "50"}):
+            with self.subTest(params=params):
+                search = self.search(anonymous, **params)
+                facets = self.facets(anonymous, **params)
+                for key in ("facets", "facets_more", "ranges", "totals", "schema"):
+                    self.assertEqual(facets[key], search[key], key)
+                self.assertNotIn("hits", facets)
+        self.assertEqual(self.facets(anonymous)["totals"], {"size": 400, "image_count": 40})
+        # One value per facet, then more of one facet only.
+        first = self.facets(anonymous, facet_size=1, tag_facet_size=1)
+        self.assertEqual(len(first["facets"]["category"]), 1)
+        self.assertTrue(first["facets_more"]["category"])
+        self.assertEqual(len(first["facets"]["tags"]), 1)
+        self.assertTrue(first["facets_more"]["tags"])
+        more = self.facets(anonymous, facets="category", facet_size=20)
+        self.assertEqual(set(more["facets"]), {"category"})
+        self.assertEqual(len(more["facets"]["category"]), 2)
+        self.assertFalse(more["facets_more"]["category"])
+        self.assertNotIn("ranges", more)
 
     def test_title_suggestions_hide_non_public_archives_from_anonymous_users(self) -> None:
         anonymous = Client()

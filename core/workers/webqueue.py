@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from typing import Any
 
 from core.base.setup import Settings
@@ -8,46 +8,12 @@ from core.base.setup import Settings
 logger = logging.getLogger(__name__)
 
 
-class WebQueue(object):
+class WebQueue:
     """Queue handler for web downloads backed by database TaskQueue in separate worker processes."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.thread_name = "web_queue"
-
-    def is_running(self) -> bool:
-        """Check if any background worker process is active."""
-        try:
-            from workers.models import WorkerProcess
-            return WorkerProcess.is_any_worker_running(threshold_seconds=30)
-        except Exception:
-            return False
-
-    def queue_size(self) -> int:
-        """Return the number of pending tasks in the queue."""
-        try:
-            from workers.client import queue_size
-            return queue_size(task_type="web_crawler")
-        except Exception:
-            return 0
-
-    @property
-    def current_processing_items(self) -> Any:
-        """Return currently processing task for stats display."""
-        try:
-            from workers.client import get_processing_task
-            return get_processing_task(task_type="web_crawler")
-        except Exception:
-            return None
-
-    @property
-    def queue(self) -> Any:
-        """Return list of pending tasks for stats display."""
-        try:
-            from workers.client import get_pending_tasks
-            return list(get_pending_tasks(task_type="web_crawler"))
-        except Exception:
-            return []
 
     def remove_by_index(self, index: int) -> bool:
         """Remove/cancel a pending task by its index."""
@@ -57,12 +23,57 @@ class WebQueue(object):
         except Exception:
             return False
 
+    def enqueue_request(
+        self,
+        request: Any,
+        override_options: Any = None,
+        user: Any = None,
+        reason: str | None = None,
+        event_action: str | None = None,
+        priority: int = 10,
+        deduplicate: bool = True,
+    ) -> Any:
+        """Enqueue a typed ``WebCrawlRequest`` to the database TaskQueue."""
+        from workers.client import enqueue_web_crawler
+
+        task_user = user
+        if not task_user and override_options:
+            if isinstance(override_options, dict):
+                task_user = override_options.get("archive_user")
+            elif getattr(override_options, "archive_user", None):
+                task_user = override_options.archive_user
+
+        task_reason = reason or request.reason
+        if not task_reason and override_options:
+            if isinstance(override_options, dict):
+                task_reason = override_options.get("archive_reason") or override_options.get("gallery_reason") or ""
+            else:
+                task_reason = getattr(override_options, "archive_reason", "") or getattr(
+                    override_options, "gallery_reason", ""
+                )
+
+        task_action = event_action
+        if not task_action and override_options:
+            if isinstance(override_options, dict):
+                task_action = override_options.get("event_action") or ""
+            else:
+                task_action = getattr(override_options, "event_action", "")
+
+        return enqueue_web_crawler(
+            request,
+            override_options=override_options,
+            user=task_user,
+            reason=task_reason,
+            event_action=task_action,
+            priority=priority,
+            deduplicate=deduplicate,
+            base_settings=self.settings,
+        )
+
     def enqueue_args_list(
         self,
         args: Iterable[str],
-        override_options: "Settings | None" = None,
-        archive_callback: "Callable[[Any | None, str | None, str], None] | None" = None,
-        gallery_callback: "Callable[[Any | None, str | None, str], None] | None" = None,
+        override_options: Any = None,
         use_argparser: bool = True,
         user: Any = None,
         reason: str | None = None,
@@ -70,11 +81,26 @@ class WebQueue(object):
         priority: int = 10,
         deduplicate: bool = True,
     ) -> None:
-        """Enqueue crawler task to the database task queue for processing by the worker process.
-
-        Callbacks are optional and deprecated in favor of user, reason, and event_action arguments.
-        """
+        """Enqueue a web_crawler task from raw CLI-style args (legacy adapter)."""
+        from core.base.crawl_requests import ArgumentParserError, WebCrawlRequest
         from workers.client import enqueue
+
+        args_list = list(args)
+        if use_argparser:
+            try:
+                request = WebCrawlRequest.from_argv(args_list)
+                self.enqueue_request(
+                    request,
+                    override_options=override_options,
+                    user=user,
+                    reason=reason,
+                    event_action=event_action,
+                    priority=priority,
+                    deduplicate=deduplicate,
+                )
+                return
+            except ArgumentParserError:
+                pass
 
         task_user = user
         if not task_user and override_options and getattr(override_options, "archive_user", None):
@@ -89,7 +115,7 @@ class WebQueue(object):
             task_action = getattr(override_options, "event_action", "")
 
         enqueue(
-            args=args,
+            args=args_list,
             task_type="web_crawler",
             override_options=override_options,
             user=task_user,
@@ -99,7 +125,3 @@ class WebQueue(object):
             deduplicate=deduplicate,
             base_settings=self.settings,
         )
-
-    def start_running(self) -> None:
-        """No-op in separate process mode since tasks are processed by the worker daemon."""
-        pass

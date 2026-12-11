@@ -11,6 +11,19 @@ from typing import Any
 
 from django.http import HttpResponse
 
+from viewer.models import UserLongLivedToken
+from viewer.views.api.handlers.bookmarks import (
+    handle_delete_bookmark,
+    handle_get_bookmarks,
+    handle_post_bookmark,
+    handle_put_bookmark,
+)
+from viewer.views.api.handlers.reading_history import (
+    handle_delete_reading_history,
+    handle_get_reading_history,
+    handle_get_reading_stats,
+    handle_post_reading_progress,
+)
 from viewer.views.api.handlers.compare import MAX_COMPARED_ARCHIVES, handle_get_compare_archives
 from viewer.views.api.handlers.delete import (
     handle_delete_archive,
@@ -72,7 +85,7 @@ from viewer.views.api.handlers.reader import (
     handle_post_extract_archive,
     handle_post_reduce_archive,
 )
-from viewer.views.api.handlers.search import handle_get_es_histogram, handle_get_es_search
+from viewer.views.api.handlers.search import handle_get_es_facets, handle_get_es_histogram, handle_get_es_search
 from viewer.services.es_search import MAX_HISTOGRAM_BUCKETS
 from viewer.views.api.handlers.tasks import handle_get_task, handle_get_tasks
 from viewer.views.head import archive_filter_keys, gallery_filter_keys, wanted_gallery_filter_keys
@@ -111,6 +124,8 @@ class Command:
     response: dict[str, Any] | None = None
     # The command queues background worker tasks and answers with task_id(s) and status_url.
     queues_tasks: bool = False
+    # Token scope needed, when it isn't the method's (read for GET, write for the rest).
+    token_scope: str | None = None
 
     @property
     def requires_auth(self) -> bool:
@@ -177,6 +192,60 @@ DELETE_OPTIONS_BODY: dict[str, Any] = {
     },
 }
 ARCHIVE_REF = {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
+BOOKMARK_FIELDS: dict[str, Any] = {
+    "start_position": {"type": "integer", "minimum": 1},
+    "end_position": {"type": ["integer", "null"], "minimum": 1, "description": "Defaults to start_position."},
+    "title": {"type": "string", "maxLength": 200},
+    "notes": {"type": "string", "maxLength": 10000},
+}
+BOOKMARK_CREATE_BODY: dict[str, Any] = {
+    "type": "object",
+    "required": ["archive", "start_position"],
+    "properties": {"archive": {"type": "integer", "description": "Archive ID."}, **BOOKMARK_FIELDS},
+}
+BOOKMARK_UPDATE_BODY: dict[str, Any] = {
+    "type": "object",
+    "description": "Fields to set; missing fields are left as they are. The archive can't be changed.",
+    "properties": BOOKMARK_FIELDS,
+}
+BOOKMARK_RESPONSE: dict[str, Any] = {"$ref": "#/components/schemas/Bookmark"}
+READING_SESSION_RESPONSE: dict[str, Any] = {"$ref": "#/components/schemas/ReadingSession"}
+READING_PROGRESS_BODY: dict[str, Any] = {
+    "type": "object",
+    "required": ["archive", "views"],
+    "properties": {
+        "archive": {"type": "integer", "description": "Archive ID."},
+        "views": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+                "type": "object",
+                "required": ["positions", "ago_ms", "duration_ms"],
+                "properties": {
+                    "positions": {
+                        "type": "array",
+                        "items": {"type": "integer", "minimum": 1},
+                        "minItems": 1,
+                        "maxItems": 2,
+                        "description": "The pages shown together (two in double page mode).",
+                    },
+                    "ago_ms": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 86400000,
+                        "description": "Milliseconds since the view started, when sent.",
+                    },
+                    "duration_ms": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Milliseconds on screen. Shorter than reading_history.min_view_seconds "
+                        "doesn't count; longer than max_view_seconds is capped.",
+                    },
+                },
+            },
+        },
+    },
+}
 ARCHIVE_GROUP_ENTRY_BODY: dict[str, Any] = {
     "type": "object",
     "required": ["archive"],
@@ -299,16 +368,23 @@ ES_SEARCH_PARAMS = (
     Param("published_to", "Archives only. Date (YYYY-MM-DD), inclusive."),
     Param("created_from", "Authenticated callers only. Date (YYYY-MM-DD) the item was added."),
     Param("created_to", "Authenticated callers only. Date (YYYY-MM-DD), inclusive."),
+)
+# Paging and ordering the hits.
+ES_HITS_PARAMS = (
     Param("sort", "relevance, size, image_count, and per index public_date, original_date (archives), "
           "posted_date, rating (galleries), create_date (authenticated callers)."),
     Param("order", "asc or desc (default)."),
     Param("page", type="integer"),
     Param("limit", "1-100, default 24.", "integer"),
-    Param("aggs", "0 to skip the facets, range bounds and totals (faster paging)."),
-    Param("tag_facet_size", "Number of tags in the tag facet, 0-200, default 60.", "integer"),
-    Param("tag_filter", "Only list tags containing this text in the tag facet."),
 )
-ES_SEARCH_ONLY_PARAMS = ("sort", "order", "page", "limit", "aggs", "tag_facet_size", "tag_filter")
+# What the facets list.
+ES_FACET_PARAMS = (
+    Param("facet_size", "Number of values listed per facet, 1-200, default 10 (boolean facets list both).", "integer"),
+    Param("tag_facet_size", "Number of tags in the tag facet, 0-500, default 40.", "integer"),
+    Param("tag_filter", "Only list tags containing this text in the tag facet."),
+    Param("facets", "Only count these facets (comma-separated names, tags for the tag facet), without the range "
+          "bounds and totals: to list more values of one facet.", multi=True),
+)
 
 GET_COMMANDS: list[Command] = [
     # Newer commands go first: their keys can't appear in older requests, and a request such as
@@ -321,7 +397,7 @@ GET_COMMANDS: list[Command] = [
         TAG_SEARCH,
         key_param=Param("es-histogram", "Index: archive or gallery.", required=True),
         params=(
-            *[p for p in ES_SEARCH_PARAMS if p.name not in ES_SEARCH_ONLY_PARAMS],
+            *ES_SEARCH_PARAMS,
             Param("field", "Date to count by: posted (default), published (archives), created (authenticated)."),
             Param("interval", "year (default), quarter, month, week or day."),
             Param("stack", "Split each bar by tags or by a facet (category, reason, source_type, provider, ...)."),
@@ -340,13 +416,32 @@ GET_COMMANDS: list[Command] = [
         "Faceted search of the archive or gallery Elasticsearch index",
         TAG_SEARCH,
         key_param=Param("es-search", "Index to search: archive or gallery.", required=True),
-        params=ES_SEARCH_PARAMS,
+        params=(
+            *ES_SEARCH_PARAMS,
+            *ES_HITS_PARAMS,
+            Param("aggs", "0 to skip the facets, range bounds and totals (faster: see es-facets)."),
+            *ES_FACET_PARAMS,
+        ),
         description="Search with facets (counts per value, ignoring the facet's own selection), range bounds and "
         "totals. The query is built by the server from these parameters only. Anonymous callers only match public "
         "items; authenticated callers match every indexed item and can filter and sort by public and create date. "
         "The schema key lists the facets, ranges and sorts available to the caller. Pages stop at the index's "
         "max_result_window. Answers 404 index_not_found when the index doesn't exist on this instance, and 503 "
-        "search_unavailable when Elasticsearch is disabled or unreachable.",
+        "search_unavailable when Elasticsearch is disabled or unreachable. Counting the facets over a large index takes "
+        "much longer than the hits: a client can ask for the hits with aggs=0 and the facets with es-facets, and show "
+        "each as it arrives.",
+    ),
+    Command(
+        "GET",
+        "es-facets",
+        handle_get_es_facets,
+        "Facets, range bounds and totals of an Elasticsearch search, without the hits",
+        TAG_SEARCH,
+        key_param=Param("es-facets", "Index: archive or gallery.", required=True),
+        params=(*ES_SEARCH_PARAMS, *ES_FACET_PARAMS),
+        description="The facets, ranges and totals keys of es-search for the same filters, plus facets_more (whether "
+        "a facet has more values than listed, to ask for them with a larger facet_size or tag_facet_size). With "
+        "facets, only those facets are counted. Elasticsearch keeps these answers cached until the index changes.",
     ),
     Command(
         "GET",
@@ -372,6 +467,95 @@ GET_COMMANDS: list[Command] = [
         response={"$ref": "#/components/schemas/TaskBatch"},
     ),
     Command("GET", "me", handle_get_me, "The authenticated user", TAG_USER, auth_required=True),
+    # Before the archive and q commands: those keys are also this command's parameters.
+    Command(
+        "GET",
+        "bookmarks",
+        handle_get_bookmarks,
+        "The authenticated user's bookmarked pages",
+        TAG_USER,
+        params=(
+            Param("archive", "Only this archive's bookmarks, in page order.", "integer"),
+            Param("q", "Text in the bookmark's title or notes, or the archive's title."),
+            Param("page", type="integer"),
+            Param("limit", "1-100, default 48.", "integer"),
+        ),
+        auth_required=True,
+        description="Most recently changed first, unless filtered by archive.",
+        response={
+            "type": "object",
+            "properties": {
+                "objects": {"type": "array", "items": BOOKMARK_RESPONSE},
+                "has_previous": {"type": "boolean"},
+                "has_next": {"type": "boolean"},
+                "num_pages": {"type": "integer"},
+                "count": {"type": "integer"},
+                "number": {"type": "integer"},
+            },
+        },
+    ),
+    # Before the archive and q commands: those keys are also this command's parameters.
+    Command(
+        "GET",
+        "reading-history",
+        handle_get_reading_history,
+        "The authenticated user's reading sessions in the image viewer",
+        TAG_USER,
+        params=(
+            Param("archive", "Only this archive's sessions.", "integer"),
+            Param("q", "Text in the archive's title (or Japanese title)."),
+            Param("include_pages", "Include each session's sequence of page views.", "boolean"),
+            Param("page", type="integer"),
+            Param("limit", "1-100, default 48.", "integer"),
+        ),
+        auth_required=True,
+        description="Most recent first. 403 reading_history_disabled when the site has reading history off.",
+        response={
+            "type": "object",
+            "properties": {
+                "objects": {"type": "array", "items": READING_SESSION_RESPONSE},
+                "has_previous": {"type": "boolean"},
+                "has_next": {"type": "boolean"},
+                "num_pages": {"type": "integer"},
+                "count": {"type": "integer"},
+                "number": {"type": "integer"},
+            },
+        },
+    ),
+    Command(
+        "GET",
+        "reading-stats",
+        handle_get_reading_stats,
+        "The authenticated user's reading history of one archive",
+        TAG_USER,
+        key_param=_id("reading-stats", "Archive"),
+        auth_required=True,
+        description="Session totals, and how many times and how long each page was viewed (pages never viewed are "
+        "left out). 403 reading_history_disabled when the site has reading history off.",
+        response={
+            "type": "object",
+            "properties": {
+                "archive": {"type": "integer"},
+                "sessions": {"type": "integer"},
+                "active_ms": {"type": "integer"},
+                "first_read": {"type": ["integer", "null"], "description": "Unix timestamp."},
+                "last_read": {"type": ["integer", "null"], "description": "Unix timestamp."},
+                "last_position": {"type": ["integer", "null"]},
+                "pages": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "position": {"type": "integer"},
+                            "view_count": {"type": "integer"},
+                            "dwell_ms": {"type": "integer"},
+                            "last_viewed": {"type": "integer", "description": "Unix timestamp."},
+                        },
+                    },
+                },
+            },
+        },
+    ),
     Command(
         "GET",
         "archive-reader",
@@ -692,6 +876,36 @@ GET_COMMANDS: list[Command] = [
 POST_COMMANDS: list[Command] = [
     Command(
         "POST",
+        "reading-progress",
+        handle_post_reading_progress,
+        "Record pages viewed in the image viewer",
+        TAG_USER,
+        description="Sent by the image viewer when the site (reading_history.enable) and the user's profile have "
+        "reading history on; 403 reading_history_disabled otherwise. Tokens with the read scope are enough: it "
+        "only records the caller's own history. The views continue the user's latest session of the archive "
+        "unless reading_history.session_gap_minutes passed since it.",
+        body=READING_PROGRESS_BODY,
+        response={
+            "type": "object",
+            "properties": {
+                "result": {"type": "string"},
+                "session": {"type": ["integer", "null"], "description": "The session the views were added to."},
+                "recorded": {"type": "boolean", "description": "False when no view was long enough to count."},
+            },
+        },
+        token_scope=UserLongLivedToken.SCOPE_READ,
+    ),
+    Command(
+        "POST",
+        "bookmark",
+        handle_post_bookmark,
+        "Bookmark a page or range of pages of an archive",
+        TAG_USER,
+        body=BOOKMARK_CREATE_BODY,
+        response=BOOKMARK_RESPONSE,
+    ),
+    Command(
+        "POST",
         "update-metadata",
         handle_post_update_metadata,
         "Queue a gallery metadata update",
@@ -755,6 +969,16 @@ POST_COMMANDS: list[Command] = [
 PUT_COMMANDS: list[Command] = [
     Command(
         "PUT",
+        "bookmark",
+        handle_put_bookmark,
+        "Update one of your bookmarks",
+        TAG_USER,
+        key_param=_id("bookmark", "Bookmark"),
+        body=BOOKMARK_UPDATE_BODY,
+        response=BOOKMARK_RESPONSE,
+    ),
+    Command(
+        "PUT",
         "archive-group",
         handle_put_archive_group,
         "Update an archive group and its entries",
@@ -809,6 +1033,31 @@ PUT_COMMANDS: list[Command] = [
 ]
 
 DELETE_COMMANDS: list[Command] = [
+    Command(
+        "DELETE",
+        "reading-history",
+        handle_delete_reading_history,
+        "Delete your reading history",
+        TAG_USER,
+        params=(Param("archive", "Only this archive's history.", "integer"),),
+        description="Deletes the sessions and the page totals.",
+        response={
+            "type": "object",
+            "properties": {
+                "result": {"type": "string"},
+                "deleted_sessions": {"type": "integer"},
+                "deleted_pages": {"type": "integer"},
+            },
+        },
+    ),
+    Command(
+        "DELETE",
+        "bookmark",
+        handle_delete_bookmark,
+        "Delete one of your bookmarks",
+        TAG_USER,
+        key_param=_id("bookmark", "Bookmark"),
+    ),
     Command(
         "DELETE",
         "archive-group",

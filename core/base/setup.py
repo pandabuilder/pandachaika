@@ -70,33 +70,6 @@ else:
 
 
 
-class GlobalInfo:
-
-    worker_threads = [
-        ("match_unmatched_worker", "Matches unmatched galleries", "processor"),
-        ("web_search_worker", "Matches unmatched galleries with web providers", "processor"),
-        ("wanted_local_search_worker", "Matches unmatched wanted galleries with the internal database", "processor"),
-        ("thumbnails_worker", "Generates thumbnails for every gallery", "processor"),
-        ("fileinfo_worker", "Generates file information for every gallery", "processor"),
-        ("extract_worker", "Extracts images from archives in the background", "processor"),
-        ("publish_worker", "Publishes archives in the background", "processor"),
-        ("contextual_extractor_worker", "Extracts contextual metrics from archives via manga-extractor", "processor"),
-        ("web_queue", "Queue that processes gallery links, one at a time", "queue"),
-        ("webcrawler", "Processes gallery links, can coexist with web_queue", "processor"),
-        ("foldercrawler", "Processes galleries on the filesystem", "processor"),
-        (
-            "download_progress_checker",
-            "Follows download progress, and transfers archives downloaded with other programs (torrent, hath)",
-            "processor",
-        ),
-        ("archive_download_queue", "Downloads queued archives in background", "scheduler"),
-        ("auto_wanted", "Parses providers for new galleries to create wanted galleries entries", "scheduler"),
-        ("auto_updater", "Queues metadata updates of galleries, on each provider's auto updater schedule", "scheduler"),
-        ("timed_admin_reporter", "Emails the admin report to the staff users who enabled it", "scheduler"),
-        ("notification_dispatcher", "Sends the queued notifications (Pushover, webhooks, email)", "scheduler"),
-    ]
-
-
 class ConfigFileError(Exception):
     pass
 
@@ -104,6 +77,7 @@ class ConfigFileError(Exception):
 from core.base.config_models import (
     AdminReportSettings,
     AllowedSettings,
+    ArchiveAnalysisSettings,
     AutoUpdaterSettings,
     AutoWantedSettings,
     BacklogSearchSettings,
@@ -122,6 +96,7 @@ from core.base.config_models import (
     NotificationSettings,
     PandaGalleryConfig,
     PushoverSettings,
+    ReadingHistorySettings,
     RetentionSettings,
     TorrentSettings,
     UrlSettings,
@@ -206,7 +181,6 @@ class Settings:
     worker_task_stall_timeout = _ModelField[float]("general_model")
     download_progress_checker_startup = _ModelField[bool]("general_model")
     download_progress_checker_cycle_timer = _ModelField[float]("general_model")
-    cherrypy_auto_restart = _ModelField[bool]("general_model")
     stop_on_seen_links = _ModelField[bool]("general_model")
     banned_tags = _ModelField[list[str]]("general_model")
     banned_uploaders = _ModelField[list[str]]("general_model")
@@ -218,6 +192,7 @@ class Settings:
     auto_phash_images = _ModelField[bool]("general_model")
     process_pool_workers = _ModelField[int]("general_model")
     auto_match_phash_tags_archives = _ModelField[bool]("general_model")
+    reciprocal_similarity_marks = _ModelField[bool]("general_model")
     default_wanted_publisher = _ModelField[str]("general_model")
     default_wanted_categories = _ModelField[list[str]]("general_model")
     default_wanted_providers = _ModelField[list[str]]("general_model")
@@ -319,9 +294,11 @@ class Settings:
         self.monitored_links = MonitoredLinksSettings()
         self.retention = RetentionSettings()
         self.admin_report = AdminReportSettings()
+        self.reading_history = ReadingHistorySettings()
         self.manga_extractor = MangaExtractorSettings()
         self.cold_storage = ColdStorageSettings()
         self.cloning_image_tool = CloningImageToolSettings()
+        self.archive_analysis = ArchiveAnalysisSettings()
         self.webserver = WebServerSettings()
         self.urls = UrlSettings()
 
@@ -480,6 +457,9 @@ class Settings:
 
         if 'WEBSERVER_TIMEOUT' in os.environ and os.environ['WEBSERVER_TIMEOUT']:
             self.webserver.timeout = int(os.environ['WEBSERVER_TIMEOUT'])
+
+        if 'WEBSERVER_AUTO_RELOAD' in os.environ and os.environ['WEBSERVER_AUTO_RELOAD'] != '':
+            self.webserver.auto_reload = _parse_bool(os.environ['WEBSERVER_AUTO_RELOAD'])
 
         if 'ELASTICSEARCH_ENABLE' in os.environ and os.environ['ELASTICSEARCH_ENABLE'] != '':
             self.elasticsearch.enable = os.environ['ELASTICSEARCH_ENABLE'].lower() in ('true', '1', 't')
@@ -765,11 +745,22 @@ class Settings:
         - requeue_failed_downloads / failed_download_downloader live on 'general'. When there is no 'general'
           section, 'allowed' (requeue_failed / requeue_downloader) provides them. Top-level keys override both.
         - 'archive_download_queue' overrides the matching 'general' queue settings.
+        - Legacy 'general.cherrypy_auto_restart' maps into 'webserver.auto_reload' unless explicitly set.
         """
         general = config.get("general")
         allowed = config.get("allowed")
+        webserver = config.get("webserver")
         general_keys = general.keys() if isinstance(general, dict) else None
         allowed_keys = allowed.keys() if isinstance(allowed, dict) else None
+        webserver_keys = webserver.keys() if isinstance(webserver, dict) else None
+
+        if (
+            isinstance(general, dict)
+            and general_keys is not None
+            and "cherrypy_auto_restart" in general_keys
+            and not (webserver_keys is not None and "auto_reload" in webserver_keys)
+        ):
+            self.webserver.auto_reload = _parse_bool(general["cherrypy_auto_restart"])
 
         if general_keys is not None and "non_current_links_as_deleted" in general_keys and not (
             allowed_keys is not None and "non_current_links_as_deleted" in allowed_keys
@@ -817,6 +808,7 @@ class Settings:
             ("torrent", self.torrent),
             ("ftps", self.ftps),
             ("cloning_image_tool", self.cloning_image_tool),
+            ("archive_analysis", self.archive_analysis),
             ("auto_wanted", self.auto_wanted),
             ("backlog_search", self.backlog_search),
             ("pushover", self.pushover),
@@ -832,6 +824,7 @@ class Settings:
             ("monitored_links", self.monitored_links),
             ("retention", self.retention),
             ("admin_report", self.admin_report),
+            ("reading_history", self.reading_history),
         ]
         for section_name, model in section_models:
             if section_name in config and isinstance(config[section_name], dict):

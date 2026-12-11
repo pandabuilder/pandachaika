@@ -189,7 +189,15 @@ class TaskQueue(models.Model):
 
     @property
     def wanted(self) -> list[str]:
-        """Extract wanted arguments for template display compatibility."""
+        """Extract wanted-mode metadata for template display compatibility."""
+        opts = self.options if isinstance(self.options, dict) else {}
+        crawl_req = opts.get("crawl_request")
+        if isinstance(crawl_req, dict):
+            ids = crawl_req.get("restrict_wanted_gallery_ids")
+            if isinstance(ids, list) and ids:
+                return [str(i) for i in ids]
+            if crawl_req.get("wanted_only"):
+                return ["wanted_only"]
         args_list = self.args if isinstance(self.args, list) else []
         wanted_items = []
         for i, arg in enumerate(args_list):
@@ -201,7 +209,7 @@ class TaskQueue(models.Model):
 
     @property
     def override_options(self) -> dict[str, Any]:
-        """Compatibility property for stats_workers template."""
+        """Task options as a dict (empty when unset), for template display."""
         return self.options if isinstance(self.options, dict) else {}
 
 

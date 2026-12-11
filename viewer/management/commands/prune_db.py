@@ -21,7 +21,7 @@ class Command(BaseCommand):
             "--entities",
             type=str,
             default="all",
-            help="Comma-separated list of entities to prune (task_queue, download_event, event_log, processed_links, monitored_link_runs, status_log, sessions, history, or all). Entities without a days override below use their configured retention.",
+            help="Comma-separated list of entities to prune (task_queue, download_event, event_log, processed_links, monitored_link_runs, status_log, sessions, history, reading_sessions, or all). Entities without a days override below use their configured retention.",
         )
         parser.add_argument(
             "--task-queue-days",
@@ -58,6 +58,12 @@ class Command(BaseCommand):
             type=int,
             default=None,
             help="Override retention period in days for the Gallery/Archive change log (0 to skip).",
+        )
+        parser.add_argument(
+            "--reading-history-days",
+            type=int,
+            default=None,
+            help="Override retention period in days for the image viewer's reading sessions (0 to skip).",
         )
         parser.add_argument(
             "--session-days",
@@ -100,6 +106,9 @@ class Command(BaseCommand):
             days_override["history_days"] = options["history_days"]
             days_override["history_archive"] = options["history_days"]
             days_override["history_gallery"] = options["history_days"]
+        if options["reading_history_days"] is not None:
+            days_override["reading_sessions"] = options["reading_history_days"]
+            days_override["reading_history_days"] = options["reading_history_days"]
         if options["session_days"] is not None:
             days_override["sessions"] = options["session_days"]
             days_override["session_days"] = options["session_days"]

@@ -23,6 +23,7 @@ from viewer.views import (
     workers_dashboard,
     elasticsearch_maintenance,
     file_check,
+    archive_analysis,
     archive_picker,
     gallery_picker,
     admin_report,
@@ -192,6 +193,7 @@ urlpatterns = [
     path("logout/", head.viewer_logout, name="logout"),
     path("password/", head.change_password, name="change-password"),
     path("profile/", head.change_profile, name="change-profile"),
+    path("profile/reading-history/clear/", head.clear_reading_history, name="clear-reading-history"),
     path("profile/notifications/", notifications.notification_settings, name="notification-settings"),
     path(
         "profile/notifications/new/<str:kind>/",
@@ -246,7 +248,6 @@ else:
 # Manager lists.
 urlpatterns += [
     path("repeated-archives/", manager.repeated_archives_for_galleries, name="repeated-archives"),
-    # path("galleries-by-field/", manager.repeated_galleries_by_field, name="galleries-by-field"),
     path(
         "archive-filesize-different/",
         manager.archive_filesize_different_from_gallery,
@@ -259,6 +260,7 @@ urlpatterns += [
         name="archive-not-present",
     ),
     path("archive-file-check/", file_check.archive_file_check, name="archive-file-check"),
+    path("archive-analysis/", archive_analysis.archive_analysis, name="archive-analysis"),
     path("auto-wanted/", auto_wanted.auto_wanted_list, name="auto-wanted"),
     path("auto-wanted/create/", auto_wanted.auto_wanted_create, name="auto-wanted-create"),
     path("auto-wanted/<int:pk>/", auto_wanted.auto_wanted_edit, name="auto-wanted-edit"),
@@ -323,8 +325,6 @@ urlpatterns += [
         elasticsearch_maintenance.elasticsearch_maintenance_run,
         name="elasticsearch-maintenance-run",
     ),
-    path("web-queue/<str:operation>/<str:arguments>/", admin.queue_operations, name="queue-operations"),
-    re_path(r"^web-queue/(?P<operation>[\w-]+)/(?P<arguments>[\w-]+)$", admin.queue_operations),
     path("web-crawler/", admin.crawler, name="crawler"),
     path("api/web-crawler/status/", admin.crawler_status_api, name="api-web-crawler-status"),
     path("api/web-crawler/action/", admin.crawler_action_api, name="api-web-crawler-action"),
@@ -345,6 +345,11 @@ urlpatterns += [
         "api/archive-file-check/<int:pk>/",
         file_check.archive_file_check_status_api,
         name="api-archive-file-check-status",
+    ),
+    path(
+        "api/archive-analysis/<int:pk>/",
+        archive_analysis.archive_analysis_status_api,
+        name="api-archive-analysis-status",
     ),
 ]
 
@@ -370,16 +375,16 @@ urlpatterns += [
         collaborators.create_wanted_galleries_from_command,
         name="col-create-wanted-galleries-from-command",
     ),
-    path("user-crawler/", collaborators.user_crawler, name="user-crawler"),
-    path("api/user-crawler/status/", collaborators.user_crawler_status_api, name="api-user-crawler-status"),
-    path("api/user-crawler/action/", collaborators.user_crawler_action_api, name="api-user-crawler-action"),
+    path("user-crawler/", admin.crawler, name="user-crawler"),
+    path("api/user-crawler/status/", admin.crawler_status_api, name="api-user-crawler-status"),
+    path("api/user-crawler/action/", admin.crawler_action_api, name="api-user-crawler-action"),
     path("download-history/", collaborators.download_history, name="download-history"),
     path("download-monitor/", collaborators.download_history, name="download-monitor"),
     path("downloads/", collaborators.download_history, name="downloads"),
-    path("match-archives/", collaborators.archives_not_matched_with_gallery, name="match-archives"),
+    path("match-archives/", manager.archives_not_matched_with_gallery, name="match-archives"),
     path(
         "col-update/<int:pk>/<str:tool>/<int:tool_use_id>/",
-        collaborators.archive_update,
+        archive.archive_update,
         name="col-archive-update-tool-id",
     ),
     path(
@@ -390,11 +395,11 @@ urlpatterns += [
     path("col-gallery-update/<int:pk>/<str:tool>/", collaborators.gallery_update, name="col-gallery-update-tool"),
     path(
         "col-update/<int:pk>/<str:tool>/<str:tool_use_id>/",
-        collaborators.archive_update,
+        archive.archive_update,
         name="col-archive-update-tool-name",
     ),
-    path("col-update/<int:pk>/<str:tool>/", collaborators.archive_update, name="col-archive-update-tool"),
-    path("col-update/<int:pk>/", collaborators.archive_update, name="col-archive-update"),
+    path("col-update/<int:pk>/<str:tool>/", archive.archive_update, name="col-archive-update-tool"),
+    path("col-update/<int:pk>/", archive.archive_update, name="col-archive-update"),
     path("col-missing-archives/", collaborators.missing_archives_for_galleries, name="col-missing-archives"),
     path("activity-event-log/", collaborators.activity_event_log, name="activity-event-log"),
     path("monitored-links/", collaborators.monitored_links, name="monitored-links"),
