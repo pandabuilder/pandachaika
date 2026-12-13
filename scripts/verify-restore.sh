@@ -21,7 +21,7 @@ Needs Docker. The app runs either from this checkout (default) or from the app i
 
 Options:
   --image IMAGE         Run the app from this image instead of this checkout, e.g.
-                        ghcr.io/pandabuilder/pandachaika:2.0.0 (use the version the backup was taken with, or newer).
+                        ghcr.io/pandabuilder/pandachaika:2.1.0 (use the version the backup was taken with, or newer).
   --app-dir DIR         Checkout with manage.py (default: this repository).
   --python CMD          Python to run manage.py with (default: APP_DIR/.venv/bin/python, else python3).
   --pg-image IMAGE      PostgreSQL image (default: postgres:<major version recorded in the manifest>).
