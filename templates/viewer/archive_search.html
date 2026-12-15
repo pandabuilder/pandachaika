@@ -15,11 +15,13 @@
       justify-content: space-between;
       gap: 0.5rem;
     }
-    /* Cover grid. Most thumbnails are ~200x282, so each cover box is 1:1.41
-       and covers scale to fit inside it without cropping. */
+    /* Cover grid. Thumbnails are generated to fit 250x362.5 (THUMBNAIL_WIDTH/HEIGHT in core/base/image_ops.py)
+       and most covers are about 1:1.41, so each cover box is 1:1.41 and covers scale to fit inside it without
+       cropping. Columns are at least 252px (250px image + the card's 1px borders), so covers are never shown
+       smaller than the thumbnail. */
     .as-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(min(252px, 100%), 1fr));
       gap: 0.75rem;
     }
     .as-card {

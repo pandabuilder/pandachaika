@@ -815,7 +815,7 @@ class ColdStorageArchiveManagerTests(ColdStorageTestMixin, TestCase):
         claimed = runner.claim_next_job()
         assert claimed is not None
         with (
-            mock.patch("django_db_logger.db_log_handler.DatabaseLogHandler.emit"),
+            mock.patch("core.base.db_log_handler.BatchedDatabaseLogHandler.emit"),
             mock.patch.object(
                 cold_storage,
                 "run_transfer_task",

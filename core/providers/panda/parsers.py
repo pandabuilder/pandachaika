@@ -7,6 +7,7 @@ from typing import Any
 import urllib.parse
 from collections import defaultdict
 from collections.abc import Iterable
+from contextlib import nullcontext
 
 import requests
 import feedparser
@@ -880,50 +881,53 @@ class Parser(BaseParser):
                 api_error_count += len(group)
                 continue
 
-            for gallery_data in response_data.get("gmetadata", []):
-                if "error" in gallery_data:
-                    api_error_count += 1
-                    logger.error(
-                        "Adding gallery {}: " "failed with error: {}".format(gallery_data["gid"], gallery_data["error"])
+            gmetadata = response_data.get("gmetadata", [])
+            batch_gids = [str(g["gid"]) for g in gmetadata if "error" not in g and "gid" in g]
+            with self._prefetch_found_galleries(batch_gids) if wanted_filters else nullcontext():
+                for gallery_data in gmetadata:
+                    if "error" in gallery_data:
+                        api_error_count += 1
+                        logger.error(
+                            "Adding gallery {}: " "failed with error: {}".format(gallery_data["gid"], gallery_data["error"])
+                        )
+                        continue
+                    self._resolved_links.add(str(gallery_data["gid"]))
+                    internal_gallery_data = map_external_gallery_data_to_internal(gallery_data)
+                    link = link_from_gid_token_fjord(gallery_data["gid"], gallery_data["token"], False)
+                    internal_gallery_data.link = link
+
+                    banned_result, banned_reasons = self.general_utils.discard_by_gallery_data(
+                        internal_gallery_data.tags, internal_gallery_data.uploader, gallery_data=internal_gallery_data
                     )
-                    continue
-                self._resolved_links.add(str(gallery_data["gid"]))
-                internal_gallery_data = map_external_gallery_data_to_internal(gallery_data)
-                link = link_from_gid_token_fjord(gallery_data["gid"], gallery_data["token"], False)
-                internal_gallery_data.link = link
 
-                banned_result, banned_reasons = self.general_utils.discard_by_gallery_data(
-                    internal_gallery_data.tags, internal_gallery_data.uploader, gallery_data=internal_gallery_data
-                )
-
-                if banned_result:
-                    banned_count += 1
-                    if not self.settings.silent_processing:
-                        logger.info("Skipping gallery link {}, discarded reasons: {}".format(link, banned_reasons))
-                    continue
-
-                if wanted_filters:
-                    self.compare_gallery_with_wanted_filters(
-                        internal_gallery_data, link, wanted_filters, gallery_wanted_lists
-                    )
-                    if wanted_only and not gallery_wanted_lists[internal_gallery_data.gid]:
-                        unmatched_wanted_count += 1
+                    if banned_result:
+                        banned_count += 1
+                        if not self.settings.silent_processing:
+                            logger.info("Skipping gallery link {}, discarded reasons: {}".format(link, banned_reasons))
                         continue
 
-                if len(gallery_wanted_lists.get(internal_gallery_data.gid, [])) > 0:
-                    matched_wanted_count += 1
-
-                if self.own_settings.use_ex_for_fjord:
-                    m = re.search(constants.default_fjord_tags, ",".join(internal_gallery_data.tags))
-
-                    if m and self.own_settings.cookies:
-                        fjord_galleries.append(
-                            link_from_gid_token_fjord(gallery_data["gid"], gallery_data["token"], True)
+                    if wanted_filters:
+                        self.compare_gallery_with_wanted_filters(
+                            internal_gallery_data, link, wanted_filters, gallery_wanted_lists
                         )
+                        if wanted_only and not gallery_wanted_lists[internal_gallery_data.gid]:
+                            unmatched_wanted_count += 1
+                            continue
+
+                    if len(gallery_wanted_lists.get(internal_gallery_data.gid, [])) > 0:
+                        matched_wanted_count += 1
+
+                    if self.own_settings.use_ex_for_fjord:
+                        m = re.search(constants.default_fjord_tags, ",".join(internal_gallery_data.tags))
+
+                        if m and self.own_settings.cookies:
+                            fjord_galleries.append(
+                                link_from_gid_token_fjord(gallery_data["gid"], gallery_data["token"], True)
+                            )
+                        else:
+                            gallery_data_list.append(internal_gallery_data)
                     else:
                         gallery_data_list.append(internal_gallery_data)
-                else:
-                    gallery_data_list.append(internal_gallery_data)
 
         if self.own_settings.use_ex_for_fjord and fjord_galleries:
             fjord_galleries_data = self.get_values_from_gallery_link_list(fjord_galleries, True)

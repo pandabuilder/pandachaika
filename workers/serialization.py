@@ -30,6 +30,10 @@ EXCLUDED_SETTINGS_ATTRIBUTES = {
     "log_level",
     "sql_log_level",
     "disable_sql_log",
+    "sql_log_batch_size",
+    "sql_log_flush_interval_ms",
+    "sql_log_max_queue_size",
+    "sql_log_synchronous_commit",
     # Runtime & worker process control
     "is_worker_process",
     "current_task_type",

@@ -96,12 +96,19 @@ class CompareArchivesApiTests(TestCase):
         self.assertTrue(image["thumbnail"].endswith(f"/live-image-thumbnail/{self.private_archive.pk}/1/"))
         self.assertTrue(image["full"].endswith(f"/live-image-thumbnail/{self.private_archive.pk}/1/?full=1"))
 
-    def test_without_algorithms_only_archive_data_is_returned(self):
+    def test_without_algorithms_both_hashes_are_returned(self):
         response = self.get(Client(), [self.public_archive.pk], [])
         data = response.json()
+        self.assertEqual(data["algorithms"], ["sha1", "phash"])
+        public_id = str(self.public_archive.pk)
+        self.assertEqual(data["hashes"]["sha1"], {public_id: {"1": "1" * 40, "2": "2" * 40}})
+        self.assertEqual(data["hashes"]["phash"], {public_id: {"1": "1" * 16, "2": "2" * 16}})
+        self.assertEqual(len(data["archives"][0]["images"]), 2)
+
+    def test_only_unsupported_algorithms_return_no_hashes(self):
+        data = self.get(Client(), [self.public_archive.pk], ["ahash"]).json()
         self.assertEqual(data["algorithms"], [])
         self.assertEqual(data["hashes"], {})
-        self.assertEqual(len(data["archives"][0]["images"]), 2)
 
     def test_query_count_does_not_grow_with_images(self):
         pks = [self.public_archive.pk, self.zipped_archive.pk]

@@ -48,6 +48,7 @@ from viewer.models import (
     Provider,
     ReleaseSeries,
 )
+from viewer.models.user import COVER_VIEW_DEFAULT_PER_PAGE, COVER_VIEW_MAX_PER_PAGE
 
 from dal.widgets import WidgetMixin
 
@@ -1399,8 +1400,21 @@ class ProfileChangeForm(forms.ModelForm):
 
     class Meta:
         model = Profile
-        fields: list[str] = ["track_reading_history"]
-        labels = {"track_reading_history": "Record my reading history"}
+        fields: list[str] = ["track_reading_history", "cover_view_per_page"]
+        labels = {
+            "track_reading_history": "Record my reading history",
+            "cover_view_per_page": "Archives per page in cover view",
+        }
+        widgets = {
+            "cover_view_per_page": forms.NumberInput(
+                attrs={
+                    "class": "form-control",
+                    "min": 1,
+                    "max": COVER_VIEW_MAX_PER_PAGE,
+                    "placeholder": f"Default ({COVER_VIEW_DEFAULT_PER_PAGE})",
+                }
+            ),
+        }
 
 
 class AdminReportSubscriptionForm(forms.ModelForm):

@@ -851,6 +851,9 @@
                     <button class="btn btn-outline-primary btn-sched-action" data-action="scheduler_force_run" data-target="{{ s.name }}" title="Force Run Immediately">
                       <i class="fas fa-bolt"></i> Force Run
                     </button>
+                    <a href="{% url 'viewer:logs' %}?scheduler={{ s.name|urlencode }}" class="btn btn-outline-info" title="View logs for scheduler {{ s.name }}">
+                      <i class="fas fa-file-alt"></i> Logs
+                    </a>
                   </div>
                 </td>
               </tr>
@@ -1029,9 +1032,14 @@
                 <td><strong class="text-info">{{ t.elapsed_formatted }}</strong></td>
                 <td><span class="badge badge-dark-subtle font-monospace">{{ t.worker_pid }}</span></td>
                 <td class="text-end">
-                  <button class="btn btn-sm btn-outline-danger btn-cancel-task" data-task-id="{{ t.id }}" title="Cancel Task">
-                    <i class="fas fa-times"></i> Cancel
-                  </button>
+                  <div class="btn-group btn-group-sm">
+                    <a href="{% url 'viewer:logs' %}?task-id={{ t.id }}" class="btn btn-outline-info" title="View logs for Task #{{ t.id }}">
+                      <i class="fas fa-file-alt"></i> Logs
+                    </a>
+                    <button class="btn btn-outline-danger btn-cancel-task" data-task-id="{{ t.id }}" title="Cancel Task">
+                      <i class="fas fa-times"></i> Cancel
+                    </button>
+                  </div>
                 </td>
               </tr>
               {% empty %}
@@ -1088,9 +1096,14 @@
                 <td><span class="badge badge-dark-subtle">{{ t.priority }}</span></td>
                 <td><span class="text-secondary">{{ t.wait_formatted }}</span></td>
                 <td class="text-end">
-                  <button class="btn btn-sm btn-outline-danger btn-cancel-task" data-task-id="{{ t.id }}" title="Cancel Task">
-                    <i class="fas fa-times"></i> Cancel
-                  </button>
+                  <div class="btn-group btn-group-sm">
+                    <a href="{% url 'viewer:logs' %}?task-id={{ t.id }}" class="btn btn-outline-info" title="View logs for Task #{{ t.id }}">
+                      <i class="fas fa-file-alt"></i> Logs
+                    </a>
+                    <button class="btn btn-outline-danger btn-cancel-task" data-task-id="{{ t.id }}" title="Cancel Task">
+                      <i class="fas fa-times"></i> Cancel
+                    </button>
+                  </div>
                 </td>
               </tr>
               {% empty %}
@@ -1211,6 +1224,9 @@
                 </td>
                 <td class="text-end">
                   <div class="btn-group btn-group-sm">
+                    <a href="{% url 'viewer:logs' %}?task-id={{ t.id }}" class="btn btn-outline-info" title="View logs for Task #{{ t.id }}">
+                      <i class="fas fa-file-alt"></i> Logs
+                    </a>
                     {% if t.has_traceback %}
                       <button class="btn btn-outline-danger btn-view-traceback" data-task-id="{{ t.id }}" title="View Traceback">
                         <i class="fas fa-bug"></i> Trace
@@ -1274,6 +1290,7 @@
   const CSRF_TOKEN = document.querySelector('[name=csrfmiddlewaretoken]') ? document.querySelector('[name=csrfmiddlewaretoken]').value : '';
   const STATUS_API_URL = "{% url 'viewer:api-workers-status' %}";
   const ACTION_API_URL = "{% url 'viewer:api-workers-action' %}";
+  const LOGS_URL = "{% url 'viewer:logs' %}";
 
   let pollIntervalMs = 2500;
   let pollTimer = null;
@@ -1795,6 +1812,9 @@
                 <button class="btn btn-outline-primary btn-sched-action" data-action="scheduler_force_run" data-target="${s.name}" title="Force Run Immediately">
                   <i class="fas fa-bolt"></i> Force Run
                 </button>
+                <a href="${LOGS_URL}?scheduler=${encodeURIComponent(s.name)}" class="btn btn-outline-info" title="View logs for scheduler ${esc(s.name)}">
+                  <i class="fas fa-file-alt"></i> Logs
+                </a>
               </div>
             </td>
           </tr>
@@ -1987,6 +2007,11 @@
 
   function renderBatchControlsHtml(b) {
     const parts = [];
+    parts.push(`
+      <a href="${LOGS_URL}?batch-id=${encodeURIComponent(b.batch_id)}" class="btn btn-sm btn-outline-info" title="View all logs for batch ${esc(b.batch_id)}">
+        <i class="fas fa-file-alt me-1"></i>Logs
+      </a>
+    `);
     if (b.pending_blocks > 0) {
       const selectedVal = batchPriorityDrafts.has(b.batch_id)
         ? String(batchPriorityDrafts.get(b.batch_id))
@@ -2091,7 +2116,9 @@
           return `<span class="small text-secondary"><strong class="text-info">${esc(pn)}</strong>: ${ps.db_total || 0} db, ${ps.to_download || 0} dl</span>`;
         }).join(' &bull; ');
       }
-      const actions = [];
+      const actions = [
+        `<a href="${LOGS_URL}?task-id=${encodeURIComponent(blk.id)}" class="btn btn-outline-info" title="View logs for Block #${blk.id}"><i class="fas fa-file-alt"></i></a>`,
+      ];
       if (blk.status === 'pending' || blk.status === 'processing') {
         actions.push(`<button class="btn btn-outline-danger btn-cancel-task" data-task-id="${blk.id}" title="Cancel Block"><i class="fas fa-times"></i></button>`);
       }
@@ -2309,9 +2336,14 @@
           <td><strong class="text-info">${esc(t.elapsed_formatted)}</strong></td>
           <td><span class="badge badge-dark-subtle font-monospace">${t.worker_pid || '-'}</span></td>
           <td class="text-end">
-            <button class="btn btn-sm btn-outline-danger btn-cancel-task" data-task-id="${t.id}" title="Cancel Task">
-              <i class="fas fa-times"></i> Cancel
-            </button>
+            <div class="btn-group btn-group-sm">
+              <a href="${LOGS_URL}?task-id=${encodeURIComponent(t.id)}" class="btn btn-outline-info" title="View logs for Task #${t.id}">
+                <i class="fas fa-file-alt"></i> Logs
+              </a>
+              <button class="btn btn-outline-danger btn-cancel-task" data-task-id="${t.id}" title="Cancel Task">
+                <i class="fas fa-times"></i> Cancel
+              </button>
+            </div>
           </td>
         </tr>
       `;
@@ -2364,9 +2396,14 @@
           <td><span class="badge badge-dark-subtle">${t.priority}</span></td>
           <td><span class="text-secondary">${esc(t.wait_formatted)}</span></td>
           <td class="text-end">
-            <button class="btn btn-sm btn-outline-danger btn-cancel-task" data-task-id="${t.id}" title="Cancel Task">
-              <i class="fas fa-times"></i> Cancel
-            </button>
+            <div class="btn-group btn-group-sm">
+              <a href="${LOGS_URL}?task-id=${encodeURIComponent(t.id)}" class="btn btn-outline-info" title="View logs for Task #${t.id}">
+                <i class="fas fa-file-alt"></i> Logs
+              </a>
+              <button class="btn btn-outline-danger btn-cancel-task" data-task-id="${t.id}" title="Cancel Task">
+                <i class="fas fa-times"></i> Cancel
+              </button>
+            </div>
           </td>
         </tr>
       `;
@@ -2432,6 +2469,9 @@
           <td>${errorSnippet}</td>
           <td class="text-end">
             <div class="btn-group btn-group-sm">
+              <a href="${LOGS_URL}?task-id=${encodeURIComponent(t.id)}" class="btn btn-outline-info" title="View logs for Task #${t.id}">
+                <i class="fas fa-file-alt"></i> Logs
+              </a>
               ${traceBtn}
               ${retryBtn}
             </div>

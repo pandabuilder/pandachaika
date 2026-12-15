@@ -10,7 +10,7 @@ from django.template import Context, Template
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
-from django_db_logger.models import StatusLog
+from viewer.models import ServerLog as StatusLog
 
 from viewer.models import (
     Archive,

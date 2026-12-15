@@ -15,13 +15,13 @@ from django.shortcuts import render
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 from django.views.decorators.http import require_POST
-from django_db_logger.models import StatusLog
 
 from viewer.utils.actions import event_log
+from viewer.services.retention import configured_chunk_size, delete_in_batches
 
 from core.base.utilities import split_crawler_options, timestamp_or_zero
 
-from viewer.models import Archive, Tag, Gallery, ArchiveMatches, WantedGallery, FoundGallery, DownloadEvent
+from viewer.models import Archive, Tag, Gallery, ArchiveMatches, WantedGallery, FoundGallery, DownloadEvent, ServerLog
 from viewer.utils.general import safe_redirect_back
 from viewer.utils.types import AuthenticatedHttpRequest
 from django.conf import settings
@@ -380,6 +380,12 @@ def tools(request: HttpRequest, tool: str = "main", tool_arg: str = "") -> HttpR
     return render(request, "viewer/tools.html", context)
 
 
+def _delete_status_logs(qs: typing.Any) -> int:
+    """Delete server logs in short keyset batches, so a large delete neither holds one long transaction nor loads
+    the rows."""
+    return delete_in_batches(ServerLog, qs, configured_chunk_size(), label="Server logs")
+
+
 @login_required
 def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
     """Logs listing."""
@@ -398,33 +404,33 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
             msg = ""
 
             if delete_type == "all":
-                deleted_count, _ = StatusLog.objects.all().delete()
+                deleted_count = _delete_status_logs(ServerLog.objects.all())
                 msg = f"Successfully deleted all server logs ({deleted_count} removed)."
                 success = True
             elif delete_type in ("1_day", "1"):
                 cutoff = timezone.now() - datetime.timedelta(days=1)
-                deleted_count, _ = StatusLog.objects.filter(create_datetime__lt=cutoff).delete()
+                deleted_count = _delete_status_logs(ServerLog.objects.filter(create_datetime__lt=cutoff))
                 msg = f"Successfully deleted {deleted_count} logs older than 1 day."
                 success = True
             elif delete_type in ("7_days", "1_week", "7"):
                 cutoff = timezone.now() - datetime.timedelta(days=7)
-                deleted_count, _ = StatusLog.objects.filter(create_datetime__lt=cutoff).delete()
+                deleted_count = _delete_status_logs(ServerLog.objects.filter(create_datetime__lt=cutoff))
                 msg = f"Successfully deleted {deleted_count} logs older than 7 days (1 week)."
                 success = True
             elif delete_type in ("14_days", "2_weeks", "14"):
                 cutoff = timezone.now() - datetime.timedelta(days=14)
-                deleted_count, _ = StatusLog.objects.filter(create_datetime__lt=cutoff).delete()
+                deleted_count = _delete_status_logs(ServerLog.objects.filter(create_datetime__lt=cutoff))
                 msg = f"Successfully deleted {deleted_count} logs older than 14 days."
                 success = True
             elif delete_type in ("30_days", "1_month", "30"):
                 cutoff = timezone.now() - datetime.timedelta(days=30)
-                deleted_count, _ = StatusLog.objects.filter(create_datetime__lt=cutoff).delete()
+                deleted_count = _delete_status_logs(ServerLog.objects.filter(create_datetime__lt=cutoff))
                 msg = f"Successfully deleted {deleted_count} logs older than 30 days."
                 success = True
             elif delete_type.isdigit():
                 days = int(delete_type)
                 cutoff = timezone.now() - datetime.timedelta(days=days)
-                deleted_count, _ = StatusLog.objects.filter(create_datetime__lt=cutoff).delete()
+                deleted_count = _delete_status_logs(ServerLog.objects.filter(create_datetime__lt=cutoff))
                 msg = f"Successfully deleted {deleted_count} logs older than {days} days."
                 success = True
             elif delete_type == "custom" or custom_date_str:
@@ -446,7 +452,7 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
                 if dt is not None:
                     if timezone.is_naive(dt):
                         dt = timezone.make_aware(dt, timezone.get_current_timezone())
-                    deleted_count, _ = StatusLog.objects.filter(create_datetime__lt=dt).delete()
+                    deleted_count = _delete_status_logs(ServerLog.objects.filter(create_datetime__lt=dt))
                     date_display = (
                         dt.strftime("%Y-%m-%d %H:%M:%S") if dt.time() != datetime.time.min else dt.strftime("%Y-%m-%d")
                     )
@@ -479,7 +485,7 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
 
             return safe_redirect_back(request, reverse("viewer:logs"))
 
-    status_logs = StatusLog.objects.order_by("-create_datetime", "-id")
+    status_logs = ServerLog.objects.order_by("-create_datetime", "-id")
 
     json_request = request.GET.get("json", "")
 
@@ -489,6 +495,11 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
     log_filter_time_range = request.GET.get("time-range", "").strip()
     log_filter_date_from = request.GET.get("date-from", "").strip()
     log_filter_date_to = request.GET.get("date-to", "").strip()
+    log_filter_source = request.GET.get("source", "").strip().lower()
+    log_filter_task_id_str = request.GET.get("task-id", "").strip()
+    log_filter_batch_id = request.GET.get("batch-id", "").strip()
+    log_filter_scheduler = request.GET.get("scheduler", "").strip()
+    log_filter_request_id = request.GET.get("request-id", "").strip()
 
     if log_filter_text:
         status_logs = status_logs.filter(msg__icontains=log_filter_text)
@@ -501,7 +512,31 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
         if int_level is not None:
             status_logs = status_logs.filter(level__gte=int_level)
 
+    valid_sources = {choice for choice, _label in ServerLog.Source.choices if choice}
+    if log_filter_source in valid_sources:
+        status_logs = status_logs.filter(source=log_filter_source)
+    else:
+        log_filter_source = ""
+
     time_filter_errors: list[str] = []
+
+    if log_filter_task_id_str:
+        raw_task_id = log_filter_task_id_str.lstrip("#")
+        if raw_task_id.isdigit():
+            status_logs = status_logs.filter(task_id=int(raw_task_id))
+        else:
+            time_filter_errors.append(f"Invalid task ID: {log_filter_task_id_str}")
+            status_logs = status_logs.none()
+
+    if log_filter_batch_id:
+        status_logs = status_logs.filter(batch_id=log_filter_batch_id)
+
+    if log_filter_scheduler:
+        status_logs = status_logs.filter(scheduler_name=log_filter_scheduler)
+
+    if log_filter_request_id:
+        status_logs = status_logs.filter(request_id=log_filter_request_id)
+
     has_time_filter = False
     has_upper_time_bound = False
 
@@ -548,18 +583,27 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
         except ValueError:
             focus_id = None
 
-    has_filters = bool(log_filter_text or log_filter_logger or log_filter_level or has_time_filter)
+    has_context_filters = bool(
+        log_filter_source
+        or log_filter_task_id_str
+        or log_filter_batch_id
+        or log_filter_scheduler
+        or log_filter_request_id
+    )
+    has_filters = bool(
+        log_filter_text or log_filter_logger or log_filter_level or has_time_filter or has_context_filters
+    )
 
     matched_ids: set[int] = set()
     is_context_view = has_filters and log_filter_context > 0
     page_size = 25 if is_context_view else 100
 
-    focused_log: StatusLog | None = None
+    focused_log: ServerLog | None = None
     focus_status = ""
     focused_page: int | None = None
 
     if focus_id is not None:
-        focused_log = StatusLog.objects.filter(id=focus_id).first()
+        focused_log = ServerLog.objects.filter(id=focus_id).first()
         if focused_log is None:
             focus_status = "not_found"
         elif has_filters and not status_logs.filter(id=focused_log.id).exists():
@@ -598,12 +642,12 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
         all_ids: set[int] = set(matched_ids)
         for match_id in matched_list_ids:
             before_ids = list(
-                StatusLog.objects.filter(id__lt=match_id)
+                ServerLog.objects.filter(id__lt=match_id)
                 .order_by("-id")
                 .values_list("id", flat=True)[:log_filter_context]
             )
             after_ids = list(
-                StatusLog.objects.filter(id__gt=match_id)
+                ServerLog.objects.filter(id__gt=match_id)
                 .order_by("id")
                 .values_list("id", flat=True)[:log_filter_context]
             )
@@ -611,7 +655,7 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
             all_ids.update(after_ids)
 
         if all_ids:
-            display_logs = list(StatusLog.objects.filter(id__in=all_ids).order_by("-id"))
+            display_logs = list(ServerLog.objects.filter(id__in=all_ids).order_by("-id"))
         else:
             display_logs = []
 
@@ -645,6 +689,12 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
                         "level": x.get_level_display(),
                         "msg": x.msg,
                         "trace": x.trace,
+                        "source": x.source,
+                        "task_id": x.task_id,
+                        "batch_id": x.batch_id,
+                        "scheduler_name": x.scheduler_name,
+                        "request_id": x.request_id,
+                        "pid": x.pid,
                         "create_datetime_timestamp": int(timestamp_or_zero(x.create_datetime)),
                         "create_datetime": x.create_datetime.strftime("%Y-%m-%d %H:%M:%S.%f"),
                         "is_match": getattr(x, "is_match", True),
@@ -675,8 +725,15 @@ def logs(request: HttpRequest, tool: str = "all") -> HttpResponse:
         "level_counts": _recent_log_level_counts(),
         "log_level_filter": log_filter_level,
         "has_filters": has_filters,
+        "has_context_filters": has_context_filters,
         "has_upper_time_bound": has_upper_time_bound,
         "time_range_choices": [(key, label) for key, label, _ in LOG_TIME_RANGES],
+        "source_choices": [(choice, label) for choice, label in ServerLog.Source.choices if choice],
+        "log_source": log_filter_source,
+        "log_task_id": log_filter_task_id_str,
+        "log_batch_id": log_filter_batch_id,
+        "log_scheduler": log_filter_scheduler,
+        "log_request_id": log_filter_request_id,
         "log_time_range": log_filter_time_range if not log_filter_date_from else "",
         "log_date_from": log_filter_date_from,
         "log_date_to": log_filter_date_to,
@@ -744,17 +801,15 @@ def _parse_log_datetime(value: str, *, end_of_unit: bool = False) -> tuple[datet
 
 
 def _recent_log_level_counts(hours: int = 24) -> dict[str, int]:
-    """Log entries per level in the last hours.
-
-    create_datetime has no index, but ids grow with time: walk the primary key back to the first older entry, then
-    count by id range.
-    """
+    """Log entries per level in the last hours, using the (create_datetime, id) index."""
     since = timezone.now() - datetime.timedelta(hours=hours)
-    older_id = (
-        StatusLog.objects.filter(create_datetime__lt=since).order_by("-id").values_list("id", flat=True).first()
+    by_level = dict(
+        ServerLog.objects.filter(create_datetime__gte=since)
+        .order_by()
+        .values_list("level")
+        .annotate(c=Count("id"))
+        .values_list("level", "c")
     )
-    recent = StatusLog.objects.all() if older_id is None else StatusLog.objects.filter(id__gt=older_id)
-    by_level = dict(recent.order_by().values_list("level").annotate(c=Count("id")).values_list("level", "c"))
     return {
         "error": sum(c for level, c in by_level.items() if level >= logging.ERROR),
         "warning": by_level.get(logging.WARNING, 0),

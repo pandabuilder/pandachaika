@@ -5,7 +5,7 @@ from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import user_passes_test
 from django.core.paginator import Paginator, InvalidPage, EmptyPage
-from django.db.models import Prefetch, Count, Q, Case, When, F, Exists, OuterRef, QuerySet
+from django.db.models import Prefetch, Count, Q, Case, When, F, Exists, OuterRef, QuerySet, prefetch_related_objects
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse, QueryDict
 from django.shortcuts import render
 from django.conf import settings
@@ -99,6 +99,8 @@ def _delete_selected_archives(request: HttpRequest, delete_files: bool) -> None:
 def _galleries_with_archive_details(results_page) -> None:
     """Give each gallery of the page its archives, with how each one compares to the gallery."""
     results_page.object_list = list(results_page.object_list)
+    # One query for the archives of the whole page instead of one per gallery.
+    prefetch_related_objects(results_page.object_list, "archive_set")
     for gallery in results_page.object_list:
         archives = list(gallery.archive_set.all())
         for archive in archives:

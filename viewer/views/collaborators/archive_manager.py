@@ -37,6 +37,7 @@ from viewer.models import (
 )
 from viewer.utils.requests import double_check_auth
 from viewer.services import cold_storage
+from viewer.services.auto_updater import GALLERY_LINK_DEFER
 from viewer.services.archive_selection import filter_archives, gallery_has_newer_version
 from viewer.services.elasticsearch_index import ElasticsearchIndexService
 from viewer.services.filter_presets import (
@@ -77,18 +78,15 @@ def queue_cold_storage_transfers(
         eligible = cold_storage.offloadable(archives)
     eligible_ids = list(eligible.values_list("pk", flat=True))
     total = archives.count()
-    task_ids = []
-    for archive_id in eligible_ids:
-        task = client.enqueue(
-            args=[archive_id],
-            task_type=cold_storage.RESTORE_TASK if restore else cold_storage.OFFLOAD_TASK,
-            user=user,
-            reason=reason,
-            event_action=cold_storage.RESTORE_EVENT if restore else cold_storage.OFFLOAD_EVENT,
-        )
-        # An already pending task for the archive is returned as is, and is tracked too.
-        task_ids.append(task.pk)
-    return task_ids, total - len(eligible_ids)
+    # One task per archive. An already pending task for the archive is returned as is, and is tracked too.
+    tasks = client.enqueue_each(
+        [[archive_id] for archive_id in eligible_ids],
+        task_type=cold_storage.RESTORE_TASK if restore else cold_storage.OFFLOAD_TASK,
+        user=user,
+        reason=reason,
+        event_action=cold_storage.RESTORE_EVENT if restore else cold_storage.OFFLOAD_EVENT,
+    )
+    return list(dict.fromkeys(task.pk for task in tasks)), total - len(eligible_ids)
 
 
 @ElasticsearchIndexService.batch_indexing()
@@ -290,17 +288,11 @@ def manage_archives(request: HttpRequest) -> HttpResponse:
                 "mark_gallery_denied": bool(p.get("deny_galleries")) and actual_user.has_perm("viewer.approve_gallery"),
                 "user_reason": user_reason,
             }
-            for archive in archives:
-                message = "Queued deleting the file of archive: {}, link: {} (keeps metadata, moves to Recycle Bin)".format(
-                    archive.title, archive.get_absolute_url()
-                )
-                if user_reason:
-                    message += ", reason: {}".format(user_reason)
-                logger.info("User {}: {}".format(actual_user.username, message))
-                if not json_request:
-                    messages.success(request, message)
+            # One task for all archives, like "delete_archives", instead of a task and a message per archive.
+            file_archive_pks = list(archives.values_list("pk", flat=True))
+            if file_archive_pks:
                 task = client.enqueue(
-                    args=[archive.pk],
+                    args=file_archive_pks,
                     task_type="delete_archive_worker",
                     override_options=delete_options,
                     user=actual_user,
@@ -308,6 +300,14 @@ def manage_archives(request: HttpRequest) -> HttpResponse:
                     event_action="DELETE_ARCHIVE",
                 )
                 queued_task_ids.append(task.pk)
+                message = "Queued deleting the files of {} archive(s) (keeps metadata, moves to Recycle Bin)".format(
+                    len(file_archive_pks)
+                )
+                if user_reason:
+                    message += ", reason: {}".format(user_reason)
+                logger.info("User {}: {}".format(actual_user.username, message))
+                if not json_request:
+                    messages.success(request, message)
         elif "update_metadata" in p and actual_user.has_perm("viewer.update_metadata"):
 
             galleries_from_archives = Gallery.objects.filter(archive__in=archives).distinct()
@@ -325,7 +325,7 @@ def manage_archives(request: HttpRequest) -> HttpResponse:
             if not json_request:
                 messages.success(request, message)
 
-            gallery_links = [x.get_link() for x in galleries_from_archives]
+            gallery_links = [x.get_link() for x in galleries_from_archives.defer(*GALLERY_LINK_DEFER)]
 
             if gallery_links:
                 task = client.enqueue_gallery_update(
@@ -546,11 +546,10 @@ def manage_archives(request: HttpRequest) -> HttpResponse:
                 if len(tasks) < len(archive_pks):
                     # Include any already-active extraction tasks for the selected archives so the client tracks them too.
                     new_pks = {t.args[0] for t in tasks if isinstance(t.args, list) and t.args}
-                    for apk in archive_pks:
-                        if apk not in new_pks:
-                            existing = client.get_active_archive_task(apk, "contextual_extractor_worker")
-                            if existing is not None:
-                                queued_task_ids.append(existing.pk)
+                    existing_by_pk = client.get_active_archive_tasks_by_pk(
+                        [apk for apk in archive_pks if apk not in new_pks], "contextual_extractor_worker"
+                    )
+                    queued_task_ids.extend(dict.fromkeys(t.pk for t in existing_by_pk.values()))
                 message = "Queued contextual extraction for {} archive(s) ({} task(s) created)".format(
                     len(archive_pks), len(tasks)
                 )

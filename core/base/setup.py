@@ -203,6 +203,10 @@ class Settings:
     log_level = _ModelField[str]("general_model", "force_log_level")
     sql_log_level = _ModelField[str]("general_model")
     disable_sql_log = _ModelField[bool]("general_model")
+    sql_log_batch_size = _ModelField[int]("general_model")
+    sql_log_flush_interval_ms = _ModelField[int]("general_model")
+    sql_log_max_queue_size = _ModelField[int]("general_model")
+    sql_log_synchronous_commit = _ModelField[bool]("general_model")
     # Option to auto-purge a torrent after a certain time has passed
     max_torrent_lifespan = _ModelField[int]("general_model")
     max_torrent_lifespan_type = _ModelField[str]("general_model")
@@ -463,6 +467,9 @@ class Settings:
 
         if 'WEBSERVER_TIMEOUT' in os.environ and os.environ['WEBSERVER_TIMEOUT']:
             self.webserver.timeout = int(os.environ['WEBSERVER_TIMEOUT'])
+
+        if 'WEBSERVER_KEEPALIVE' in os.environ and os.environ['WEBSERVER_KEEPALIVE']:
+            self.webserver.keepalive = int(os.environ['WEBSERVER_KEEPALIVE'])
 
         if 'WEBSERVER_AUTO_RELOAD' in os.environ and os.environ['WEBSERVER_AUTO_RELOAD'] != '':
             self.webserver.auto_reload = _parse_bool(os.environ['WEBSERVER_AUTO_RELOAD'])

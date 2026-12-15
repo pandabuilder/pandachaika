@@ -19,6 +19,7 @@ from viewer.models import (
     ArchiveGroupEntry,
     WantedGallery,
     FoundGallery,
+    Image,
 )
 from viewer.utils.functions import (
     gallery_search_results_to_json,
@@ -41,10 +42,13 @@ from viewer.views.api.errors import ApiError
 from viewer.views.api.common import (
     _get_int,
     _get_str,
+    MAX_ANON_UNPAGINATED_ARCHIVES,
+    MAX_ANON_UNPAGINATED_GALLERIES,
     gallery_by_gid_to_json,
     get_galleries_from_request,
     get_latest_download_events_for_archives,
     parse_bool_from_data_or_body,
+    replaced_gallery_ids,
     serialize_gallery_archives,
 )
 from viewer.views.api.filters import MAX_API_TAG_FILTERS, filter_galleries_no_request, simple_archive_filter
@@ -112,13 +116,10 @@ def handle_get_archives(request: HttpRequest, data: QueryDict, user_is_authentic
         [int(x) for x in archive_ids]
     except ValueError:
         raise ApiError.bad_request("Invalid Archive ID.")
-    try:
-        if user_is_authenticated:
-            archives = Archive.objects.filter(pk__in=archive_ids)
-        else:
-            archives = Archive.objects.filter(pk__in=archive_ids, public=True)
-    except Archive.DoesNotExist:
-        raise ApiError.not_found("Archive does not exist.")
+    _check_anonymous_list_size(archive_ids, "archive ids", user_is_authenticated)
+    archives = Archive.objects.filter(pk__in=archive_ids).select_related("gallery").prefetch_related("tags")
+    if not user_is_authenticated:
+        archives = archives.filter(public=True)
     response = json.dumps(
         archive_search_result_to_json(request, archives, user_is_authenticated),
         # indent=2,
@@ -223,13 +224,11 @@ def handle_get_aid(request: HttpRequest, data: QueryDict, user_is_authenticated:
         [int(x) for x in archive_ids]
     except ValueError:
         raise ApiError.bad_request("Invalid Archive ID.")
-    try:
-        if user_is_authenticated:
-            archives = Archive.objects.filter(pk__in=archive_ids)
-        else:
-            archives = Archive.objects.filter(pk__in=archive_ids, public=True)
-    except Archive.DoesNotExist:
-        raise ApiError.not_found("Archive does not exist.")
+    _check_anonymous_list_size(archive_ids, "archive ids", user_is_authenticated)
+    if user_is_authenticated:
+        archives = Archive.objects.filter(pk__in=archive_ids)
+    else:
+        archives = Archive.objects.filter(pk__in=archive_ids, public=True)
     response = json.dumps(
         {a.pk: images_data_to_json(a.image_set.all()) for a in archives},
         # indent=2,
@@ -309,10 +308,12 @@ def _gallery_by_gid_to_json(
     downloading_only: bool = False,
     archives: list[Archive] | None = None,
     download_events_by_archive: dict[int, Any] | None = None,
+    replaced: bool | None = None,
 ) -> dict[str, Any]:
     return gallery_by_gid_to_json(
         gallery,
         user_is_authenticated,
+        replaced=replaced,
         include_downloads=include_downloads,
         downloading_only=downloading_only,
         archives=archives,
@@ -354,11 +355,19 @@ def handle_get_gids(request: HttpRequest, data: QueryDict, user_is_authenticated
         return HttpResponse(json.dumps([]), content_type="application/json; charset=utf-8")
     _check_anonymous_list_size(gallery_gids, "gids", user_is_authenticated)
 
+    # One query for all gids (the first gallery by pk for each, like ``_gallery_for_gid``), with their tags.
+    candidates = Gallery.objects.filter(gid__in=set(gallery_gids)).prefetch_related("tags").order_by("pk")
+    if "provider" in data:
+        candidates = candidates.filter(provider=data["provider"])
+    first_by_gid: dict[str, Gallery] = {}
+    for candidate in candidates:
+        first_by_gid.setdefault(candidate.gid, candidate)
     matched_galleries: list[Gallery] = []
     for gallery_gid in gallery_gids:
-        gallery = _gallery_for_gid(data, gallery_gid)
+        gallery = first_by_gid.get(gallery_gid)
         if gallery and (gallery.public or user_is_authenticated):
             matched_galleries.append(gallery)
+    replaced_ids = replaced_gallery_ids(matched_galleries)
 
     archives_by_gallery: dict[int, list[Archive]] = defaultdict(list)
     download_events_by_archive = None
@@ -384,6 +393,7 @@ def handle_get_gids(request: HttpRequest, data: QueryDict, user_is_authenticated
             downloading_only=downloading_only,
             archives=archives_by_gallery[gallery.pk],
             download_events_by_archive=download_events_by_archive,
+            replaced=gallery.pk in replaced_ids,
         )
         for gallery in matched_galleries
     ]
@@ -432,13 +442,17 @@ def handle_get_sha1(request: HttpRequest, data: QueryDict, user_is_authenticated
     if not valid_sha1_string(sha1_value):
         return HttpResponse(json.dumps([]), content_type="application/json; charset=utf-8")
 
-    archives = Archive.objects.filter(image__sha1=sha1_value).select_related("gallery").prefetch_related("tags")
+    # A subquery, not a join, so an archive with several pages of this SHA1 is listed once.
+    archives = (
+        Archive.objects.filter(pk__in=Image.objects.filter(sha1=sha1_value).values("archive_id"))
+        .select_related("gallery")
+        .prefetch_related("tags")
+        .order_by("pk")
+    )
 
     if not user_is_authenticated:
-        archives = archives.filter(public=True)
-
-    if not archives:
-        return HttpResponse(json.dumps([]), content_type="application/json; charset=utf-8")
+        # A common page (blank, credits) can be in thousands of archives.
+        archives = archives.filter(public=True)[:MAX_ANON_UNPAGINATED_ARCHIVES]
 
     response = json.dumps(
         [
@@ -493,7 +507,7 @@ def handle_get_qa(request: HttpRequest, data: QueryDict, user_is_authenticated: 
     ).prefetch_related("tags")
 
     if not user_is_authenticated:
-        results = results.filter(public=True).order_by("-public_date")
+        results = results.filter(public=True).order_by("-public_date", "-pk")[:MAX_ANON_UNPAGINATED_ARCHIVES]
 
     response = json.dumps(
         [
@@ -515,7 +529,10 @@ def handle_get_qa(request: HttpRequest, data: QueryDict, user_is_authenticated: 
 def handle_get_q(request: HttpRequest, data: QueryDict, user_is_authenticated: bool):
     q_args = _get_str(data, "q")
     if not user_is_authenticated:
-        results = simple_archive_filter(q_args, public=True).prefetch_related("tags")
+        if not q_args.strip():
+            # An empty query matches every public archive.
+            return HttpResponse(json.dumps([]), content_type="application/json; charset=utf-8")
+        results = simple_archive_filter(q_args, public=True).prefetch_related("tags")[:MAX_ANON_UNPAGINATED_ARCHIVES]
     else:
         results = simple_archive_filter(q_args, public=False).prefetch_related("tags")
     response = json.dumps(
@@ -535,8 +552,22 @@ def handle_get_q(request: HttpRequest, data: QueryDict, user_is_authenticated: b
 # Get galleries associated with archive by crc32, used with matcher.
 
 
+_MATCH_SELECT_RELATED = ("gallery_container", "parent_gallery", "first_gallery", "magazine")
+_MATCH_EXTRA_DEFER = tuple(
+    f"{rel}__{col}"
+    for rel in _MATCH_SELECT_RELATED
+    for col in ("comment", "provider_metadata", "extra_provider_data")
+)
+
+
 def handle_get_match(request: HttpRequest, data: QueryDict, user_is_authenticated: bool):
-    galleries_matcher = get_galleries_from_request(data, user_is_authenticated)
+    galleries_matcher = get_galleries_from_request(
+        data,
+        user_is_authenticated,
+        select_related=_MATCH_SELECT_RELATED,
+        extra_defer=_MATCH_EXTRA_DEFER,
+        limit=None if user_is_authenticated else MAX_ANON_UNPAGINATED_GALLERIES,
+    )
     if not galleries_matcher:
         return HttpResponse(json.dumps([]), content_type="application/json; charset=utf-8")
     response = json.dumps(
@@ -585,7 +616,12 @@ def handle_get_match(request: HttpRequest, data: QueryDict, user_is_authenticate
 
 
 def handle_get_g(request: HttpRequest, data: QueryDict, user_is_authenticated: bool):
-    results_gallery = get_galleries_from_request(data, user_is_authenticated)
+    results_gallery = get_galleries_from_request(
+        data,
+        user_is_authenticated,
+        defer_comment=True,
+        limit=None if user_is_authenticated else MAX_ANON_UNPAGINATED_GALLERIES,
+    )
     if not results_gallery:
         return HttpResponse(json.dumps([]), content_type="application/json; charset=utf-8")
     response = json.dumps(
@@ -619,7 +655,12 @@ def handle_get_g(request: HttpRequest, data: QueryDict, user_is_authenticated: b
 
 
 def handle_get_gc(request: HttpRequest, data: QueryDict, user_is_authenticated: bool):
-    results_gallery = get_galleries_from_request(data, user_is_authenticated)
+    results_gallery = get_galleries_from_request(
+        data,
+        user_is_authenticated,
+        defer_comment=True,
+        limit=None if user_is_authenticated else MAX_ANON_UNPAGINATED_GALLERIES,
+    )
     if not results_gallery:
         return HttpResponse(json.dumps([]), content_type="application/json; charset=utf-8")
     response = json.dumps(
@@ -693,6 +734,8 @@ def handle_get_gs(request: HttpRequest, data: QueryDict, user_is_authenticated: 
     results_gallery = filter_galleries_no_request(args, include_deleted=include_deleted).prefetch_related(
         "tags", used_prefetch
     )
+    if not user_is_authenticated:
+        results_gallery = results_gallery[:MAX_ANON_UNPAGINATED_GALLERIES]
     if not results_gallery:
         return HttpResponse(json.dumps([]), content_type="application/json; charset=utf-8")
     response = json.dumps(

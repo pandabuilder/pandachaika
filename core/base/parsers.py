@@ -11,7 +11,8 @@ import logging
 import traceback
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager, nullcontext
 
 from django.db import close_old_connections
 from django.db.models import QuerySet, F
@@ -319,6 +320,44 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
         )
         return False, message
 
+    @contextmanager
+    def _prefetch_found_galleries(self, gids: Iterable[str]) -> Iterator[None]:
+        """Pre-load non-submitted FoundGallery wanted_gallery IDs for a batch of gids in one query."""
+        gid_list = list(dict.fromkeys(str(gid) for gid in gids if gid))
+        prev = getattr(self, "_prefetched_found_by_gid", None)
+        if not gid_list:
+            self._prefetched_found_by_gid: dict[str, set[int]] | None = {}
+            try:
+                yield
+            finally:
+                self._prefetched_found_by_gid = prev
+            return
+
+        found_map: dict[str, set[int]] = {gid: set() for gid in gid_list}
+        submitted_cache: dict[int, bool] = {}
+        qs = (
+            FoundGallery.objects.filter(
+                gallery__provider=self.name,
+                gallery__gid__in=gid_list,
+            )
+            .select_related("gallery")
+            .only("wanted_gallery_id", "gallery__id", "gallery__gid", "gallery__origin", "gallery__status")
+        )
+        for fg in qs:
+            g = fg.gallery
+            is_sub = submitted_cache.get(g.pk)
+            if is_sub is None:
+                is_sub = g.is_submitted()
+                submitted_cache[g.pk] = is_sub
+            if not is_sub:
+                found_map[g.gid].add(fg.wanted_gallery_id)
+
+        self._prefetched_found_by_gid = found_map
+        try:
+            yield
+        finally:
+            self._prefetched_found_by_gid = prev
+
     # Priorities are: title, tags then file count.
     @aggregate_wanted_time_taken
     def compare_gallery_with_wanted_filters(
@@ -329,21 +368,43 @@ class BaseParser[T_ProviderSettings: ProviderSettings]:
         gallery_wanted_lists: dict[str, list["WantedGallery"]],
     ) -> None:
 
-        filtered_wanted = WantedMatchingService.filter_wanted_for_gallery(
-            wanted_filters, GalleryMatchFields.from_gallery_data(gallery, provider=self.name)
+        filtered_wanted_list = list(
+            WantedMatchingService.filter_wanted_for_gallery(
+                wanted_filters, GalleryMatchFields.from_gallery_data(gallery, provider=self.name)
+            )
         )
+        if not filtered_wanted_list:
+            return
 
-        already_founds = FoundGallery.objects.filter(
-            wanted_gallery__in=filtered_wanted, gallery__gid=gallery.gid, gallery__provider=self.name
-        ).select_related("gallery", "wanted_gallery")
+        prefetched = getattr(self, "_prefetched_found_by_gid", None)
+        if prefetched is not None and gallery.gid in prefetched:
+            already_found_wanted_ids = prefetched[gallery.gid]
+        else:
+            already_found_wanted_ids = set()
+            submitted_cache: dict[int, bool] = {}
+            found_qs = (
+                FoundGallery.objects.filter(
+                    wanted_gallery_id__in=[w.pk for w in filtered_wanted_list],
+                    gallery__gid=gallery.gid,
+                    gallery__provider=self.name,
+                )
+                .select_related("gallery")
+                .only("wanted_gallery_id", "gallery__id", "gallery__origin", "gallery__status")
+            )
+            for fg in found_qs:
+                g = fg.gallery
+                is_sub = submitted_cache.get(g.pk)
+                if is_sub is None:
+                    is_sub = g.is_submitted()
+                    submitted_cache[g.pk] = is_sub
+                if not is_sub:
+                    already_found_wanted_ids.add(fg.wanted_gallery_id)
 
         gallery_tags = GalleryTags(gallery.tags)
 
-        for wanted_filter in filtered_wanted:
-            # Skip wanted_filter that's already found.
-            already_found = [x for x in already_founds if x.wanted_gallery.id == wanted_filter.id]
+        for wanted_filter in filtered_wanted_list:
             # Skip already found unless it's a submitted gallery.
-            if already_found and not already_found[0].gallery.is_submitted():
+            if wanted_filter.pk in already_found_wanted_ids:
                 continue
 
             if not WantedMatchingService.accepts(wanted_filter, gallery_tags, gallery):
@@ -1362,55 +1423,57 @@ class InternalParser(BaseParser):
         matched_wanted_count = 0
         processed_count = 0
 
-        for count, gallery_data in enumerate(total_galleries_filtered):
+        feed_gids = [g.gid for g in total_galleries_filtered if g.gid not in found_galleries]
+        with self._prefetch_found_galleries(feed_gids) if wanted_filters else nullcontext():
+            for count, gallery_data in enumerate(total_galleries_filtered):
 
-            if gallery_data.gid in found_galleries:
-                continue
-
-            banned_result, banned_reasons = self.general_utils.discard_by_gallery_data(
-                gallery_data.tags, gallery_data.uploader
-            )
-
-            if banned_result:
-                banned_count += 1
-                self.notify_gallery(None, gallery_data.link, "banned_data")
-                logger.info(
-                    "Gallery {} of {}: Skipping gallery link {}, discarded reasons: {}".format(
-                        count, len(total_galleries_filtered), gallery_data.title, banned_reasons
-                    )
-                )
-                continue
-
-            if wanted_filters:
-                self.compare_gallery_with_wanted_filters(
-                    gallery_data, gallery_data.link, wanted_filters, gallery_wanted_lists
-                )
-                if wanted_only and not gallery_wanted_lists[gallery_data.gid]:
-                    unmatched_wanted_count += 1
+                if gallery_data.gid in found_galleries:
                     continue
 
-            if len(gallery_wanted_lists.get(gallery_data.gid, [])) > 0:
-                matched_wanted_count += 1
-
-            processed_count += 1
-            logger.info(
-                "Gallery {} of {}:  Gallery {} will be processed.".format(
-                    count, len(total_galleries_filtered), gallery_data.title
+                banned_result, banned_reasons = self.general_utils.discard_by_gallery_data(
+                    gallery_data.tags, gallery_data.uploader
                 )
-            )
 
-            if gallery_data.thumbnail:
-                original_thumbnail_url = gallery_data.thumbnail_url
+                if banned_result:
+                    banned_count += 1
+                    self.notify_gallery(None, gallery_data.link, "banned_data")
+                    logger.info(
+                        "Gallery {} of {}: Skipping gallery link {}, discarded reasons: {}".format(
+                            count, len(total_galleries_filtered), gallery_data.title, banned_reasons
+                        )
+                    )
+                    continue
 
-                gallery_data.thumbnail_url = gallery_data.thumbnail
+                if wanted_filters:
+                    self.compare_gallery_with_wanted_filters(
+                        gallery_data, gallery_data.link, wanted_filters, gallery_wanted_lists
+                    )
+                    if wanted_only and not gallery_wanted_lists[gallery_data.gid]:
+                        unmatched_wanted_count += 1
+                        continue
 
-                gallery_instance = Gallery.objects.update_or_create_from_values(gallery_data)
+                if len(gallery_wanted_lists.get(gallery_data.gid, [])) > 0:
+                    matched_wanted_count += 1
 
-                gallery_instance.thumbnail_url = original_thumbnail_url or ""
+                processed_count += 1
+                logger.info(
+                    "Gallery {} of {}:  Gallery {} will be processed.".format(
+                        count, len(total_galleries_filtered), gallery_data.title
+                    )
+                )
 
-                gallery_instance.save()
-            else:
-                Gallery.objects.update_or_create_from_values(gallery_data)
+                if gallery_data.thumbnail:
+                    original_thumbnail_url = gallery_data.thumbnail_url
+
+                    gallery_data.thumbnail_url = gallery_data.thumbnail
+
+                    gallery_instance = Gallery.objects.update_or_create_from_values(gallery_data)
+
+                    gallery_instance.thumbnail_url = original_thumbnail_url or ""
+
+                    gallery_instance.save()
+                else:
+                    Gallery.objects.update_or_create_from_values(gallery_data)
 
         self.log_metadata_evaluation_summary(
             total_evaluated=len(total_galleries_filtered) - len(found_galleries),

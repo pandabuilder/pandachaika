@@ -46,6 +46,7 @@ from viewer.models import (
     GalleryGroupPossibleMatches,
     NotificationChannel,
     NotificationDelivery,
+    ServerLog,
 )
 from django.contrib import admin, messages
 from django.contrib.admin.helpers import ActionForm
@@ -1149,6 +1150,29 @@ class SavedFilterPresetAdmin(admin.ModelAdmin):
     readonly_fields = ("created_at", "updated_at")
 
 
+class ServerLogAdmin(admin.ModelAdmin):
+    list_display = ("create_datetime", "level", "source", "logger_name", "task_id", "scheduler_name", "short_msg")
+    list_filter = ("level", "source")
+    search_fields = ("msg", "logger_name", "batch_id", "scheduler_name", "request_id")
+    readonly_fields = (
+        "create_datetime",
+        "logger_name",
+        "level",
+        "source",
+        "task_id",
+        "batch_id",
+        "scheduler_name",
+        "request_id",
+        "pid",
+        "msg",
+        "trace",
+    )
+
+    @admin.display(description="Message")
+    def short_msg(self, obj: ServerLog) -> str:
+        return obj.msg[:120]
+
+
 admin.site.register(Archive, ArchiveAdmin)
 admin.site.register(ArchiveGroup, ArchiveGroupAdmin)
 admin.site.register(ArchiveGroupEntry, ArchiveGroupEntryAdmin)
@@ -1180,3 +1204,4 @@ admin.site.register(MonitoredLink, MonitoredLinkAdmin)
 admin.site.register(DownloadEvent, DownloadEventAdmin)
 admin.site.register(NotificationChannel, NotificationChannelAdmin)
 admin.site.register(NotificationDelivery, NotificationDeliveryAdmin)
+admin.site.register(ServerLog, ServerLogAdmin)

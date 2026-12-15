@@ -159,6 +159,17 @@ def explorer(request: HttpRequest) -> HttpResponse:
     )
 
 
+def constellation(request: HttpRequest) -> HttpResponse:
+    """The Constellation app (chaika-apps): a star map of artists, circles, parodies and characters, linked by the
+    works they share, from the tag counts of ``/api/v1/?es-facets=``. Same visibility rules as the Explorer."""
+    client = es_client if settings.ES_ENABLED else None
+    return render(
+        request,
+        "viewer/constellation.html",
+        {"es_enabled": client is not None, "es_indexes": _existing_search_indexes(client) if client else []},
+    )
+
+
 def _existing_search_indexes(client: Any) -> list[str]:
     """The Explorer's indexes (archive, gallery) that exist, so the app only offers those: an instance may only use
     one of them. If Elasticsearch can't tell, all of them, and the search reports the problem."""

@@ -19,8 +19,7 @@ class ProcessedLinksStopOnSeenUnitTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        from django_db_logger.models import StatusLog
-        cls.status_log_patcher = patch.object(StatusLog.objects, "create")
+        cls.status_log_patcher = patch("core.base.db_log_handler.BatchedDatabaseLogHandler.emit")
         cls.status_log_patcher.start()
 
     @classmethod

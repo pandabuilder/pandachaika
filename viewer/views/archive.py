@@ -174,10 +174,11 @@ def archive_details(request: HttpRequest, pk: int, mode: str = "view") -> HttpRe
 
     if request.user.is_authenticated:
 
-        images = archive.image_set.filter(extracted=True)
+        images = archive.image_set.filter(extracted=True).order_by("position", "pk")
 
-        if images:
-            paginator = Paginator(images, num_images)
+        # Let the Paginator COUNT the rows: a truthiness check would load every extracted image of the archive.
+        paginator = Paginator(images, num_images)
+        if paginator.count:
             try:
                 page = int(request.GET.get("page", "1"))
             except ValueError:
@@ -194,11 +195,10 @@ def archive_details(request: HttpRequest, pk: int, mode: str = "view") -> HttpRe
         d.update({"images": images_page})
 
     if request.user.is_authenticated:
-        current_user_archive_preferences, created = UserArchivePrefs.objects.get_or_create(
-            user__id=request.user.pk,
-            archive=archive,
-            defaults={"user_id": request.user.pk, "archive": archive, "favorite_group": 0},
-        )
+        # Read-only: the row is created when the user changes the favorite group (see head.auth), not on every view.
+        current_user_archive_preferences = UserArchivePrefs.objects.filter(
+            user_id=request.user.pk, archive=archive
+        ).first() or UserArchivePrefs(user_id=request.user.pk, archive=archive, favorite_group=0)
         manga_extractor = getattr(crawler_settings, "manga_extractor", None)
         me_enabled = bool(manga_extractor and manga_extractor.enable)
         me_profiles = {}

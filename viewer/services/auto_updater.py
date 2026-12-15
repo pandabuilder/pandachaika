@@ -279,10 +279,18 @@ def window_start(schedule: AutoUpdaterSchedule, now: datetime.datetime) -> datet
     return max(start, now - MAX_CATCH_UP)
 
 
+# Large Gallery columns that building a link doesn't need.
+GALLERY_LINK_DEFER = ("provider_metadata", "comment", "extra_provider_data")
+
+
 def _queue(provider: str, galleries, reason: str, user: Any = None) -> tuple[int, int | None]:
     from workers.client import enqueue_gallery_update
 
-    links = [gallery.get_link() for gallery in galleries.order_by("posted").iterator()]
+    # Only the link is needed: skip the large metadata columns.
+    links = [
+        gallery.get_link()
+        for gallery in galleries.order_by("posted").defer(*GALLERY_LINK_DEFER).iterator()
+    ]
     if not links:
         return 0, None
     task = enqueue_gallery_update(links, user=user, reason=reason)

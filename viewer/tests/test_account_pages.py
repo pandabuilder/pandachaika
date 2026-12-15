@@ -3,6 +3,7 @@ from django.test import Client, TestCase
 from django.urls import reverse
 
 from viewer.models import Profile
+from viewer.models.user import COVER_VIEW_DEFAULT_PER_PAGE, COVER_VIEW_MAX_PER_PAGE
 
 
 class ChangePasswordViewTests(TestCase):
@@ -79,3 +80,54 @@ class ProfileFormTests(TestCase):
 
         self.client.post(self.url, {"email": "me@example.com", "notify_new_private_archive": "on"})
         self.assertFalse(Profile.objects.get(user=self.user).notify_new_private_archive)
+
+
+class CoverViewPerPageTests(TestCase):
+    user: User
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        cls.user = User.objects.create_user(username="cover_user", password="password123")
+
+    def setUp(self):
+        self.client = Client()
+        self.search_url = reverse("viewer:archive-search") + "?view=cover"
+
+    def per_page(self) -> int:
+        response = self.client.get(self.search_url)
+        self.assertEqual(response.status_code, 200)
+        return response.context["results"].paginator.per_page
+
+    def test_anonymous_users_get_the_default(self):
+        self.assertEqual(self.per_page(), COVER_VIEW_DEFAULT_PER_PAGE)
+
+    def test_users_without_a_value_get_the_default(self):
+        self.client.force_login(self.user)
+        self.assertEqual(self.per_page(), COVER_VIEW_DEFAULT_PER_PAGE)
+
+    def test_users_get_their_own_value(self):
+        Profile.objects.filter(user=self.user).update(cover_view_per_page=84)
+        self.client.force_login(self.user)
+        self.assertEqual(self.per_page(), 84)
+
+    def test_other_views_keep_their_page_size(self):
+        Profile.objects.filter(user=self.user).update(cover_view_per_page=84)
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("viewer:archive-search") + "?view=extended")
+        self.assertEqual(response.context["results"].paginator.per_page, 24)
+
+    def test_profile_form_saves_and_clears_the_value(self):
+        self.client.force_login(self.user)
+        url = reverse("viewer:change-profile")
+        self.client.post(url, {"email": "", "cover_view_per_page": "84"})
+        self.assertEqual(Profile.objects.get(user=self.user).cover_view_per_page, 84)
+        self.client.post(url, {"email": "", "cover_view_per_page": ""})
+        self.assertIsNone(Profile.objects.get(user=self.user).cover_view_per_page)
+
+    def test_profile_form_rejects_values_over_the_maximum(self):
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("viewer:change-profile"), {"email": "", "cover_view_per_page": str(COVER_VIEW_MAX_PER_PAGE + 1)}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(Profile.objects.get(user=self.user).cover_view_per_page)

@@ -11,7 +11,8 @@
     .log-table tbody tr > td:first-child { border-left: 3px solid transparent; }
     .log-table tbody tr.lv-warning > td:first-child { border-left-color: #ffc107; }
     .log-table tbody tr.lv-error > td:first-child,
-    .log-table tbody tr.lv-fatal > td:first-child { border-left-color: #dc3545; }
+    .log-table tbody tr.lv-fatal > td:first-child,
+    .log-table tbody tr.lv-critical > td:first-child { border-left-color: #dc3545; }
     .log-table tbody tr.lv-debug > td { color: var(--pg-text-secondary); }
     .log-time { color: var(--pg-text-secondary); white-space: nowrap; }
     .log-logger { white-space: nowrap; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; }
@@ -46,6 +47,24 @@
     .log-table tbody tr:hover .btn-log-focus,
     .btn-log-focus:focus,
     .btn-log-focus.active { opacity: 1; }
+    .log-ctx-strip { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.25rem; }
+    .log-ctx-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.2rem;
+      padding: 0.06rem 0.38rem;
+      font-size: 0.68rem;
+      line-height: 1.35;
+      border-radius: 4px;
+      text-decoration: none;
+      background: rgba(54, 176, 249, 0.12);
+      border: 1px solid rgba(54, 176, 249, 0.32);
+      color: #90caf9;
+    }
+    .log-ctx-badge:hover { background: rgba(54, 176, 249, 0.24); color: #fff; }
+    .log-ctx-badge.ctx-worker { background: rgba(40, 167, 69, 0.14); border-color: rgba(40, 167, 69, 0.38); color: #7ae596; }
+    .log-ctx-badge.ctx-scheduler { background: rgba(255, 193, 7, 0.14); border-color: rgba(255, 193, 7, 0.38); color: #ffd966; }
+    .log-ctx-badge.ctx-cli { background: rgba(139, 164, 190, 0.14); border-color: rgba(139, 164, 190, 0.35); color: var(--pg-text-secondary); }
   </style>
 {% endblock %}
 
@@ -188,8 +207,40 @@
           <input type="datetime-local" step="1" class="form-control form-control-sm" id="date-to" name="date-to" value="{{ log_date_to }}">
         </div>
         <div class="col-sm-6 col-lg-4 d-flex flex-wrap gap-2 justify-content-lg-end">
+          <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#more-log-filters" aria-expanded="{% if has_context_filters %}true{% else %}false{% endif %}" aria-controls="more-log-filters">
+            <i class="fas fa-sliders-h me-1"></i>Context{% if has_context_filters %} <span class="badge bg-info text-dark ms-1">active</span>{% endif %}
+          </button>
           <button type="submit" class="btn btn-info btn-sm"><i class="fas fa-search me-1"></i>Apply</button>
           <a class="btn btn-outline-light btn-sm" href="{% url 'viewer:logs' %}"><i class="fas fa-times me-1"></i>Clear</a>
+        </div>
+      </div>
+      <div class="collapse{% if has_context_filters %} show{% endif %}" id="more-log-filters">
+        <div class="row g-2 align-items-end mt-2 pt-2 border-top" style="border-color: var(--pg-border-subtle) !important;">
+          <div class="col-6 col-sm-4 col-lg-2">
+            <label for="source" class="form-label dm-lbl">Source</label>
+            <select class="form-select form-select-sm" id="source" name="source">
+              <option{% if not log_source %} selected{% endif %} value="">All sources</option>
+              {% for key, label in source_choices %}
+                <option{% if log_source == key %} selected{% endif %} value="{{ key }}">{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-6 col-sm-4 col-lg-2">
+            <label for="task-id" class="form-label dm-lbl">Task ID</label>
+            <input type="text" inputmode="numeric" class="form-control form-control-sm" id="task-id" name="task-id" value="{{ log_task_id }}" placeholder="e.g. 482" autocomplete="off">
+          </div>
+          <div class="col-6 col-sm-4 col-lg-2">
+            <label for="batch-id" class="form-label dm-lbl">Batch ID</label>
+            <input type="text" class="form-control form-control-sm" id="batch-id" name="batch-id" value="{{ log_batch_id }}" placeholder="Crawl batch ID" autocomplete="off">
+          </div>
+          <div class="col-6 col-sm-6 col-lg-3">
+            <label for="scheduler" class="form-label dm-lbl">Scheduler</label>
+            <input type="text" class="form-control form-control-sm" id="scheduler" name="scheduler" value="{{ log_scheduler }}" placeholder="e.g. auto_updater" autocomplete="off">
+          </div>
+          <div class="col-12 col-sm-6 col-lg-3">
+            <label for="request-id" class="form-label dm-lbl">Request ID</label>
+            <input type="text" class="form-control form-control-sm" id="request-id" name="request-id" value="{{ log_request_id }}" placeholder="X-Request-ID" autocomplete="off">
+          </div>
         </div>
       </div>
       <div class="mt-3 d-none" data-dm-chips-wrapper>
@@ -255,11 +306,32 @@
             <tr class="log-line lv-{{ level }}{% if is_context_view %}{% if log_line.is_match %} log-matched-row{% else %} log-context-row{% endif %}{% endif %}{% if log_line.is_focus %} log-focused-row{% endif %}" id="log-{{ log_line.id }}">
               <td class="log-time">{{ log_line.create_datetime|date:"Y-m-d H:i:s.u" }}</td>
               <td>
-                <span class="badge log-level {% if level == 'error' or level == 'fatal' %}bg-danger{% elif level == 'warning' %}bg-warning text-dark{% elif level == 'info' %}bg-info text-dark{% else %}bg-secondary{% endif %}">{{ log_line.get_level_display|upper }}</span>
+                <span class="badge log-level {% if level == 'error' or level == 'fatal' or level == 'critical' %}bg-danger{% elif level == 'warning' %}bg-warning text-dark{% elif level == 'info' %}bg-info text-dark{% else %}bg-secondary{% endif %}">{{ log_line.get_level_display|upper }}</span>
                 {% if is_context_view and log_line.is_match %}<span class="badge bg-primary log-level mt-1" title="Matches the filters">MATCH</span>{% endif %}
                 {% if log_line.is_focus %}<span class="badge bg-info text-dark log-level mt-1" title="Focused log entry">FOCUS</span>{% endif %}
               </td>
-              <td class="log-logger" title="{{ log_line.logger_name }}"><a href="?{% url_filter 'logger-name' log_line.logger_name %}" title="Only {{ log_line.logger_name }}">{{ log_line.logger_name }}</a></td>
+              <td class="log-logger" title="{{ log_line.logger_name }}">
+                <a href="?{% url_filter 'logger-name' log_line.logger_name %}" title="Only {{ log_line.logger_name }}">{{ log_line.logger_name }}</a>
+                {% if log_line.source or log_line.task_id or log_line.batch_id or log_line.scheduler_name or log_line.request_id %}
+                  <div class="log-ctx-strip">
+                    {% if log_line.source %}
+                      <a href="?{% url_filter 'source' log_line.source %}" class="log-ctx-badge ctx-{{ log_line.source }}" title="Filter by source: {{ log_line.source }}{% if log_line.pid %} (PID {{ log_line.pid }}){% endif %}">{{ log_line.source }}</a>
+                    {% endif %}
+                    {% if log_line.task_id %}
+                      <a href="?{% url_filter 'task-id' log_line.task_id %}" class="log-ctx-badge ctx-worker" title="Filter by Task #{{ log_line.task_id }}">#{{ log_line.task_id }}</a>
+                    {% endif %}
+                    {% if log_line.batch_id %}
+                      <a href="?{% url_filter 'batch-id' log_line.batch_id %}" class="log-ctx-badge ctx-worker" title="Filter by Batch {{ log_line.batch_id }}">batch:{{ log_line.batch_id|truncatechars:12 }}</a>
+                    {% endif %}
+                    {% if log_line.scheduler_name %}
+                      <a href="?{% url_filter 'scheduler' log_line.scheduler_name %}" class="log-ctx-badge ctx-scheduler" title="Filter by Scheduler {{ log_line.scheduler_name }}">{{ log_line.scheduler_name }}</a>
+                    {% endif %}
+                    {% if log_line.request_id %}
+                      <a href="?{% url_filter 'request-id' log_line.request_id %}" class="log-ctx-badge" title="Filter by Request {{ log_line.request_id }}">req:{{ log_line.request_id }}</a>
+                    {% endif %}
+                  </div>
+                {% endif %}
+              </td>
               <td>
                 <div class="log-msg">{{ log_line.msg }}</div>
                 {% if log_line.trace %}
@@ -395,24 +467,50 @@
 
       function levelBadge(level) {
         const l = level.toLowerCase();
-        const cls = (l === 'error' || l === 'fatal') ? 'bg-danger' : l === 'warning' ? 'bg-warning text-dark' : l === 'info' ? 'bg-info text-dark' : 'bg-secondary';
+        const cls = (l === 'error' || l === 'fatal' || l === 'critical') ? 'bg-danger' : l === 'warning' ? 'bg-warning text-dark' : l === 'info' ? 'bg-info text-dark' : 'bg-secondary';
         return '<span class="badge log-level ' + cls + '">' + esc(level.toUpperCase()) + '</span>';
       }
 
       const logsBaseUrl = '{% url "viewer:logs" %}';
 
+      function filterHref(key, val) {
+        const params = new URLSearchParams(window.location.search);
+        params.set(key, String(val));
+        params.delete('page');
+        return '?' + params.toString();
+      }
+
+      function renderContextBadges(log) {
+        const badges = [];
+        if (log.source) {
+          const pidNote = log.pid ? ' (PID ' + log.pid + ')' : '';
+          badges.push('<a href="' + esc(filterHref('source', log.source)) + '" class="log-ctx-badge ctx-' + esc(log.source) + '" title="Filter by source: ' + esc(log.source + pidNote) + '">' + esc(log.source) + '</a>');
+        }
+        if (log.task_id) {
+          badges.push('<a href="' + esc(filterHref('task-id', log.task_id)) + '" class="log-ctx-badge ctx-worker" title="Filter by Task #' + esc(log.task_id) + '">#' + esc(log.task_id) + '</a>');
+        }
+        if (log.batch_id) {
+          const shortBatch = String(log.batch_id).length > 12 ? String(log.batch_id).slice(0, 11) + '…' : String(log.batch_id);
+          badges.push('<a href="' + esc(filterHref('batch-id', log.batch_id)) + '" class="log-ctx-badge ctx-worker" title="Filter by Batch ' + esc(log.batch_id) + '">batch:' + esc(shortBatch) + '</a>');
+        }
+        if (log.scheduler_name) {
+          badges.push('<a href="' + esc(filterHref('scheduler', log.scheduler_name)) + '" class="log-ctx-badge ctx-scheduler" title="Filter by Scheduler ' + esc(log.scheduler_name) + '">' + esc(log.scheduler_name) + '</a>');
+        }
+        if (log.request_id) {
+          badges.push('<a href="' + esc(filterHref('request-id', log.request_id)) + '" class="log-ctx-badge" title="Filter by Request ' + esc(log.request_id) + '">req:' + esc(log.request_id) + '</a>');
+        }
+        return badges.length ? '<div class="log-ctx-strip">' + badges.join('') + '</div>' : '';
+      }
+
       function renderRow(log) {
         const row = document.createElement('tr');
         row.id = 'log-' + log.id;
         row.className = 'log-line dm-new lv-' + String(log.level).toLowerCase();
-        const params = new URLSearchParams(window.location.search);
-        params.set('logger-name', log.logger_name);
-        params.delete('page');
         const focusUrl = logsBaseUrl + '?focus=' + encodeURIComponent(log.id) + '#log-' + encodeURIComponent(log.id);
         row.innerHTML =
           '<td class="log-time">' + esc(log.create_datetime) + '</td>' +
           '<td>' + levelBadge(log.level) + '</td>' +
-          '<td class="log-logger" title="' + esc(log.logger_name) + '"><a href="?' + esc(params.toString()) + '">' + esc(log.logger_name) + '</a></td>' +
+          '<td class="log-logger" title="' + esc(log.logger_name) + '"><a href="' + esc(filterHref('logger-name', log.logger_name)) + '">' + esc(log.logger_name) + '</a>' + renderContextBadges(log) + '</td>' +
           '<td><div class="log-msg">' + esc(log.msg) + '</div>' +
           (log.trace ? '<button type="button" class="btn btn-outline-danger btn-trace mt-1" data-bs-toggle="collapse" data-bs-target="#trace-' + log.id + '"><i class="fas fa-bug me-1"></i>Trace</button>' +
                        '<pre class="collapse log-trace" id="trace-' + log.id + '">' + esc(log.trace) + '</pre>' : '') +

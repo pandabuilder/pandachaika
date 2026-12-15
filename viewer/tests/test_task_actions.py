@@ -419,12 +419,14 @@ class TaskBatchStatusAndArchiveManagerTests(TestCase):
         )
         self.assertEqual(resp.status_code, 200)
         data = json.loads(resp.content)
-        self.assertEqual(len(data["task_ids"]), 2)
+        # One task for all the selected archives.
+        self.assertEqual(len(data["task_ids"]), 1)
         self.assertEqual(data["batch_status_url"], reverse("viewer:task-batch-status"))
+        self.assertEqual(data["status_url"], f"{reverse('viewer:api-v1')}?tasks={data['task_ids'][0]}")
+        self.assertEqual(self.client.get(data["status_url"]).json()["total"], 1)
         self.assertEqual(
-            data["status_url"], f"{reverse('viewer:api-v1')}?tasks={data['task_ids'][0]},{data['task_ids'][1]}"
+            sorted(TaskQueue.objects.get(pk=data["task_ids"][0]).args), sorted([self.archive1.pk, self.archive2.pk])
         )
-        self.assertEqual(self.client.get(data["status_url"]).json()["total"], 2)
 
         # 2. update_metadata
         resp = self.client.post(

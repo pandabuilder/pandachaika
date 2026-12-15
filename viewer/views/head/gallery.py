@@ -41,6 +41,7 @@ from viewer.views.head.common import (
     crawler_settings,
     gallery_filter_keys,
     gallery_list_filters_keys,
+    gallery_order_fields,
     parse_bool_flag,
 )
 from workers import client
@@ -476,7 +477,8 @@ def gallery_list(request: HttpRequest, mode: str = "none", tag: str | None = Non
         parameters["view"] = "list"
     if "asc_desc" not in parameters or parameters["asc_desc"] == "":
         parameters["asc_desc"] = "desc"
-    if "sort" not in parameters or parameters["sort"] == "":
+    if parameters.get("sort") not in gallery_order_fields:
+        # Unknown values would raise a FieldError, and would be saved in the session below.
         parameters["sort"] = "posted"
 
     parameters["main_filters"] = True
@@ -603,12 +605,12 @@ def filter_galleries(
 
     # sort and filter results by parameters
     order = "posted"
-    if session_filters["sort"]:
+    if session_filters["sort"] in gallery_order_fields:
         order = session_filters["sort"]
     if session_filters["asc_desc"] == "desc":
-        results = Gallery.objects.all().order_by(F(order).desc(nulls_last=True))
+        results = Gallery.objects.all().order_by(F(order).desc(nulls_last=True), "-pk")
     else:
-        results = Gallery.objects.all().order_by(F(order).asc(nulls_last=True))
+        results = Gallery.objects.all().order_by(F(order).asc(nulls_last=True), "pk")
 
     if not request.user.is_authenticated:
         results = results.filter(public=True)
@@ -719,7 +721,7 @@ def quick_gallery_search(request: HttpRequest) -> QuerySet[Gallery]:
     # sort and filter results by parameters
     order = "posted"
 
-    results: QuerySet[Gallery] = Gallery.objects.order_by(F(order).desc(nulls_last=True))
+    results: QuerySet[Gallery] = Gallery.objects.order_by(F(order).desc(nulls_last=True), "-pk")
 
     if not request.user.is_authenticated:
         results = results.filter(public=True)
@@ -759,12 +761,12 @@ def filter_galleries_simple(params: dict[str, Any]) -> GalleryQuerySet:
     """
     # sort and filter results by parameters
     order = "posted"
-    if "sort" in params and params["sort"]:
+    if params.get("sort") in gallery_order_fields:
         order = params["sort"]
     if "asc_desc" in params and params["asc_desc"] == "desc":
-        results = Gallery.objects.all().order_by(F(order).desc(nulls_last=True))
+        results = Gallery.objects.all().order_by(F(order).desc(nulls_last=True), "-pk")
     else:
-        results = Gallery.objects.all().order_by(F(order).asc(nulls_last=True))
+        results = Gallery.objects.all().order_by(F(order).asc(nulls_last=True), "pk")
 
     if params["title"]:
         q_formatted = "%" + params["title"].replace(" ", "%") + "%"

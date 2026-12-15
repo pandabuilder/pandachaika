@@ -17,7 +17,9 @@ from django.db.models import F
 from django.db.models.functions import Greatest
 
 from core.base.cancellation import TaskCancelledError, clear_task_hooks, set_task_hooks
+from core.base.db_log_handler import flush_all_db_log_handlers
 from core.base.errors import ProviderBannedError, TaskFailedError
+from core.base.log_context import log_context
 from core.base.setup import Settings
 from core.base.utilities import get_part_filepath
 from core.web.crawler import WebCrawler
@@ -456,6 +458,12 @@ class WorkerRunner:
             for state in pending_commands:
                 cmd = state.command_requested
                 name = state.name
+                # Claim the command first: this runs from both the main loop and the heartbeat thread, and only one
+                # of them may execute it (two "force_run"s would start the scheduler twice).
+                if not SchedulerState.objects.filter(
+                    name=name, command_requested=cmd, command_arg=state.command_arg
+                ).update(command_requested="", command_arg=""):
+                    continue
                 scheduler = schedulers_by_name.get(name)
 
                 # Special handling for MonitoredLink dynamic schedulers
@@ -522,11 +530,12 @@ class WorkerRunner:
                         logger.info("Executing requested 'force_run' for scheduler '%s'", name)
                         scheduler.force_run(force_local=True)
 
+                # The command was cleared when it was claimed: a newer one requested meanwhile must not be erased.
                 state.command_requested = ""
                 state.command_arg = ""
                 state.is_running = scheduler.is_running_locally() if scheduler else False
                 state.last_heartbeat = django_tz.now()
-                state.save(update_fields=["command_requested", "command_arg", "is_running", "last_heartbeat"])
+                state.save(update_fields=["is_running", "last_heartbeat"])
 
         except Exception as e:
             logger.warning("Error processing scheduler commands: %s", e)
@@ -758,6 +767,12 @@ class WorkerRunner:
                     pass
 
     def execute_job(self, job: TaskQueue) -> None:
+        crawl_batch = job.options.get("crawl_batch") if isinstance(job.options, dict) else None
+        batch_id = str(crawl_batch["id"]) if isinstance(crawl_batch, dict) and crawl_batch.get("id") else ""
+        with log_context(source="worker", task_id=job.pk, batch_id=batch_id):
+            self._execute_job_inner(job)
+
+    def _execute_job_inner(self, job: TaskQueue) -> None:
         crawl_batch = job.options.get("crawl_batch") if isinstance(job.options, dict) else None
         batch_id = str(crawl_batch["id"]) if isinstance(crawl_batch, dict) and crawl_batch.get("id") else None
         batch_created_at = (
@@ -1561,6 +1576,7 @@ class WorkerRunner:
 
             self.register_stop()
             logger.info("Worker loop ended.")
+            flush_all_db_log_handlers(timeout=5.0)
             try:
                 if not db.connection.in_atomic_block:
                     for conn in db.connections.all(initialized_only=False):

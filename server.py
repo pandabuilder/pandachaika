@@ -179,6 +179,7 @@ def run_gunicorn(crawler_settings: Settings, args: argparse.Namespace) -> None:
     workers = args.workers or crawler_settings.webserver.workers
     threads = args.threads or crawler_settings.webserver.threads
     timeout = getattr(args, "timeout", None) or crawler_settings.webserver.timeout
+    keepalive = getattr(crawler_settings.webserver, "keepalive", 65)
     auto_reload = bool(getattr(args, "reload", False) or crawler_settings.webserver.auto_reload)
 
     def when_ready(server: typing.Any) -> None:
@@ -192,6 +193,9 @@ def run_gunicorn(crawler_settings: Settings, args: argparse.Namespace) -> None:
         _close_pools_and_connections()
 
     def worker_exit(server: typing.Any, worker: typing.Any) -> None:
+        from core.base.db_log_handler import flush_all_db_log_handlers
+
+        flush_all_db_log_handlers(timeout=5.0)
         _close_pools_and_connections()
 
     log_base_dir = os.path.dirname(crawler_settings.log_location) if crawler_settings.log_location else ""
@@ -224,6 +228,7 @@ def run_gunicorn(crawler_settings: Settings, args: argparse.Namespace) -> None:
         "workers": workers,
         "threads": threads,
         "timeout": timeout,
+        "keepalive": keepalive,
         "proc_name": "pandachaika",
         "loglevel": log_level,
         "accesslog": access_log,
@@ -314,6 +319,9 @@ def run_waitress(crawler_settings: Settings, args: argparse.Namespace) -> None:
     try:
         waitress.serve(app, **serve_kwargs)
     finally:
+        from core.base.db_log_handler import flush_all_db_log_handlers
+
+        flush_all_db_log_handlers(timeout=5.0)
         _close_pools_and_connections()
         if pidfile_written and args.pidfile and os.path.exists(args.pidfile):
             try:

@@ -495,6 +495,7 @@ urlpatterns += [
         name="es-gallery-index-view",
     ),
     path("explorer/", elasticsearch.explorer, name="explorer"),
+    path("constellation/", elasticsearch.constellation, name="constellation"),
     path("es-archive-json/", ESArchiveJSONView.as_view(), name="es-archive-json"),
     path("es-gallery-json/", ESGalleryJSONView.as_view(), name="es-gallery-json"),
 ]

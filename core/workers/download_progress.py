@@ -1,6 +1,7 @@
 import logging
 import os
 import threading
+import typing
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -80,6 +81,8 @@ class DownloadProgressChecker(BaseScheduler):
     def check_torrent_progress(
         self, download_event: DownloadEvent, download_progress: float | None = None
     ) -> None:
+        # Saved at the end only when something changed: this runs for every in-progress download on every tick.
+        before = self._event_state(download_event)
         if download_progress is not None:
             download_event.progress = download_progress
 
@@ -91,10 +94,8 @@ class DownloadProgressChecker(BaseScheduler):
             archive_entry = None
 
         if archive_entry:
-            try:
-                archive_entry.refresh_from_db(fields=["crc32"])
-            except Exception:
-                pass
+            # The archive was loaded with the event at the start of the check. Its crc32 is only read again before
+            # the lifespan handling deletes its files, below.
             archive_completed = bool(archive_entry.crc32)
 
         if archive_entry is None:
@@ -134,6 +135,17 @@ class DownloadProgressChecker(BaseScheduler):
                 time_passed_seconds = max(0.0, time_passed.total_seconds())
             else:
                 time_passed_seconds = 0.0
+
+            if time_passed_seconds > max_torrent_lifespan_seconds and archive_entry is not None:
+                # It may have been completed since it was loaded: never delete a finished archive.
+                try:
+                    archive_entry.refresh_from_db(fields=["crc32"])
+                except Exception:
+                    pass
+                if archive_entry.crc32:
+                    download_event.finish_download()
+                    download_event.save()
+                    return
 
             if time_passed_seconds > max_torrent_lifespan_seconds:
                 logger.info(f"Torrent {download_event.name} has exceeded its lifespan.")
@@ -234,7 +246,19 @@ class DownloadProgressChecker(BaseScheduler):
                         logger.info(f"Requeued {download_event.name} because of a dead torrent.")
                     except Exception as e:
                         logger.error(f"Failed to requeue {download_event.name}: {e}")
-        download_event.save()
+        if self._event_state(download_event) != before:
+            download_event.save()
+
+    @staticmethod
+    def _event_state(download_event: DownloadEvent) -> tuple[typing.Any, ...]:
+        """The fields ``check_torrent_progress`` can change, to skip saving events that didn't change."""
+        return (
+            download_event.progress,
+            download_event.status,
+            download_event.completed_date,
+            download_event.error_message,
+            download_event.archive_id,
+        )
 
     def job(self) -> None:
         try:

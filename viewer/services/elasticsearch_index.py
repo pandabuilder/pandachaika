@@ -148,8 +148,12 @@ class ElasticsearchIndexService:
 
     @classmethod
     def build_index_settings(cls) -> DataDict:
+        index_cfg: DataDict = {"max_result_window": settings.MAX_RESULT_WINDOW}
+        replicas = getattr(settings, "ES_NUMBER_OF_REPLICAS", None)
+        if replicas is not None:
+            index_cfg["number_of_replicas"] = replicas
         return {
-            "index": {"max_result_window": settings.MAX_RESULT_WINDOW},
+            "index": index_cfg,
             "analysis": {
                 "filter": {"edge_ngram_filter": {"type": "edge_ngram", "min_gram": 2, "max_gram": 20}},
                 "analyzer": {

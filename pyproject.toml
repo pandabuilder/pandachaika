@@ -64,16 +64,14 @@ extend-exclude = '''
 
 [project]
 name = "pandagallery"
-version = "2.2.0"
+version = "2.3.0"
 requires-python = ">=3.13"
 dependencies = [
     "beautifulsoup4==4.15.0",
-    "deckar01-ratelimit==3.0.2",
     "django==6.1.4",
     "django-autocomplete-light==5.0.0",
     "django-compressor==4.7.0",
     "django-cors-headers==4.9.0",
-    "django-db-logger==0.1.13",
     "django-vite==3.2.0",
     "elasticsearch==8.19.3",
     "feedparser==6.0.14",

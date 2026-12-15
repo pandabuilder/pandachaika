@@ -2410,7 +2410,7 @@
                 "type": "string"
               }
             },
-            "description": "Hash algorithm (repeat the parameter): sha1 or phash. Defaults to both.",
+            "description": "Hash algorithm (repeat the parameter): sha1 or phash; others are ignored. Defaults to both.",
             "style": "form",
             "explode": true
           }

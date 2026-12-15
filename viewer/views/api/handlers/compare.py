@@ -16,7 +16,7 @@ from viewer.services import CompareObjectsService
 from viewer.utils.functions import archive_search_result_to_json
 from viewer.views.api.errors import ApiError, json_response
 
-# Comparing is quadratic in the number of images, and live hashing reads every archive file.
+# Comparing is quadratic in the number of images.
 MAX_COMPARED_ARCHIVES = 20
 
 
@@ -56,7 +56,8 @@ def handle_get_compare_archives(request: HttpRequest, data: QueryDict, user_is_a
             f"Too many archives: {len(archive_ids)} (at most {MAX_COMPARED_ARCHIVES} per request)."
         )
 
-    algorithms = CompareObjectsService.usable_algorithms(data.getlist("algos"))
+    # Without ``algos``, both stored hashes (``getlist`` gives [] when the parameter is missing, not None).
+    algorithms = CompareObjectsService.usable_algorithms(data.getlist("algos") or None)
 
     archives_qs = Archive.objects.filter(pk__in=archive_ids).select_related("gallery").prefetch_related("tags")
     if not user_is_authenticated:

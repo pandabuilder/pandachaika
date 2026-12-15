@@ -110,6 +110,7 @@ from viewer.models.filter_preset import SavedFilterPreset
 from viewer.models.release_series import ReleaseSeries, ReleaseSeriesDismissal
 from viewer.models.auto_wanted import AutoWantedSource
 from viewer.models.auto_updater import AutoUpdaterSchedule
+from viewer.models.logs import ServerLog
 
 __all__ = [
     "ArchiveAnalysisResult",
@@ -122,6 +123,7 @@ __all__ = [
     "ReleaseSeries",
     "ReleaseSeriesDismissal",
     "SavedFilterPreset",
+    "ServerLog",
     # Common
     "EMPTY_TITLE",
     "IMAGE_PHASH_BLACK",

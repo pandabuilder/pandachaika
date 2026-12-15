@@ -290,11 +290,30 @@ class GeneralSettings(BaseConfigModel):
     )
     sql_log_level: str = Field(
         default="INFO",
-        description="Minimum logging level written to the database StatusLog table via django_db_logger ('DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL').",
+        description="Minimum logging level written to the database ServerLog table ('DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL').",
     )
     disable_sql_log: bool = Field(
         default=False,
-        description="Disable writing application logs to the database StatusLog table (django_db_logger).",
+        description="Disable writing application logs to the database ServerLog table.",
+    )
+    sql_log_batch_size: int = Field(
+        default=50,
+        ge=1,
+        description="Number of buffered log records that triggers an immediate batched database insert.",
+    )
+    sql_log_flush_interval_ms: int = Field(
+        default=250,
+        ge=10,
+        description="Maximum interval in milliseconds before flushing buffered log records to the database.",
+    )
+    sql_log_max_queue_size: int = Field(
+        default=5000,
+        ge=10,
+        description="Maximum number of log records buffered in memory before dropping excess entries.",
+    )
+    sql_log_synchronous_commit: bool = Field(
+        default=False,
+        description="When false (default), log batch inserts use PostgreSQL SET LOCAL synchronous_commit = off to reduce WAL fsync overhead.",
     )
     max_torrent_lifespan: int = Field(
         default=0,
@@ -1011,6 +1030,11 @@ class ElasticSearchSettings(BaseConfigModel):
         default=20,
         description="Elasticsearch request timeout in seconds.",
     )
+    number_of_replicas: int | None = Field(
+        default=None,
+        ge=0,
+        description="Optional index.number_of_replicas set when creating/recreating indices (use 0 on single-node clusters to keep cluster status green).",
+    )
 
 
 class WebServerSettings(BaseConfigModel):
@@ -1071,6 +1095,11 @@ class WebServerSettings(BaseConfigModel):
     timeout: int = Field(
         default=60,
         description="Worker/channel timeout in seconds before restarting unresponsive workers or closing idle channels.",
+    )
+    keepalive: int = Field(
+        default=65,
+        ge=0,
+        description="HTTP keep-alive timeout in seconds (Gunicorn only). Default 65 matches Nginx keepalive_timeout to avoid upstream Broken pipe / Connection reset errors.",
     )
 
     def update_from_dict(self, data: dict[str, Any]) -> None:
@@ -2608,14 +2637,30 @@ general:
   # Default: INFO
   force_log_level: INFO
 
-  # Minimum logging level written to the database StatusLog table via django_db_logger.
-  # Raise to WARNING on high-volume crawler instances to avoid per-INFO-line database WAL writes while retaining INFO in the file log.
+  # Minimum logging level written to the database ServerLog table.
+  # Raise to WARNING on high-volume crawler instances if you want fewer database log rows while retaining INFO in the file log.
   # Default: INFO
   sql_log_level: INFO
 
-  # Disable writing application logs to the database StatusLog table (django_db_logger).
+  # Disable writing application logs to the database ServerLog table.
   # Default: false
   disable_sql_log: false
+
+  # Number of buffered log records that triggers an immediate batched database insert.
+  # Default: 50
+  sql_log_batch_size: 50
+
+  # Maximum interval in milliseconds before flushing buffered log records to the database.
+  # Default: 250
+  sql_log_flush_interval_ms: 250
+
+  # Maximum number of log records buffered in memory before dropping excess entries.
+  # Default: 5000
+  sql_log_max_queue_size: 5000
+
+  # When false (default), log batch inserts use PostgreSQL SET LOCAL synchronous_commit = off to reduce WAL fsync overhead.
+  # Default: false
+  sql_log_synchronous_commit: false
 
   # Maximum age before auto-removing completed torrents from the torrent client (0 keeps indefinitely).
   # Default: 0
@@ -3068,6 +3113,11 @@ elasticsearch:
   # Default: 20
   timeout: 20
 
+  # Optional index.number_of_replicas applied when creating/recreating indices.
+  # Leave null for Elasticsearch's default (1); set 0 on single-node clusters so recreated indices stay green.
+  # Default: null
+  number_of_replicas: null
+
 # ------------------------------------------------------------------------------
 # External Downloader (gallery-dl)
 # External downloader integration for expanded site support.
@@ -3382,6 +3432,11 @@ webserver:
   # Worker/channel timeout in seconds before restarting unresponsive workers or closing idle channels.
   # Default: 60
   timeout: 60
+
+  # HTTP keep-alive timeout in seconds (Gunicorn only). Matches Nginx default keepalive_timeout (65s)
+  # to avoid upstream Broken pipe / Connection reset by peer errors when Nginx upstream keepalive is enabled.
+  # Default: 65
+  keepalive: 65
 
 # ------------------------------------------------------------------------------
 # URL Routing, Reverse Proxy & Security Headers

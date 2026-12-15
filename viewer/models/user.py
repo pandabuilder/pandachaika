@@ -65,6 +65,12 @@ class ArchiveBookmark(models.Model):
 
 
 
+# Archives per page in the /search/ cover view: anonymous users and users without a value of their own get the default.
+# 48 fills whole rows at 2, 3, 4, 6, 8 and 12 columns.
+COVER_VIEW_DEFAULT_PER_PAGE = 48
+COVER_VIEW_MAX_PER_PAGE = 200
+
+
 class Profile(models.Model):
 
     class Meta:
@@ -78,6 +84,15 @@ class Profile(models.Model):
     notify_new_private_archive = models.BooleanField(default=False, blank=True)
     # Record what the user reads in the image viewer (only while reading_history.enable is set).
     track_reading_history = models.BooleanField(default=False, blank=True)
+    # Archives per page in the /search/ cover view, empty for COVER_VIEW_DEFAULT_PER_PAGE.
+    cover_view_per_page = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(COVER_VIEW_MAX_PER_PAGE)],
+    )
+
+    def get_cover_view_per_page(self) -> int:
+        return self.cover_view_per_page or COVER_VIEW_DEFAULT_PER_PAGE
 
 
 def in_10_years() -> datetime:

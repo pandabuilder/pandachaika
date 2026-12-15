@@ -8,6 +8,7 @@ import sys
 from typing import Any
 import typing
 
+from core.base.log_context import set_default_log_source
 from core.base.secret_key import resolve_secret_key
 from core.base.setup import Settings
 from core.base.utilities import module_exists
@@ -132,8 +133,19 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "django.contrib.postgres",
     "django_vite",
-    "django_db_logger",
 ]
+
+if (
+    getattr(crawler_settings, "is_worker_process", False)
+    or os.environ.get("MODE") == "worker"
+    or os.environ.get("CONTAINER_ROLE") == "worker"
+    or (len(sys.argv) > 1 and sys.argv[1] in ("run_workers", "worker"))
+):
+    set_default_log_source("worker")
+elif os.path.basename(sys.argv[0] or "") == "manage.py" and (len(sys.argv) <= 1 or sys.argv[1] != "runserver"):
+    set_default_log_source("cli")
+else:
+    set_default_log_source("web")
 
 if not crawler_settings.disable_sql_log:
     raw_sql_log_level = str(getattr(crawler_settings, "sql_log_level", "INFO") or "INFO").upper()
@@ -144,7 +156,11 @@ if not crawler_settings.disable_sql_log:
     )
     LOGGING["handlers"]["db_log"] = {
         "level": sql_log_level,
-        "class": "django_db_logger.db_log_handler.DatabaseLogHandler",
+        "class": "core.base.db_log_handler.BatchedDatabaseLogHandler",
+        "batch_size": int(getattr(crawler_settings, "sql_log_batch_size", 50)),
+        "flush_interval_ms": int(getattr(crawler_settings, "sql_log_flush_interval_ms", 250)),
+        "max_queue_size": int(getattr(crawler_settings, "sql_log_max_queue_size", 5000)),
+        "synchronous_commit": bool(getattr(crawler_settings, "sql_log_synchronous_commit", False)),
     }
     LOGGING["loggers"]["viewer"]["handlers"].append("db_log")
     LOGGING["loggers"]["workers"]["handlers"].append("db_log")
@@ -192,6 +208,8 @@ if DEBUG and not TESTING and module_exists("debug_toolbar"):
 
 
 MIDDLEWARE = [
+    "viewer.middleware.LogContextMiddleware",
+    "viewer.middleware.HeadNoBodyMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -230,6 +248,10 @@ DJANGO_VITE = {
     "explorer": {
         "manifest_path": os.path.join(BASE_DIR, "viewer/assets/explorer/.vite/manifest.json"),
         "static_url_prefix": "explorer",
+    },
+    "constellation": {
+        "manifest_path": os.path.join(BASE_DIR, "viewer/assets/constellation/.vite/manifest.json"),
+        "static_url_prefix": "constellation",
     },
     "admin_widgets": {
         "manifest_path": os.path.join(BASE_DIR, "viewer/assets/admin-widgets/.vite/manifest.json"),
@@ -521,6 +543,7 @@ else:
     ES_CONTENT_ENABLED = False
 
 MAX_RESULT_WINDOW: int = crawler_settings.elasticsearch.max_result_window
+ES_NUMBER_OF_REPLICAS: int | None = crawler_settings.elasticsearch.number_of_replicas
 ES_AUTOREFRESH: bool = crawler_settings.elasticsearch.auto_refresh
 ES_AUTOREFRESH_GALLERY: bool = crawler_settings.elasticsearch.auto_refresh_gallery
 ES_INDEX_NAME: str = crawler_settings.elasticsearch.index_name

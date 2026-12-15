@@ -22,6 +22,7 @@ from viewer.forms import (
     UserTokenCreateForm,
 )
 from viewer.models import Archive, EventLog, Profile, UserArchivePrefs, UserLongLivedToken
+from viewer.models.user import COVER_VIEW_DEFAULT_PER_PAGE, COVER_VIEW_MAX_PER_PAGE
 from viewer.services import reading_history
 from viewer.utils.general import get_safe_referer, safe_redirect_back
 from viewer.utils.task_actions import htmx_redirect, is_htmx
@@ -147,6 +148,8 @@ def change_profile(request: AuthenticatedHttpRequest) -> HttpResponse:
     own_events = EventLog.objects.filter(user=request.user)
     context = {
         "profile_form": profile_form,
+        "cover_view_default_per_page": COVER_VIEW_DEFAULT_PER_PAGE,
+        "cover_view_max_per_page": COVER_VIEW_MAX_PER_PAGE,
         "user_form": user_form,
         "token_form": UserTokenCreateForm(user=request.user),
         "token_scopes": [

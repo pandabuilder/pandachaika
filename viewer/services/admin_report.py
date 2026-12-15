@@ -351,9 +351,9 @@ def normalize_log_message(message: str) -> str:
 
 
 def _logs_section(options: ReportOptions, crawler_settings: Any) -> dict[str, Any]:
-    from django_db_logger.models import StatusLog
+    from viewer.models import ServerLog
 
-    logs = StatusLog.objects.filter(_in_window("create_datetime", options), level__gte=options.min_log_level)
+    logs = ServerLog.objects.filter(_in_window("create_datetime", options), level__gte=options.min_log_level)
 
     by_level = {
         logging.getLevelName(int(row["key"])): row["count"]
@@ -389,7 +389,7 @@ def _logs_section(options: ReportOptions, crawler_settings: Any) -> dict[str, An
 
     top_groups = sorted(groups.values(), key=lambda g: (-g["level_number"], -g["count"], g["message"]))
 
-    oldest_log = StatusLog.objects.order_by("create_datetime").values_list("create_datetime", flat=True).first()
+    oldest_log = ServerLog.objects.order_by("create_datetime").values_list("create_datetime", flat=True).first()
 
     return {
         "enabled": not bool(getattr(crawler_settings, "disable_sql_log", False)),

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import json
 import logging
 from typing import Any
 from collections.abc import Iterable
@@ -12,6 +13,42 @@ from workers.models import TaskQueue, WorkerProcess
 from workers.serialization import serialize_settings_options
 
 logger = logging.getLogger(__name__)
+
+
+def _prepare_task_fields(
+    override_options: Any = None,
+    *,
+    user: Any = None,
+    reason: str | None = None,
+    event_action: str | None = None,
+    extra_options: dict[str, Any] | None = None,
+    base_settings: Any = None,
+) -> dict[str, Any]:
+    """The ``TaskQueue`` fields that come from what a task is queued with: serialized options, user, reason, event
+    action and options hash."""
+    serialized_options = serialize_settings_options(override_options, base_settings=base_settings)
+    if extra_options:
+        serialized_options.update(extra_options)
+
+    user_obj = None
+    if user and getattr(user, "is_authenticated", False):
+        user_obj = user
+    elif "user_id" in serialized_options:
+        User = get_user_model()
+        try:
+            user_obj = User.objects.get(pk=serialized_options["user_id"])
+        except User.DoesNotExist:
+            user_obj = None
+
+    return {
+        "options": serialized_options,
+        "user": user_obj,
+        "reason": reason or serialized_options.get("archive_reason") or serialized_options.get("gallery_reason") or "",
+        "event_action": event_action or serialized_options.get("event_action") or "",
+        "options_hash": TaskQueue.compute_options_hash(
+            serialized_options, user_obj.pk if user_obj is not None else None
+        ),
+    }
 
 
 def enqueue(
@@ -32,23 +69,15 @@ def enqueue(
     """
     args_list = list(args)
 
-    serialized_options = serialize_settings_options(override_options, base_settings=base_settings)
-    if extra_options:
-        serialized_options.update(extra_options)
-
-    user_obj = None
-    if user and getattr(user, "is_authenticated", False):
-        user_obj = user
-    elif "user_id" in serialized_options:
-        User = get_user_model()
-        try:
-            user_obj = User.objects.get(pk=serialized_options["user_id"])
-        except User.DoesNotExist:
-            user_obj = None
-
-    task_reason = reason or serialized_options.get("archive_reason") or serialized_options.get("gallery_reason") or ""
-    action = event_action or serialized_options.get("event_action") or ""
-    options_hash = TaskQueue.compute_options_hash(serialized_options, user_obj.pk if user_obj is not None else None)
+    fields = _prepare_task_fields(
+        override_options,
+        user=user,
+        reason=reason,
+        event_action=event_action,
+        extra_options=extra_options,
+        base_settings=base_settings,
+    )
+    options_hash = fields["options_hash"]
 
     if deduplicate:
         # Only a task queued with the same args *and* the same options and user is a duplicate: the same links
@@ -79,16 +108,78 @@ def enqueue(
     task = TaskQueue.objects.create(
         task_type=task_type,
         args=args_list,
-        options=serialized_options,
-        user=user_obj,
-        reason=task_reason,
-        event_action=action,
         priority=priority,
         status=TaskQueue.Status.PENDING,
-        options_hash=options_hash,
+        **fields,
     )
     logger.info("Enqueued task #%d (%s) with args: %s", task.pk, task_type, args_list)
     return task
+
+
+def enqueue_each(
+    args_lists: Iterable[Iterable[Any]],
+    task_type: str,
+    *,
+    override_options: Any = None,
+    user: Any = None,
+    reason: str | None = None,
+    event_action: str | None = None,
+    priority: int = 10,
+) -> list[TaskQueue]:
+    """Queue one task per entry of ``args_lists``, all with the same options, like calling ``enqueue()`` for each
+    (an active task with the same args, options and user is returned instead of a new one, and gets the higher
+    priority), but with one query for the duplicates and one bulk insert instead of two queries per task.
+
+    Returns one task per entry, in order.
+    """
+    args_entries = [list(args) for args in args_lists]
+    if not args_entries:
+        return []
+    fields = _prepare_task_fields(override_options, user=user, reason=reason, event_action=event_action)
+
+    def _key(args: Any) -> str:
+        return json.dumps(args, sort_keys=True, default=str)
+
+    by_args: dict[str, TaskQueue] = {}
+    for existing in (
+        TaskQueue.objects.filter(
+            task_type__in=get_task_type_aliases(task_type),
+            status__in=[TaskQueue.Status.PENDING, TaskQueue.Status.PROCESSING],
+            options_hash=fields["options_hash"],
+        )
+        .defer("result", "traceback")
+        .order_by("created_at", "id")
+    ):
+        by_args.setdefault(_key(existing.args), existing)
+
+    keys = [_key(args) for args in args_entries]
+    to_raise = {
+        by_args[key].pk
+        for key in keys
+        if key in by_args and by_args[key].status == TaskQueue.Status.PENDING and priority < by_args[key].priority
+    }
+    if to_raise:
+        TaskQueue.objects.filter(pk__in=to_raise, status=TaskQueue.Status.PENDING).update(priority=priority)
+
+    options = fields.pop("options")
+    new_tasks: dict[str, TaskQueue] = {}
+    for key, args in zip(keys, args_entries):
+        if key not in by_args and key not in new_tasks:
+            new_tasks[key] = TaskQueue(
+                task_type=task_type,
+                args=args,
+                options=dict(options),
+                priority=priority,
+                status=TaskQueue.Status.PENDING,
+                **fields,
+            )
+    if new_tasks:
+        TaskQueue.objects.bulk_create(list(new_tasks.values()), batch_size=1000)
+        logger.info(
+            "Enqueued %d %s task(s) (%d already queued).", len(new_tasks), task_type, len(keys) - len(new_tasks)
+        )
+    by_args.update(new_tasks)
+    return [by_args[key] for key in keys]
 
 
 def enqueue_web_crawler(
@@ -176,9 +267,16 @@ def enqueue_gallery_update(
     if deduplicate and link_list:
         queued_links: set[str] = set()
         first_task_for_link: dict[str, TaskQueue] = {}
-        pending = TaskQueue.objects.filter(
-            task_type__in=get_task_type_aliases("gallery_updater"), status=TaskQueue.Status.PENDING
-        ).order_by("created_at", "id")
+        # Only the pending tasks with one of these links (jsonb ``?|``), not every pending update task.
+        pending = (
+            TaskQueue.objects.filter(
+                task_type__in=get_task_type_aliases("gallery_updater"),
+                status=TaskQueue.Status.PENDING,
+                args__has_any_keys=link_list,
+            )
+            .defer("result", "traceback")
+            .order_by("created_at", "id")
+        )
         for pending_task in pending:
             for queued_link in pending_task.args if isinstance(pending_task.args, list) else []:
                 if isinstance(queued_link, str):
@@ -406,6 +504,12 @@ def is_worker_running(threshold_seconds: int = 30) -> bool:
     return WorkerProcess.is_any_worker_running(threshold_seconds=threshold_seconds)
 
 
+def _args_contain(value: int) -> Q:
+    """Tasks whose ``args`` list has ``value`` as an element, as a number or a string (jsonb ``@>``), so the match
+    runs in the database instead of loading every active task."""
+    return Q(args__contains=[value]) | Q(args__contains=[str(value)])
+
+
 def get_active_archive_tasks(archive_pk: int, task_types: dict[str, str]) -> dict[str, TaskQueue]:
     """Find the pending or processing task for an archive PK, for each of several task types, in one query.
 
@@ -419,10 +523,15 @@ def get_active_archive_tasks(archive_pk: int, task_types: dict[str, str]) -> dic
     if not key_by_type:
         return {}
 
-    active_tasks = TaskQueue.objects.filter(
-        status__in=[TaskQueue.Status.PENDING, TaskQueue.Status.PROCESSING],
-        task_type__in=key_by_type.keys(),
-    ).order_by("priority", "created_at", "id")
+    active_tasks = (
+        TaskQueue.objects.filter(
+            status__in=[TaskQueue.Status.PENDING, TaskQueue.Status.PROCESSING],
+            task_type__in=key_by_type.keys(),
+        )
+        .filter(_args_contain(archive_pk))
+        .defer("result", "traceback")
+        .order_by("priority", "created_at", "id")
+    )
     target_str = str(archive_pk)
     found: dict[str, TaskQueue] = {}
     for task in active_tasks:
@@ -434,6 +543,41 @@ def get_active_archive_tasks(archive_pk: int, task_types: dict[str, str]) -> dic
                 current.status != TaskQueue.Status.PROCESSING and task.status == TaskQueue.Status.PROCESSING
             ):
                 found[key] = task
+    return found
+
+
+def get_active_archive_tasks_by_pk(archive_pks: Iterable[int], task_type: str) -> dict[int, TaskQueue]:
+    """Find the pending or processing task of ``task_type`` (aliases too) for each of many archive PKs, in one
+    query. Only meant for task types whose args are archive PKs. A processing task wins over a pending one."""
+    wanted = {int(pk) for pk in archive_pks}
+    if not wanted:
+        return {}
+    active_tasks = (
+        TaskQueue.objects.filter(
+            status__in=[TaskQueue.Status.PENDING, TaskQueue.Status.PROCESSING],
+            task_type__in=get_task_type_aliases(task_type),
+        )
+        .only("pk", "task_type", "args", "status", "priority", "created_at")
+        .order_by("priority", "created_at", "id")
+    )
+    found: dict[int, TaskQueue] = {}
+    for task in active_tasks.iterator(chunk_size=2000):
+        if not isinstance(task.args, list):
+            continue
+        for arg in task.args:
+            if isinstance(arg, bool):
+                continue
+            try:
+                pk = int(arg)
+            except (TypeError, ValueError):
+                continue
+            if pk not in wanted:
+                continue
+            current = found.get(pk)
+            if current is None or (
+                current.status != TaskQueue.Status.PROCESSING and task.status == TaskQueue.Status.PROCESSING
+            ):
+                found[pk] = task
     return found
 
 
@@ -486,10 +630,18 @@ def get_active_gallery_tasks(gallery_pk: int, gallery_link: str) -> dict[str, Ta
     thumb_aliases = get_task_type_aliases("gallery_thumbnail_worker")
     all_aliases = updater_aliases | crawler_aliases | thumb_aliases
 
-    active_tasks = TaskQueue.objects.filter(
-        status__in=[TaskQueue.Status.PENDING, TaskQueue.Status.PROCESSING],
-        task_type__in=all_aliases,
-    ).order_by("priority", "created_at", "id")
+    matches = Q(task_type__in=thumb_aliases) & _args_contain(gallery_pk)
+    if gallery_link:
+        matches |= Q(task_type__in=updater_aliases | crawler_aliases, args__contains=[gallery_link])
+    active_tasks = (
+        TaskQueue.objects.filter(
+            status__in=[TaskQueue.Status.PENDING, TaskQueue.Status.PROCESSING],
+            task_type__in=all_aliases,
+        )
+        .filter(matches)
+        .defer("result", "traceback")
+        .order_by("priority", "created_at", "id")
+    )
 
     target_pk_str = str(gallery_pk)
     found: dict[str, TaskQueue] = {}
@@ -586,23 +738,35 @@ def enqueue_contextual_extraction(
             except Exception:
                 pass
 
-    created_tasks: list[TaskQueue] = []
-    seen_pks: set[int] = set()
-    for pk in pks:
-        if pk in seen_pks:
-            continue
-        seen_pks.add(pk)
-        if is_archive_extracting_context(pk):
-            continue
-        task = enqueue(
-            args=[pk],
-            task_type="contextual_extractor_worker",
-            override_options=task_options,
-            user=user,
-            reason=reason,
-            event_action=event_action,
-            priority=priority,
-        )
-        created_tasks.append(task)
-    return created_tasks
+    unique_pks = list(dict.fromkeys(pks))
+    if not unique_pks:
+        return []
+    # One scan of the active extraction tasks for all archives, and one bulk insert, instead of an active-task scan
+    # and a dedup query per archive (quadratic when thousands of archives are queued at once).
+    active = get_active_archive_tasks_by_pk(unique_pks, "contextual_extractor_worker")
+    to_queue = [pk for pk in unique_pks if pk not in active]
+    if not to_queue:
+        return []
 
+    fields = _prepare_task_fields(task_options, user=user, reason=reason, event_action=event_action)
+    task_options_dict = fields.pop("options")
+    created_tasks = TaskQueue.objects.bulk_create(
+        [
+            TaskQueue(
+                task_type="contextual_extractor_worker",
+                args=[pk],
+                options=dict(task_options_dict),
+                priority=priority,
+                status=TaskQueue.Status.PENDING,
+                **fields,
+            )
+            for pk in to_queue
+        ],
+        batch_size=1000,
+    )
+    logger.info(
+        "Enqueued %d contextual_extractor_worker task(s) (%d archive(s) already queued or in progress).",
+        len(created_tasks),
+        len(active),
+    )
+    return created_tasks

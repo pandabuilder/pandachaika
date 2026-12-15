@@ -16,15 +16,17 @@ from django.db import migrations, models
 
 
 def add_statuslog_index(apps, schema_editor):
-    StatusLog = apps.get_model("django_db_logger", "StatusLog")
-    index = models.Index(fields=["-create_datetime"], name="statuslog_create_dt_idx")
-    schema_editor.add_index(StatusLog, index)
+    # Legacy django_db_logger table was replaced by viewer.ServerLog in 0270_server_log.
+    if "django_db_logger_statuslog" not in schema_editor.connection.introspection.table_names():
+        return
+    schema_editor.execute(
+        "CREATE INDEX IF NOT EXISTS statuslog_create_dt_idx "
+        "ON django_db_logger_statuslog (create_datetime DESC);"
+    )
 
 
 def remove_statuslog_index(apps, schema_editor):
-    StatusLog = apps.get_model("django_db_logger", "StatusLog")
-    index = models.Index(fields=["-create_datetime"], name="statuslog_create_dt_idx")
-    schema_editor.remove_index(StatusLog, index)
+    schema_editor.execute("DROP INDEX IF EXISTS statuslog_create_dt_idx;")
 
 
 class Migration(migrations.Migration):
@@ -35,7 +37,6 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('contenttypes', '0002_remove_content_type_name'),
-        ('django_db_logger', '0001_initial'),
         ('workers', '0006_remove_post_downloader_scheduler_state'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

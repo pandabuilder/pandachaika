@@ -1,11 +1,13 @@
 import threading
 import logging
+import weakref
 
 import datetime
 import traceback
 
 import django.utils.timezone as django_tz
 
+from core.base.log_context import log_context
 from core.base.setup import Settings
 logger = logging.getLogger(__name__)
 
@@ -16,7 +18,13 @@ class BaseScheduler:
 
     def __init__(self, settings: Settings, web_queue=None, timer=1, pk=None) -> None:
         self.settings = settings
-        self.stop = threading.Event()
+        # Each job thread gets its own stop event (see ``stop``), so a thread that was asked to stop keeps seeing
+        # its event set even after a new thread was started (force run, restart).
+        self._stop_event = threading.Event()
+        self._thread_stop_events: "weakref.WeakKeyDictionary[threading.Thread, threading.Event]" = (
+            weakref.WeakKeyDictionary()
+        )
+        self._start_lock = threading.Lock()
         self.web_queue = web_queue
         self.original_timer = timer
         self.timer = self.timer_to_seconds(timer)
@@ -24,6 +32,15 @@ class BaseScheduler:
         self.last_run: datetime.datetime | None = None
         self.force_run_once: bool = False
         self.pk = pk
+
+    @property
+    def stop(self) -> threading.Event:
+        """The stop event of the calling job thread; from any other thread, the one of the newest job thread."""
+        return self._thread_stop_events.get(threading.current_thread(), self._stop_event)
+
+    @stop.setter
+    def stop(self, event: threading.Event) -> None:
+        self._stop_event = event
 
     @staticmethod
     def timer_to_seconds(timer: float) -> float:
@@ -65,16 +82,28 @@ class BaseScheduler:
         except Exception:
             logger.warning("Could not send the scheduler error signal for %s", self.thread_name, exc_info=True)
 
-    def job_container(self) -> None:
-        try:
-            self.job()
-        except BaseException as e:
-            logger.critical(traceback.format_exc())
-            if isinstance(e, Exception):
-                self.report_error("The scheduler stopped: {}: {}".format(type(e).__name__, e))
-        finally:
-            from django.db import connections
-            connections.close_all()
+    def job_container(
+        self, previous_thread: threading.Thread | None = None, stop_event: threading.Event | None = None
+    ) -> None:
+        # A previous job thread that was asked to stop may still be in the middle of a run: wait for it, so two
+        # runs of the same scheduler never overlap.
+        with log_context(source="scheduler", scheduler_name=self.thread_name):
+            if previous_thread is not None and previous_thread is not threading.current_thread():
+                if previous_thread.is_alive():
+                    logger.info("Scheduler %s: waiting for the previous run to finish", self.thread_name)
+                while previous_thread.is_alive():
+                    previous_thread.join(timeout=1)
+                    if stop_event is not None and stop_event.is_set():
+                        return
+            try:
+                self.job()
+            except BaseException as e:
+                logger.critical(traceback.format_exc())
+                if isinstance(e, Exception):
+                    self.report_error("The scheduler stopped: {}: {}".format(type(e).__name__, e))
+            finally:
+                from django.db import connections
+                connections.close_all()
 
     def job(self) -> None:
         raise NotImplementedError
@@ -99,23 +128,34 @@ class BaseScheduler:
     def start_running(self, timer=None, force_local: bool = False) -> None:
         """Start running the scheduler. If in web process, requests the worker process to start it."""
         if self._is_local_worker(force_local):
-            if self.is_running_locally():
-                return
+            # The runner can process commands from two threads (main loop and heartbeat): check and start together.
+            with self._start_lock:
+                if self.is_running_locally():
+                    return
 
-            try:
-                from workers.models import SchedulerState
-                state = SchedulerState.objects.filter(name=self.thread_name).first()
-                if state and state.last_run:
-                    self.last_run = state.last_run
-            except Exception:
-                pass
+                try:
+                    from workers.models import SchedulerState
+                    state = SchedulerState.objects.filter(name=self.thread_name).first()
+                    if state and state.last_run:
+                        self.last_run = state.last_run
+                except Exception:
+                    pass
 
-            if timer:
-                self.timer = self.timer_to_seconds(timer)
-            self.stop.clear()
-            self.job_thread = threading.Thread(name=self.thread_name, target=self.job_container)
-            self.job_thread.daemon = True
-            self.job_thread.start()
+                if timer:
+                    self.timer = self.timer_to_seconds(timer)
+                previous_thread = self.job_thread
+                stop_event = threading.Event()
+                job_thread = threading.Thread(
+                    name=self.thread_name,
+                    target=self.job_container,
+                    args=(previous_thread if previous_thread is not None and previous_thread.is_alive() else None,
+                          stop_event),
+                )
+                job_thread.daemon = True
+                self._thread_stop_events[job_thread] = stop_event
+                self._stop_event = stop_event
+                self.job_thread = job_thread
+                job_thread.start()
 
             try:
                 from workers.models import SchedulerState
@@ -142,7 +182,7 @@ class BaseScheduler:
     def stop_running(self, force_local: bool = False) -> None:
         """Stop running the scheduler. If in web process, requests the worker process to stop it."""
         if self._is_local_worker(force_local):
-            self.stop.set()
+            self._stop_event.set()
             try:
                 from workers.models import SchedulerState
                 SchedulerState.objects.filter(name=self.thread_name).update(is_running=False, command_requested="")

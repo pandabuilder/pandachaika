@@ -35,6 +35,7 @@ from viewer.models import (
     GalleryGroupPossibleMatches,
     SavedFilterPreset,
 )
+from viewer.services.auto_updater import GALLERY_LINK_DEFER
 from viewer.services.elasticsearch_index import ElasticsearchIndexService
 from viewer.services.filter_presets import (
     can_create_preset,
@@ -183,16 +184,16 @@ def manage_galleries(request: HttpRequest) -> HttpResponse:
             elif not json_request:
                 messages.warning(request, "No galleries were selected.")
         elif "download_galleries" in p and request.user.has_perm("viewer.download_gallery"):
-            queued_any = False
-            for gallery in results_gallery:
-                queued_any = True
-                message = "Queueing gallery: {}, link: {}".format(gallery.title, gallery.get_link())
-                logger.info(message)
-                messages.success(request, message)
+            from core.base.crawl_requests import WebCrawlRequest
 
+            # Galleries that get the same crawler options (they only differ by the gallery's own reason) are
+            # queued as one crawl request, with one message, instead of a task and a message per gallery.
+            links_by_reason: dict[str, list[str]] = {}
+            for gallery in results_gallery.defer("provider_metadata", "comment", "extra_provider_data"):
+                links_by_reason.setdefault(gallery.reason or "", []).append(gallery.get_link())
+
+            for gallery_reason, links in links_by_reason.items():
                 # Force replace_metadata when queueing from this list, since it's mostly used to download non used.
-                from core.base.crawl_requests import WebCrawlRequest
-
                 overrides: dict[str, Any] = {
                     "replace_metadata": True,
                     "retry_failed": True,
@@ -201,19 +202,25 @@ def manage_galleries(request: HttpRequest) -> HttpResponse:
                 }
                 if reason:
                     overrides["archive_reason"] = reason[:200]
-                    overrides["archive_details"] = gallery.reason or ""
+                    overrides["archive_details"] = gallery_reason
                     overrides["gallery_reason"] = reason[:200]
-                elif gallery.reason:
-                    overrides["archive_reason"] = gallery.reason
+                elif gallery_reason:
+                    overrides["archive_reason"] = gallery_reason
 
                 client.enqueue_web_crawler(
-                    WebCrawlRequest(urls=[gallery.get_link()]),
+                    WebCrawlRequest(urls=links),
                     override_options=overrides,
                     user=request.user,
                     reason=reason,
                     event_action="DOWNLOAD",
                 )
-            if not queued_any and not json_request:
+
+            queued_count = sum(len(links) for links in links_by_reason.values())
+            if queued_count:
+                message = "Queueing {} gallery(ies) for download".format(queued_count)
+                logger.info("User %s: %s", request.user.username, message)
+                messages.success(request, message)
+            elif not json_request:
                 messages.warning(request, "No galleries were selected.")
         elif "refetch_thumbnail" in p and request.user.has_perm("viewer.update_metadata"):
             gallery_pks = list(
@@ -233,13 +240,13 @@ def manage_galleries(request: HttpRequest) -> HttpResponse:
             elif not json_request:
                 messages.warning(request, "No selected galleries have a thumbnail URL.")
         elif "recall_api" in p and request.user.has_perm("viewer.update_metadata"):
-            gallery_links = [x.get_link() for x in results_gallery]
+            gallery_links = [x.get_link() for x in results_gallery.defer(*GALLERY_LINK_DEFER)]
             if gallery_links:
                 message = "Recalling API for {} galleries".format(len(gallery_links))
                 logger.info(message)
                 messages.success(request, message)
 
-                gallery_providers = list(results_gallery.values_list("provider", flat=True).distinct())
+                gallery_providers = list(results_gallery.order_by().values_list("provider", flat=True).distinct())
 
                 galleries_update_metadata(gallery_links, gallery_providers, request.user, reason, crawler_settings)
             elif not json_request:
@@ -811,8 +818,8 @@ def missing_archives_for_galleries(request: HttpRequest) -> HttpResponse:
             logger.info(message)
             messages.success(request, message)
 
-            gallery_links = [x.get_link() for x in results_gallery]
-            gallery_providers = list(results_gallery.values_list("provider", flat=True).distinct())
+            gallery_links = [x.get_link() for x in results_gallery.defer(*GALLERY_LINK_DEFER)]
+            gallery_providers = list(results_gallery.order_by().values_list("provider", flat=True).distinct())
 
             galleries_update_metadata(gallery_links, gallery_providers, request.user, reason, crawler_settings)
 

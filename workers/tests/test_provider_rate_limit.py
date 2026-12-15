@@ -1,14 +1,16 @@
 # -*- coding: utf-8 -*-
 from unittest.mock import patch, MagicMock
 import time
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 from core.base.utilities import (
     parse_panda_ban_duration,
     set_provider_cooldown,
+    acquire_provider_memory_rate_limit_slot,
     acquire_provider_rate_limit_slot,
     request_by_provider,
     PROVIDER_COOLDOWN_UNTIL,
+    PROVIDER_MEMORY_CALL_TIMESTAMPS,
     REQUESTER_BY_PROVIDER,
     PROVIDER_RATE_LIMIT_CONFIG,
 )
@@ -359,3 +361,89 @@ class BannedTaskRequeueTests(TestCase):
         self.assertEqual(task.status, TaskQueue.Status.PENDING)
         self.assertEqual(task.attempts, 0)
         self.assertGreater((task.not_before - task.created_at).total_seconds(), 3500)
+
+
+class InMemoryRateLimitFallbackTests(SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        PROVIDER_COOLDOWN_UNTIL.clear()
+        PROVIDER_MEMORY_CALL_TIMESTAMPS.clear()
+        REQUESTER_BY_PROVIDER.clear()
+        PROVIDER_RATE_LIMIT_CONFIG.clear()
+        self.addCleanup(PROVIDER_COOLDOWN_UNTIL.clear)
+        self.addCleanup(PROVIDER_MEMORY_CALL_TIMESTAMPS.clear)
+        self.addCleanup(REQUESTER_BY_PROVIDER.clear)
+        self.addCleanup(PROVIDER_RATE_LIMIT_CONFIG.clear)
+
+    def test_enforces_sliding_window_rate_limit(self):
+        current_time = [1000.0]
+        sleeps: list[float] = []
+
+        def fake_sleep(secs: float) -> None:
+            sleeps.append(secs)
+            current_time[0] += secs
+
+        with (
+            patch("time.time", side_effect=lambda: current_time[0]),
+            patch("core.base.utilities.interruptible_sleep", side_effect=fake_sleep),
+        ):
+            acquire_provider_memory_rate_limit_slot("mem_prov", 2, 10.0, url="https://example.com/1")
+            current_time[0] += 3.0
+            acquire_provider_memory_rate_limit_slot("mem_prov", 2, 10.0, url="https://example.com/2")
+            self.assertEqual(sleeps, [])
+
+            # Third call within the 10s window should wait until the first timestamp (1000.0) expires: 7.0s.
+            acquire_provider_memory_rate_limit_slot("mem_prov", 2, 10.0, url="https://example.com/3")
+
+        self.assertEqual(len(sleeps), 1)
+        self.assertAlmostEqual(sleeps[0], 7.0, places=3)
+
+    @patch("core.base.utilities.request_with_retries")
+    @patch("core.base.utilities.acquire_provider_rate_limit_slot", return_value=False)
+    def test_uses_updated_config_when_db_unavailable(self, mock_db_slot, mock_request):
+        mock_request.return_value = fake_response("ok")
+        current_time = [2000.0]
+        sleeps: list[float] = []
+
+        def fake_sleep(secs: float) -> None:
+            sleeps.append(secs)
+            current_time[0] += secs
+
+        req_fn = request_by_provider("mem_prov", 1, 2.0)
+        # Reconfigure the provider rate limit; the cached requester should honor the updated period.
+        request_by_provider("mem_prov", 1, 5.0)
+
+        with (
+            patch("time.time", side_effect=lambda: current_time[0]),
+            patch("core.base.utilities.interruptible_sleep", side_effect=fake_sleep),
+        ):
+            req_fn("https://example.com/1", {})
+            req_fn("https://example.com/2", {})
+
+        self.assertEqual(mock_request.call_count, 2)
+        self.assertEqual(mock_db_slot.call_count, 2)
+        self.assertEqual(len(sleeps), 1)
+        self.assertAlmostEqual(sleeps[0], 5.0, places=3)
+
+    def test_sleep_is_interruptible_on_cancel(self):
+        from core.base.cancellation import (
+            TaskCancelledError,
+            clear_task_hooks,
+            set_task_hooks,
+        )
+
+        current_time = [3000.0]
+        set_task_hooks(lambda: None, lambda: True)
+        self.addCleanup(clear_task_hooks)
+
+        with patch("time.time", side_effect=lambda: current_time[0]):
+            acquire_provider_memory_rate_limit_slot("mem_prov", 1, 10.0, url="https://example.com/1")
+            with self.assertRaises(TaskCancelledError):
+                acquire_provider_memory_rate_limit_slot("mem_prov", 1, 10.0, url="https://example.com/2")
+
+    def test_raises_on_long_cooldown(self):
+        from core.base.errors import ProviderBannedError
+
+        PROVIDER_COOLDOWN_UNTIL["mem_prov"] = time.time() + 7200.0
+        with self.assertRaises(ProviderBannedError):
+            acquire_provider_memory_rate_limit_slot("mem_prov", 1, 1.0, url="https://example.com/1")

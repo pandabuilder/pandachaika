@@ -3,7 +3,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.http.request import QueryDict
 from django.urls import reverse
 from django.utils import timezone as django_tz
@@ -197,7 +197,9 @@ def gallery_by_gid_to_json(
     downloading_only: bool = False,
     archives: list[Archive] | None = None,
     download_events_by_archive: dict[int, DownloadEvent] | None = None,
+    replaced: bool | None = None,
 ) -> dict[str, Any]:
+    """``replaced`` can be given when it was computed for many galleries at once (``replaced_gallery_ids``)."""
     if archives is None:
         archives = list(gallery.archive_set.filter_by_authenticated_status(authenticated=user_is_authenticated))
     data: dict[str, Any] = {
@@ -213,7 +215,7 @@ def gallery_by_gid_to_json(
         "expunged": gallery.expunged,
         "disowned": gallery.disowned,
         "hidden": gallery.hidden,
-        "replaced": gallery.is_replaced(),
+        "replaced": gallery.is_replaced() if replaced is None else replaced,
         "rating": float(str_to_int(gallery.rating)),
         "fjord": gallery.fjord,
         "link": gallery.get_link(),
@@ -238,7 +240,56 @@ def gallery_by_gid_to_json(
     return data
 
 
-def get_galleries_from_request(data: QueryDict, user_is_authenticated: bool) -> QuerySet[Gallery]:
+def replaced_gallery_ids(galleries: list[Gallery]) -> set[int]:
+    """The galleries of ``galleries`` for which ``Gallery.is_replaced()`` is true, in two queries for the whole list
+    (plus the chain check of the galleries that are part of a version chain), instead of one or more per gallery."""
+    by_pk = {g.pk: g for g in galleries if g.pk}
+    if not by_pk:
+        return set()
+    replaced: set[int] = set()
+    for pk, parent_id, first_id in Gallery.objects.filter(
+        Q(parent_gallery_id__in=by_pk.keys()) | Q(first_gallery_id__in=by_pk.keys())
+    ).values_list("pk", "parent_gallery_id", "first_gallery_id"):
+        for target in (parent_id, first_id):
+            if target in by_pk and target != pk:
+                replaced.add(target)
+
+    by_gid_provider: dict[tuple[str, str], list[int]] = {}
+    for gallery in by_pk.values():
+        if gallery.gid:
+            by_gid_provider.setdefault((gallery.gid, gallery.provider), []).append(gallery.pk)
+    if by_gid_provider:
+        for pk, first_gid, provider in Gallery.objects.filter(
+            first_gallery_gid__in={gid for gid, _ in by_gid_provider}
+        ).values_list("pk", "first_gallery_gid", "provider"):
+            for target in by_gid_provider.get((first_gid or "", provider), []):
+                if target != pk:
+                    replaced.add(target)
+
+    for gallery in by_pk.values():
+        if (
+            gallery.pk not in replaced
+            and (gallery.first_gallery_id or gallery.first_gallery_gid)
+            and not gallery.get_es_last_in_chain()
+        ):
+            replaced.add(gallery.pk)
+    return replaced
+
+
+MAX_ANON_UNPAGINATED_GALLERIES = 300
+# The same cap for the unpaginated archive commands (``q``, ``qa``, ``sha1``, ``archives-simple``).
+MAX_ANON_UNPAGINATED_ARCHIVES = 300
+
+
+def get_galleries_from_request(
+    data: QueryDict,
+    user_is_authenticated: bool,
+    *,
+    defer_comment: bool = False,
+    select_related: tuple[str, ...] | None = None,
+    extra_defer: tuple[str, ...] | None = None,
+    limit: int | None = None,
+) -> QuerySet[Gallery]:
     args = data.copy()
     for k in gallery_filter_keys:
         if k not in args:
@@ -252,7 +303,19 @@ def get_galleries_from_request(data: QueryDict, user_is_authenticated: bool) -> 
         args["public"] = "1"
     else:
         args["public"] = ""
-    galleries_matcher = filter_galleries_no_request(args).prefetch_related("tags")
+    galleries_matcher = filter_galleries_no_request(args)
+    if select_related:
+        galleries_matcher = galleries_matcher.select_related(*select_related)
+    defer_cols: list[str] = []
+    if defer_comment:
+        defer_cols.append("comment")
+    if extra_defer:
+        defer_cols.extend(extra_defer)
+    if defer_cols:
+        galleries_matcher = galleries_matcher.defer(*defer_cols)
+    galleries_matcher = galleries_matcher.prefetch_related("tags")
+    if limit is not None:
+        galleries_matcher = galleries_matcher[:limit]
     return galleries_matcher
 
 

@@ -4,8 +4,9 @@ import time
 from typing import Any
 
 from django.conf import settings
-from django.db import connection
-from django.db.models import Q, QuerySet
+from django.db import connection, models, router, transaction
+from django.db.models import Q, QuerySet, signals
+from django.db.models.deletion import Collector, get_candidate_relations_to_delete
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
@@ -16,6 +17,13 @@ def get_active_settings(settings_obj: Any = None) -> Any:
     if settings_obj is not None:
         return settings_obj
     return getattr(settings, "CRAWLER_SETTINGS", None)
+
+
+def configured_chunk_size(settings_obj: Any = None) -> int:
+    """The configured ``retention.chunk_size`` (rows per delete batch), 5000 when unset."""
+    retention_cfg = getattr(get_active_settings(settings_obj), "retention", None)
+    chunk_size = getattr(retention_cfg, "chunk_size", 5000) if retention_cfg else 5000
+    return chunk_size if chunk_size and chunk_size > 0 else 5000
 
 
 def get_database_info() -> dict[str, Any]:
@@ -94,8 +102,7 @@ def get_database_info() -> dict[str, Any]:
 def get_entity_definitions() -> list[dict[str, Any]]:
     """Return entity definitions specifying model, date fields, and query builders."""
     from django.contrib.sessions.models import Session
-    from django_db_logger.models import StatusLog
-    from viewer.models import ArchiveReadSession, DownloadEvent, EventLog, MonitoredLinkRun, ProcessedLinks
+    from viewer.models import ArchiveReadSession, DownloadEvent, EventLog, MonitoredLinkRun, ProcessedLinks, ServerLog
     from viewer.models.change_log import ArchiveChange, GalleryChange
     from workers.models import TaskQueue
 
@@ -192,15 +199,15 @@ def get_entity_definitions() -> list[dict[str, Any]]:
         {
             "key": "status_log",
             "label": "Server Status Logs",
-            "model_name": "StatusLog",
-            "app_label": "django_db_logger",
-            "model": StatusLog,
+            "model_name": "ServerLog",
+            "app_label": "viewer",
+            "model": ServerLog,
             "description": "Application logging records stored in the database",
             "date_field": "create_datetime",
             "fallback_date_field": None,
             "config_field": "status_log_days",
             "policy": "All server status logs older than retention period",
-            "build_prunable_qs": lambda cutoff: StatusLog.objects.filter(create_datetime__lt=cutoff),
+            "build_prunable_qs": lambda cutoff: ServerLog.objects.filter(create_datetime__lt=cutoff),
             "get_active_count": None,
         },
         {
@@ -386,6 +393,68 @@ def validate_prune_request(
     return targets
 
 
+def _set_null_relations(model: Any, using: str) -> list[tuple[Any, str]] | None:
+    """How rows of ``model`` can be deleted with plain SQL: the reverse foreign keys to null first (empty when the
+    model can be fast deleted), or None when the delete needs Django's collector (cascades, signals, generic
+    relations), which loads every row of the batch into memory."""
+    if Collector(using=using).can_fast_delete(model._base_manager.none()):
+        return []
+    opts = model._meta
+    if opts.many_to_many or any(hasattr(f, "bulk_related_objects") for f in opts.private_fields):
+        return None
+    if any(s.has_listeners(model) for s in (signals.pre_delete, signals.post_delete, signals.m2m_changed)):
+        return None
+    relations: list[tuple[Any, str]] = []
+    for rel in get_candidate_relations_to_delete(opts):
+        field: Any = rel.field  # type: ignore[attr-defined]
+        if field.remote_field.on_delete is models.DO_NOTHING:
+            continue
+        if field.remote_field.on_delete is not models.SET_NULL or field.target_field != opts.pk:
+            return None
+        relations.append((rel.related_model, field.name))
+    return relations
+
+
+def delete_in_batches(model: Any, qs: QuerySet, chunk_size: int, label: str = "") -> int:
+    """Delete the rows of ``qs`` in batches of ``chunk_size``, each batch in its own short transaction.
+
+    Batches walk the primary key (keyset pagination), so each one starts where the previous one ended instead of
+    scanning the table again from the start, past the rows just deleted. Only the primary keys are read: when the
+    model can be deleted with plain SQL (no cascades or delete signals), the batch is a ``DELETE ... WHERE pk IN``
+    after nulling the reverse ``SET_NULL`` foreign keys, without loading the rows (which can be large, like the
+    task queue's JSON args and results).
+    """
+    using = router.db_for_write(model)
+    set_null = _set_null_relations(model, using)
+    base_qs = qs.using(using).order_by("pk")
+
+    deleted_count = 0
+    batches = 0
+    last_pk = None
+    while True:
+        batch_qs = base_qs if last_pk is None else base_qs.filter(pk__gt=last_pk)
+        pks = list(batch_qs.values_list("pk", flat=True)[:chunk_size])
+        if not pks:
+            break
+        last_pk = pks[-1]
+        if set_null is None:
+            deleted, _ = model._base_manager.using(using).filter(pk__in=pks).delete()
+        else:
+            with transaction.atomic(using=using):
+                for related_model, field_name in set_null:
+                    related_model._base_manager.using(using).filter(**{f"{field_name}__in": pks}).update(
+                        **{field_name: None}
+                    )
+                deleted = model._base_manager.using(using).filter(pk__in=pks)._raw_delete(using)
+        deleted_count += deleted
+        batches += 1
+        if batches % 20 == 0:
+            logger.info(
+                "Pruning %s: %d rows deleted so far (%d batches).", label or model.__name__, deleted_count, batches
+            )
+    return deleted_count
+
+
 def prune_database(
     settings_obj: Any = None,
     entity: "str | list[str] | tuple[str, ...]" = ALL_ENTITIES,
@@ -405,7 +474,7 @@ def prune_database(
     retention_cfg = getattr(current_settings, "retention", None)
 
     if chunk_size is None or chunk_size <= 0:
-        chunk_size = getattr(retention_cfg, "chunk_size", 5000) if retention_cfg else 5000
+        chunk_size = configured_chunk_size(current_settings)
 
     target_defs = validate_prune_request(entity, days_override if isinstance(days_override, int) else None)
     now = timezone.now()
@@ -450,14 +519,7 @@ def prune_database(
             deleted_count = prunable_count
             status_text = f"dry-run (would delete {prunable_count})"
         else:
-            # Batch chunked deletion
-            while True:
-                pks = list(qs.values_list("pk", flat=True)[:chunk_size])
-                if not pks:
-                    break
-                deleted, _ = model.objects.filter(pk__in=pks).delete()
-                deleted_count += deleted
-
+            deleted_count = delete_in_batches(model, qs, chunk_size, label=ed["label"])
             status_text = f"deleted {deleted_count} rows"
 
         summary["total_deleted"] += deleted_count

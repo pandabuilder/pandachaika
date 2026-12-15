@@ -242,17 +242,61 @@ def worker_calc_zip_fileinfo_and_crc(
     return filesize, filecount, crc32, other_file_data
 
 
+def _phash_of_image_bytes(raw_data: bytes) -> str:
+    from PIL import Image as PImage
+    import imagehash
+
+    from core.base.image_ops import flatten_to_rgb
+
+    im: PImage.Image = flatten_to_rgb(PImage.open(io.BytesIO(raw_data)))
+    hash_result = str(imagehash.phash(im))
+    im.close()
+    return hash_result
+
+
+# Pages of the same nested zip are hashed this many per pool job, so the nested zip is read once per job instead of
+# once per page, while the pages of a big nested zip still spread over the pool.
+NESTED_ZIP_PHASH_GROUP_SIZE = 16
+
+
+def worker_calc_phash_for_zip_member_group(
+    arguments: tuple[str, str | None, tuple[str, ...]],
+) -> list[str | None]:
+    """pHash of several members of a zip, or of one nested zip in it, in order (``None`` when one fails). The zip,
+    and the nested zip, are opened once for all of them."""
+    zip_path, nested_zip_name, member_names = arguments
+    results: list[str | None] = []
+    try:
+        with zipfile.ZipFile(zip_path, "r") as my_zip:
+            if nested_zip_name is None:
+                source = my_zip
+                nested: zipfile.ZipFile | None = None
+            else:
+                with my_zip.open(nested_zip_name) as nested_zip_file:
+                    nested = zipfile.ZipFile(io.BytesIO(nested_zip_file.read()))
+                source = nested
+            try:
+                for member_name in member_names:
+                    try:
+                        with source.open(member_name) as image_file:
+                            results.append(_phash_of_image_bytes(image_file.read()))
+                    except Exception as e:
+                        logger.debug("Failed to calculate phash for %s in %s: %s", member_name, zip_path, e)
+                        results.append(None)
+            finally:
+                if nested is not None:
+                    nested.close()
+    except Exception as e:
+        logger.debug("Failed to open %s (nested: %s) for phash: %s", zip_path, nested_zip_name, e)
+    return results + [None] * (len(member_names) - len(results))
+
+
 def worker_calc_phash_for_zip_member(
     arguments: tuple[str, str, str | None],
 ) -> tuple[str, str | None]:
     """Calculate perceptual hash (pHash) for a single member inside a zip (or nested zip) file."""
     zip_path, member_name, nested_zip_name = arguments
     try:
-        from PIL import Image as PImage
-        import imagehash
-
-        from core.base.image_ops import flatten_to_rgb
-
         raw_data: bytes | None = None
         with zipfile.ZipFile(zip_path, "r") as my_zip:
             if nested_zip_name is None:
@@ -268,11 +312,7 @@ def worker_calc_phash_for_zip_member(
         if raw_data is None:
             return member_name, None
 
-        im: PImage.Image = flatten_to_rgb(PImage.open(io.BytesIO(raw_data)))
-
-        hash_result = str(imagehash.phash(im))
-        im.close()
-        return member_name, hash_result
+        return member_name, _phash_of_image_bytes(raw_data)
     except Exception as e:
         logger.debug("Failed to calculate phash for %s in %s: %s", member_name, zip_path, e)
         return member_name, None
@@ -415,7 +455,7 @@ def worker_extract_image(task: ExtractImageTask) -> ExtractImageResult:
     The CRC of the image is checked while it's read: zipfile.BadZipFile is raised if it's wrong.
     """
     from PIL import Image as PImage
-    from core.base.image_ops import downscale_upright, img_to_thumbnail
+    from core.base.image_ops import img_to_thumbnail
 
     with (
         zipfile.ZipFile(task.zip_path, "r") as my_zip,
@@ -429,10 +469,7 @@ def worker_extract_image(task: ExtractImageTask) -> ExtractImageResult:
 
     with PImage.open(task.image_path) as im:
         image_size = im.size
-        if im.mode in ("RGB", "L"):
-            thumb_im = downscale_upright(im, lambda width, height: (250, 362.5))
-        else:
-            thumb_im = img_to_thumbnail(im)
+        thumb_im = img_to_thumbnail(im)
         thumb_im.save(task.thumbnail_path, "JPEG")
         return ExtractImageResult(image_size, thumb_im.size)
 
@@ -492,6 +529,35 @@ def resize_image_in_pool(
         height,
         timeout=timeout,
     )
+
+
+def calculate_phash_for_zip_member_tasks_in_pool(
+    tasks: list[tuple[str, str, str | None]],
+    timeout: float | None = None,
+) -> list[str | None]:
+    """pHash of each ``(zip_path, member_name, nested_zip_name)`` task, in the same order as ``tasks``.
+
+    Unlike ``calculate_phash_for_zip_members_in_pool``, results are not keyed by member name, which is ambiguous
+    when two nested zips have members with the same name (``a.zip/001.jpg`` and ``b.zip/001.jpg``). Consecutive pages
+    of the same nested zip are hashed together, so the nested zip is read once per group instead of once per page.
+    """
+    if not tasks:
+        return []
+    groups: list[tuple[str, str | None, tuple[str, ...]]] = []
+    for zip_path, member_name, nested_zip_name in tasks:
+        if (
+            nested_zip_name is not None
+            and groups
+            and groups[-1][0] == zip_path
+            and groups[-1][1] == nested_zip_name
+            and len(groups[-1][2]) < NESTED_ZIP_PHASH_GROUP_SIZE
+        ):
+            groups[-1] = (zip_path, nested_zip_name, groups[-1][2] + (member_name,))
+        else:
+            groups.append((zip_path, nested_zip_name, (member_name,)))
+    chunksize = max(1, min(32, len(groups) // (get_default_max_workers() * 4) or 1))
+    group_results = map_in_pool(worker_calc_phash_for_zip_member_group, groups, timeout=timeout, chunksize=chunksize)
+    return [phash for results in group_results for phash in results]
 
 
 def calculate_phash_for_zip_members_in_pool(

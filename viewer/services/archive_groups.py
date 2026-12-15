@@ -8,7 +8,8 @@ from collections.abc import Mapping, Sequence
 from urllib.parse import urlencode
 
 from django.db import transaction
-from django.db.models import Count, F, Prefetch, QuerySet
+from django.db.models import Count, F, Prefetch, QuerySet, Window
+from django.db.models.functions import RowNumber
 from django.http import HttpRequest
 from django.urls import reverse
 
@@ -413,10 +414,21 @@ def attach_group_previews(
             entry_qs.values("archive_group_id").annotate(c=Count("id")).values_list("archive_group_id", "c")
         )
         entries_by_group: dict[int, list[ArchiveGroupEntry]] = {pk: [] for pk in static_ids}
-        for entry in entry_qs.order_by(F("position").asc(nulls_last=True), "pk"):
-            bucket = entries_by_group[entry.archive_group_id]
-            if len(bucket) < preview_limit:
-                bucket.append(entry)
+        # Only the first ``preview_limit`` entries of each group come from the database, not every entry of every
+        # group on the page.
+        preview_qs = (
+            entry_qs.annotate(
+                preview_rank=Window(
+                    RowNumber(),
+                    partition_by=[F("archive_group_id")],
+                    order_by=[F("position").asc(nulls_last=True), F("pk").asc()],
+                )
+            )
+            .filter(preview_rank__lte=preview_limit)
+            .order_by("archive_group_id", F("position").asc(nulls_last=True), "pk")
+        )
+        for entry in preview_qs:
+            entries_by_group[entry.archive_group_id].append(entry)
         for group in static_groups:
             group.preview_entries = entries_by_group.get(group.pk, [])  # type: ignore[attr-defined]
             group.archive_count = counts.get(group.pk, 0)  # type: ignore[attr-defined]

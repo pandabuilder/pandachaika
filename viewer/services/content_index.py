@@ -239,6 +239,9 @@ class ContentIndexService:
             return False
         index_settings = json.loads(json.dumps(CONTENT_INDEX_SETTINGS))
         index_settings["index"]["max_result_window"] = settings.MAX_RESULT_WINDOW
+        replicas = getattr(settings, "ES_NUMBER_OF_REPLICAS", None)
+        if replicas is not None:
+            index_settings["index"]["number_of_replicas"] = replicas
         es_client.indices.create(index=index, settings=index_settings, mappings=CONTENT_MAPPING)
         return True
 

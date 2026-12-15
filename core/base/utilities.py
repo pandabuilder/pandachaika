@@ -15,13 +15,10 @@ import fnmatch
 import contextlib
 from datetime import timedelta, datetime, timezone
 from difflib import SequenceMatcher
-from functools import wraps
 from collections.abc import Sequence, Iterator, Iterable
 from itertools import tee, islice, chain
 from tempfile import mkdtemp, mkstemp
 from typing import Any
-
-from ratelimit import limits, RateLimitException
 
 from core.base.cancellation import TaskCancelledError, interruptible_sleep
 from core.base.errors import ProviderBannedError
@@ -1200,6 +1197,8 @@ MAX_INLINE_BAN_WAIT = 900.0
 
 PROVIDER_RATE_LIMIT_CONFIG: dict[str, tuple[int, float]] = {}
 PROVIDER_COOLDOWN_UNTIL: dict[str, float] = {}
+_PROVIDER_MEMORY_RATE_LIMIT_LOCK = threading.Lock()
+PROVIDER_MEMORY_CALL_TIMESTAMPS: dict[str, list[float]] = {}
 
 # The Panda ban page is a single short sentence or two, without any page around it. Anything longer is a regular
 # page (a gallery with comments, a search result) that only quotes a ban message, and must not pause the provider.
@@ -1305,19 +1304,41 @@ def set_provider_cooldown(
     return cooldown_until
 
 
-# Modified ratelimit function
-def sleep_log_and_retry(func):
-    @wraps(func)
-    def wrapper(*args, **kwargs):
-        while True:
-            try:
-                return func(*args, **kwargs)
-            except RateLimitException as exception:
-                url = args[0] if args else ""
-                logger.info("Request limited for URL: {}, sleeping for {:.2f} seconds".format(url, exception.period_remaining))
-                time.sleep(exception.period_remaining)
+def acquire_provider_memory_rate_limit_slot(
+    provider_name: str,
+    provider_calls: int,
+    provider_limit: float,
+    url: str = "",
+) -> None:
+    """In-memory sliding-window rate limiter used when the PostgreSQL rate limiter is unavailable."""
+    period = float(provider_limit)
+    if period <= 0:
+        return
 
-    return wrapper
+    clamped_calls = max(1, int(provider_calls))
+
+    while True:
+        wait_time = 0.0
+        with _PROVIDER_MEMORY_RATE_LIMIT_LOCK:
+            now = time.time()
+            mem_cooldown = PROVIDER_COOLDOWN_UNTIL.get(provider_name, 0.0)
+            if mem_cooldown > now:
+                wait_time = max(0.01, mem_cooldown - now)
+                if wait_time > MAX_INLINE_BAN_WAIT:
+                    raise ProviderBannedError(provider_name, wait_time, url)
+            else:
+                raw_ts = PROVIDER_MEMORY_CALL_TIMESTAMPS.get(provider_name, [])
+                valid_ts = [ts for ts in raw_ts if 0.0 <= (now - ts) < period]
+                if len(valid_ts) < clamped_calls:
+                    valid_ts.append(now)
+                    PROVIDER_MEMORY_CALL_TIMESTAMPS[provider_name] = valid_ts
+                    return
+                oldest = min(valid_ts)
+                wait_time = min(period, max(0.01, period - (now - oldest)))
+                PROVIDER_MEMORY_CALL_TIMESTAMPS[provider_name] = valid_ts
+
+        logger.info("Request limited for URL: {}, sleeping for {:.2f} seconds".format(url, wait_time))
+        interruptible_sleep(wait_time)
 
 
 def acquire_provider_rate_limit_slot(
@@ -1414,11 +1435,6 @@ def request_by_provider(provider_name: str, provider_calls: int, provider_limit:
         check_ban_pages = is_panda_rate_limit_key(provider_name)
 
         def call_requests():
-            @sleep_log_and_retry
-            @limits(calls=max(1, int(provider_calls)), period=max(0.001, float(provider_limit)), name=provider_name)
-            def fallback_in_memory(*args, **kwargs):
-                return request_with_retries(*args, **kwargs)
-
             def inner_function(*args, **kwargs):
                 calls, limit = PROVIDER_RATE_LIMIT_CONFIG.get(
                     provider_name, (int(provider_calls), float(provider_limit))
@@ -1437,10 +1453,9 @@ def request_by_provider(provider_name: str, provider_calls: int, provider_limit:
                         logger.info("Request limited for URL: {}, sleeping for {:.2f} seconds".format(url, wait_time))
                         interruptible_sleep(wait_time)
 
-                    if acquire_provider_rate_limit_slot(provider_name, calls, limit, url=url):
-                        response = request_with_retries(*args, **kwargs)
-                    else:
-                        response = fallback_in_memory(*args, **kwargs)
+                    if not acquire_provider_rate_limit_slot(provider_name, calls, limit, url=url):
+                        acquire_provider_memory_rate_limit_slot(provider_name, calls, limit, url=url)
+                    response = request_with_retries(*args, **kwargs)
 
                     req_dict = args[1] if len(args) > 1 and isinstance(args[1], dict) else kwargs
                     is_stream = bool(

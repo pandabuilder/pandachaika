@@ -16,6 +16,7 @@ import os
 import tempfile
 
 from viewer.models import Tag, Archive, Gallery, WantedGallery, ArchiveTag, FoundGallery, ArchiveManageEntry
+from viewer.models.user import COVER_VIEW_DEFAULT_PER_PAGE
 from viewer.tests.support import ClassTempMediaMixin, run_task
 
 
@@ -190,7 +191,7 @@ class PrivateURLsTest(TestCase):
         # Cover view
         response = c.get(reverse("viewer:archive-search"), {"title": "archive", "view": "cover"})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.context["results"]), 24)
+        self.assertEqual(len(response.context["results"]), COVER_VIEW_DEFAULT_PER_PAGE)
         self.assertTrue(response.context["results"].has_next())
         self.assertFalse(response.context["results"].has_previous())
         self.assertEqual(response.context["results"].paginator.count, 60)

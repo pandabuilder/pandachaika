@@ -365,6 +365,11 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             models.Index(fields=["crc32"], name="archive_crc32_idx"),
             models.Index(fields=["filesize", "filecount"], name="archive_filesize_filecount_idx"),
             models.Index(
+                fields=["id"],
+                condition=Q(public=True, binned=False),
+                name="archive_public_unbinned_id_idx",
+            ),
+            models.Index(
                 fields=["thumbnail_phash"],
                 condition=Q(thumbnail_phash__isnull=False),
                 name="archive_thumb_phash_idx",

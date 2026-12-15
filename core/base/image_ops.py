@@ -16,15 +16,19 @@ def img_to_thumbnail(
     height: float = THUMBNAIL_HEIGHT,
     wide_width: float | None = None,
 ) -> Image.Image:
-    """Downscale an image to fit in width x height. Images wider than tall use wide_width instead, when given."""
-    if im.mode != "RGB":
-        im = wide_grayscale_to_l(im).convert("RGB")
-    im = ImageOps.exif_transpose(im)
-    if wide_width is not None and im.width > im.height:
-        width = wide_width
-    im.thumbnail((width, height), Image.Resampling.LANCZOS)
+    """Downscale an image to RGB fitting in width x height, upright. Images wider than tall use wide_width instead,
+    when given. It can modify the image it receives.
 
-    return im
+    RGB and grayscale images are resized before they're converted or rotated (see downscale_upright()), so big JPEGs
+    are decoded directly at a smaller scale and grayscale pages are converted to RGB at thumbnail size.
+    """
+
+    def get_box(upright_width: int, upright_height: int) -> tuple[float, float]:
+        if wide_width is not None and upright_width > upright_height:
+            return wide_width, height
+        return width, height
+
+    return downscale_upright(im, get_box)
 
 
 def wide_grayscale_to_l(im: Image.Image) -> Image.Image:

@@ -4,7 +4,7 @@ from PIL import Image as PImage
 from PIL import UnidentifiedImageError
 import imagehash
 
-from core.base.image_ops import flatten_to_rgb
+from core.base.image_ops import flatten_to_rgb, wide_grayscale_to_l
 from core.base.utilities import sha1_from_file_object
 
 OBLIGATORY_HASH_ALGORITHMS: tuple[str, ...] = ("sha1", "phash")
@@ -17,6 +17,11 @@ def calc_sha1(fp: typing.IO[bytes]) -> str:
 
 def calc_phash(image: PImage.Image) -> str:
     """Compute the lowercase 16-char hexadecimal 64-bit pHash of a Pillow image."""
+    if image.mode != "RGBA":
+        grayscale = wide_grayscale_to_l(image)
+        if grayscale.mode == "L":
+            # phash() converts to L itself, and L -> RGB -> L gives back the same values: skip the full-size round trip.
+            return str(imagehash.phash(grayscale))
     return str(imagehash.phash(flatten_to_rgb(image)))
 
 

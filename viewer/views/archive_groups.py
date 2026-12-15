@@ -158,7 +158,8 @@ def _dynamic_builder_context(
 def _enqueue_extract_all(request: HttpRequest, archive_group: ArchiveGroup) -> HttpResponseRedirect:
     archives_qs = resolve_group_archives(archive_group, authenticated=request.user.is_authenticated, user=request.user)
     archive_pks = list(archives_qs.filter(extracted=False).values_list("pk", flat=True))
-    archive_pks = [archive_pk for archive_pk in archive_pks if not client.is_archive_extracting(archive_pk)]
+    already_extracting = client.get_active_archive_tasks_by_pk(archive_pks, "extract_worker")
+    archive_pks = [archive_pk for archive_pk in archive_pks if archive_pk not in already_extracting]
     if archive_pks:
         client.enqueue(
             args=archive_pks,

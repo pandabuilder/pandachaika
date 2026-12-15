@@ -29,6 +29,7 @@ from viewer.models import (
     WantedGallery,
 )
 from viewer.models.archive import ArchiveQuerySet
+from viewer.models.user import COVER_VIEW_DEFAULT_PER_PAGE
 from viewer.services.archive_reader import annotate_streamable, is_readable, read_from_zip_enabled
 from viewer.services.bookmarks import filter_favorite_archives
 from viewer.utils.functions import archive_search_result_to_json
@@ -170,11 +171,10 @@ def search(request: HttpRequest, mode: str = "none", tag: str | None = None) -> 
         parameters["view"] = "list"
     if "asc_desc" not in parameters or parameters["asc_desc"] == "":
         parameters["asc_desc"] = "desc"
-    if "sort" not in parameters or parameters["sort"] == "":
-        if request.user.is_authenticated:
-            parameters["sort"] = "create_date"
-        else:
-            parameters["sort"] = "public_date"
+    allowed_sort = archive_order_fields if request.user.is_authenticated else archive_public_order_fields
+    if parameters.get("sort") not in allowed_sort:
+        # Unknown values would raise a FieldError in quick_search, and would be saved in the session below.
+        parameters["sort"] = "create_date" if request.user.is_authenticated else "public_date"
     if "qsearch" in get:
         parameters["main_filters"] = False
         results = quick_search(request, parameters, display_prms)
@@ -217,6 +217,8 @@ def search(request: HttpRequest, mode: str = "none", tag: str | None = None) -> 
     # make paginator
     if parameters["view"] == "list" or json_request:
         archives_per_page = 100
+    elif parameters["view"] == "cover":
+        archives_per_page = cover_view_per_page(request)
     else:
         archives_per_page = 24
 
@@ -292,6 +294,14 @@ def search(request: HttpRequest, mode: str = "none", tag: str | None = None) -> 
     return html_response
 
 
+def cover_view_per_page(request: HttpRequest) -> int:
+    """Archives per page in the cover view: the user's own value, or the default for anonymous users."""
+    profile = getattr(request.user, "profile", None) if request.user.is_authenticated else None
+    if profile is None:
+        return COVER_VIEW_DEFAULT_PER_PAGE
+    return profile.get_cover_view_per_page()
+
+
 def filter_archives(
     request: HttpRequest,
     session_filters: dict[str, str],
@@ -330,9 +340,9 @@ def filter_archives(
         order = "gallery__" + order
 
     if session_filters["asc_desc"] == "desc":
-        results = results.order_by(F(order).desc(nulls_last=True))
+        results = results.order_by(F(order).desc(nulls_last=True), "-pk")
     else:
-        results = results.order_by(F(order).asc(nulls_last=True))
+        results = results.order_by(F(order).asc(nulls_last=True), "pk")
 
     if request_filters["title"]:
         q_formatted = "%" + request_filters["title"].replace(" ", "%") + "%"
@@ -428,9 +438,9 @@ def filter_archives(
                             elif dyn_order == "file_count":
                                 dyn_order = "filecount"
                             if dyn_asc_desc == "desc":
-                                results = results.order_by(F(dyn_order).desc(nulls_last=True))
+                                results = results.order_by(F(dyn_order).desc(nulls_last=True), "-pk")
                             else:
-                                results = results.order_by(F(dyn_order).asc(nulls_last=True))
+                                results = results.order_by(F(dyn_order).asc(nulls_last=True), "pk")
                 else:
                     results = results.filter(archive_groups=archive_group_instance)
                     if "group-order" in request_filters and request_filters["group-order"]:
@@ -456,8 +466,9 @@ def filter_archives(
 def quick_search(request: HttpRequest, parameters: DataDict, display_parameters: DataDict) -> QuerySet[Archive]:
     """Quick search of archives."""
     # sort and filter results by parameters
+    allowed_sort = archive_order_fields if request.user.is_authenticated else archive_public_order_fields
     order = "posted"
-    if parameters["sort"]:
+    if parameters.get("sort") in allowed_sort:
         order = parameters["sort"]
     if order == "rating":
         order = "gallery__" + order
@@ -468,9 +479,9 @@ def quick_search(request: HttpRequest, parameters: DataDict, display_parameters:
 
     if parameters["asc_desc"] == "desc":
         # order = '-' + order
-        results: QuerySet[Archive] = Archive.objects.order_by(F(order).desc(nulls_last=True))
+        results: QuerySet[Archive] = Archive.objects.order_by(F(order).desc(nulls_last=True), "-pk")
     else:
-        results = Archive.objects.order_by(F(order).asc(nulls_last=True))
+        results = Archive.objects.order_by(F(order).asc(nulls_last=True), "pk")
 
     if not request.user.is_authenticated:
         results = results.filter(public=True)
@@ -679,9 +690,9 @@ def filter_archives_simple(
             if x["id"] in to_use_order_fields
         ]
         if order_arguments:
-            results: ArchiveQuerySet = Archive.objects.order_by(*order_arguments)
+            results: ArchiveQuerySet = Archive.objects.order_by(*order_arguments, "-pk")
         else:
-            results = Archive.objects.order_by(F("gallery__posted").desc(nulls_last=True))
+            results = Archive.objects.order_by(F("gallery__posted").desc(nulls_last=True), "-pk")
     else:
         if authenticated:
             to_use_order_fields = archive_order_fields
@@ -704,7 +715,7 @@ def filter_archives_simple(
         else:
             order_argument = F(order).asc(nulls_last=True)
 
-        results = Archive.objects.order_by(order_argument)
+        results = Archive.objects.order_by(order_argument, "-pk" if params.get("asc_desc") == "desc" else "pk")
 
     if authenticated and "gallery__status" in params and params["gallery__status"] and params["gallery__status"] != "0":
         results = results.filter(gallery__status=params["gallery__status"])

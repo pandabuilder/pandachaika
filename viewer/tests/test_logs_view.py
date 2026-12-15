@@ -3,7 +3,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase, Client
 from django.urls import reverse
 from django.utils import timezone
-from django_db_logger.models import StatusLog
+from viewer.models import ServerLog as StatusLog
 
 
 class LogsViewTestCase(TestCase):
@@ -376,6 +376,64 @@ class LogsViewTestCase(TestCase):
         self.assertEqual(resp_invalid.status_code, 200)
         self.assertEqual(len(resp_invalid.context["time_filter_errors"]), 2)
         self.assertContains(resp_invalid, "Invalid &#x27;From&#x27; date/time")
+
+    def test_context_filters_and_json_fields(self):
+        self.client.force_login(self.admin_user)
+        logs_url = reverse("viewer:logs")
+        StatusLog.objects.all().delete()
+
+        web_log = StatusLog.objects.create(
+            logger_name="viewer.views",
+            msg="Web request log",
+            level=20,
+            source=StatusLog.Source.WEB,
+            request_id="req123456789",
+            pid=101,
+        )
+        worker_log = StatusLog.objects.create(
+            logger_name="workers.runner",
+            msg="Worker crawl log",
+            level=30,
+            source=StatusLog.Source.WORKER,
+            task_id=482,
+            batch_id="batch-abc",
+            pid=202,
+        )
+        sched_log = StatusLog.objects.create(
+            logger_name="core.workers.autoupdate",
+            msg="Scheduler run log",
+            level=40,
+            source=StatusLog.Source.SCHEDULER,
+            scheduler_name="auto_updater",
+            pid=202,
+        )
+
+        resp_source = self.client.get(logs_url, {"source": "worker", "json": "1"})
+        self.assertEqual(resp_source.status_code, 200)
+        data = resp_source.json()
+        self.assertEqual([r["id"] for r in data["results"]], [worker_log.id])
+        self.assertEqual(data["results"][0]["source"], "worker")
+        self.assertEqual(data["results"][0]["task_id"], 482)
+        self.assertEqual(data["results"][0]["batch_id"], "batch-abc")
+        self.assertEqual(data["results"][0]["pid"], 202)
+
+        resp_task = self.client.get(logs_url, {"task-id": "#482", "json": "1"})
+        self.assertEqual([r["id"] for r in resp_task.json()["results"]], [worker_log.id])
+
+        resp_batch = self.client.get(logs_url, {"batch-id": "batch-abc", "json": "1"})
+        self.assertEqual([r["id"] for r in resp_batch.json()["results"]], [worker_log.id])
+
+        resp_sched = self.client.get(logs_url, {"scheduler": "auto_updater", "json": "1"})
+        self.assertEqual([r["id"] for r in resp_sched.json()["results"]], [sched_log.id])
+
+        resp_req = self.client.get(logs_url, {"request-id": "req123456789", "json": "1"})
+        self.assertEqual([r["id"] for r in resp_req.json()["results"]], [web_log.id])
+
+        resp_bad_task = self.client.get(logs_url, {"task-id": "not-a-number"})
+        self.assertEqual(resp_bad_task.status_code, 200)
+        self.assertEqual(resp_bad_task.context["display_logs"], [])
+        self.assertTrue(any("Invalid task ID" in e for e in resp_bad_task.context["time_filter_errors"]))
+
 
 
 

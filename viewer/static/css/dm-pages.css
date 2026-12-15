@@ -411,14 +411,16 @@ a.dm-filter-link:hover { color: var(--pg-accent-blue); }
   .dm-actionbar:not(.has-selection) .dm-actionbar-extra { display: none !important; }
 }
 
-/* --- Extended search result rows (thumbnail -> metadata -> title, actions, tags, source) --- */
+/* --- Extended search result rows (thumbnail -> metadata -> title, actions, tags, source) ---
+   The cover column matches the thumbnail box (THUMBNAIL_WIDTH x THUMBNAIL_HEIGHT in core/base/image_ops.py, 250x362.5),
+   so covers are shown at their generated size. */
 .dm-ext-list {
   display: flex;
   flex-direction: column;
 }
 .dm-ext-row {
   display: grid;
-  grid-template-columns: 200px 15.5rem minmax(0, 1fr);
+  grid-template-columns: 250px 15.5rem minmax(0, 1fr);
   gap: 0.85rem 1.25rem;
   padding: 0.9rem 1rem;
   align-items: start;
@@ -434,10 +436,10 @@ a.dm-filter-link:hover { color: var(--pg-accent-blue); }
   justify-content: center;
 }
 .dm-ext-cover {
-  width: 200px;
+  width: 250px;
   max-width: 100%;
   height: auto;
-  max-height: 310px;
+  max-height: 363px;
   object-fit: contain;
   border-radius: var(--pg-radius-sm);
   border: 1px solid var(--pg-border-subtle);
@@ -548,5 +550,5 @@ a.dm-filter-link:hover { color: var(--pg-accent-blue); }
   .dm-ext-row {
     grid-template-columns: minmax(0, 1fr);
   }
-  .dm-ext-cover { width: 200px; }
+  .dm-ext-cover { width: 250px; }
 }

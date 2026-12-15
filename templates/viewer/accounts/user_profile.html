@@ -139,6 +139,13 @@
             <div class="pf-desc">The image viewer can record what you read. <span class="dm-dim">Disabled on this site (<code class="dm-code">reading_history.enable</code>).</span></div>
           </div>
         {% endif %}
+        <div class="dm-lbl px-3 pt-3 pb-1">Search</div>
+        <div class="px-3 pb-3">
+          <label class="form-label" for="{{ profile_form.cover_view_per_page.id_for_label }}">{{ profile_form.cover_view_per_page.label }}</label>
+          {{ profile_form.cover_view_per_page }}
+          {{ profile_form.cover_view_per_page.errors }}
+          <div class="form-text">Leave empty for the site default ({{ cover_view_default_per_page }}). Up to {{ cover_view_max_per_page }}.</div>
+        </div>
         <div class="p-3 border-top" style="border-color: var(--pg-border) !important;">
           <button class="btn btn-info btn-sm" type="submit"><i class="fas fa-save me-1"></i>Save account</button>
         </div>

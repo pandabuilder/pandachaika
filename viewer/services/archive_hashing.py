@@ -76,7 +76,7 @@ class ArchiveHashingService:
         images_to_update: list[Image] = []
         phash_tasks: list[tuple[str, str, str | None]] = []
         phash_task_images: list[Image] = []
-        member_to_image_map: dict[str, Image] = {}
+        open_nested: tuple[str, zipfile.ZipFile] | None = None
 
         for image, filename_tuple in ZipImageLocator(my_zip).entries_for(image_set):
             if callable(activity_cb):
@@ -100,21 +100,22 @@ class ArchiveHashingService:
                             os.path.basename(image_filename),
                         )
             else:
-                with my_zip.open(nested_zip_filename) as current_zip:
-                    nested_zip_data = io.BytesIO(current_zip.read())
-                    with zipfile.ZipFile(nested_zip_data) as my_nested_zip:
-                        with my_nested_zip.open(image_filename) as current_zip_img:
-                            if process_image_data:
-                                image.sha1 = sha1_from_file_object(current_zip_img)
-                                image.set_attributes_from_image(
-                                    current_zip_img,
-                                    my_nested_zip.getinfo(image_filename).file_size,
-                                    os.path.basename(image_filename),
-                                )
+                # Pages of a nested zip come one after the other: it's read once, not once per page.
+                if open_nested is None or open_nested[0] != nested_zip_filename:
+                    if open_nested is not None:
+                        open_nested[1].close()
+                    with my_zip.open(nested_zip_filename) as current_zip:
+                        open_nested = (nested_zip_filename, zipfile.ZipFile(io.BytesIO(current_zip.read())))
+                my_nested_zip = open_nested[1]
+                with my_nested_zip.open(image_filename) as current_zip_img:
+                    if process_image_data:
+                        image.sha1 = sha1_from_file_object(current_zip_img)
+                        image.set_attributes_from_image(
+                            current_zip_img,
+                            my_nested_zip.getinfo(image_filename).file_size,
+                            os.path.basename(image_filename),
+                        )
 
-            member_to_image_map[image_filename] = image
-            if image.image_name and image.image_name not in member_to_image_map:
-                member_to_image_map[image.image_name] = image
 
             if process_image_data:
                 images_to_update.append(image)
@@ -131,23 +132,17 @@ class ArchiveHashingService:
                     file_type=os.path.splitext(image_filename)[1],
                 )
 
-        if phash_tasks:
-            from core.base.process_pool import calculate_phash_for_zip_members_in_pool
+        if open_nested is not None:
+            open_nested[1].close()
 
-            phash_results = calculate_phash_for_zip_members_in_pool(phash_tasks)
-            for (_, image_filename, _), image in zip(phash_tasks, phash_task_images):
-                hash_val = phash_results.get(image_filename)
+        if phash_tasks:
+            from core.base.process_pool import calculate_phash_for_zip_member_tasks_in_pool
+
+            # Results are in task order: matching them by member name would mix up pages of different nested zips
+            # with the same name.
+            for image, hash_val in zip(phash_task_images, calculate_phash_for_zip_member_tasks_in_pool(phash_tasks)):
                 if hash_val:
                     image.phash = hash_val
-
-            for filename, hash_val in phash_results.items():
-                if not hash_val:
-                    continue
-                image_from_name = member_to_image_map.get(filename) or member_to_image_map.get(
-                    os.path.basename(filename)
-                )
-                if image_from_name and not image_from_name.phash:
-                    image_from_name.phash = hash_val
 
         if images_to_update:
             Image.objects.bulk_update(
@@ -276,12 +271,10 @@ class ArchiveHashingService:
                 )
 
         if phash_tasks:
-            from core.base.process_pool import calculate_phash_for_zip_members_in_pool
+            from core.base.process_pool import calculate_phash_for_zip_member_tasks_in_pool
 
-            phash_results = calculate_phash_for_zip_members_in_pool(phash_tasks)
             phash_added = 0
-            for (_, image_filename, _), image in zip(phash_tasks, phash_task_images):
-                hash_val = phash_results.get(image_filename)
+            for image, hash_val in zip(phash_task_images, calculate_phash_for_zip_member_tasks_in_pool(phash_tasks)):
                 if hash_val:
                     image.phash = hash_val
                     images_to_update_by_pk[image.pk] = image

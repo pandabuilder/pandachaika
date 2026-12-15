@@ -633,7 +633,7 @@ GET_COMMANDS: list[Command] = [
             Param("pk", f"Archive ID (repeat the parameter), at most {MAX_COMPARED_ARCHIVES}.", "integer", True, True),
             Param(
                 "algos",
-                "Hash algorithm (repeat the parameter): sha1 or phash. Defaults to both.",
+                "Hash algorithm (repeat the parameter): sha1 or phash; others are ignored. Defaults to both.",
                 multi=True,
             ),
         ),

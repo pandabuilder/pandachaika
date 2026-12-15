@@ -7,7 +7,7 @@ from django.contrib.auth.models import User
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from django_db_logger.models import StatusLog
+from viewer.models import ServerLog as StatusLog
 
 from viewer.models import Archive, DownloadEvent, Gallery, UserLongLivedToken
 from viewer.services import admin_report

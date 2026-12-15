@@ -27,11 +27,11 @@ from viewer.services.archive_reader import (
 from viewer.services.bookmarks import filter_favorite_archives
 from viewer.services.reading_history import instance_enabled, last_read, tracking_info
 from viewer.views.api.auth import get_api_context, require_user
-from viewer.views.api.common import _get_int, parse_bool_from_data_or_body
+from viewer.views.api.common import MAX_ANON_UNPAGINATED_ARCHIVES, _get_int, parse_bool_from_data_or_body
 from viewer.views.api.errors import ApiError, json_response
 from viewer.views.api.filters import MAX_API_TAG_FILTERS, simple_archive_filter
 from viewer.views.api.handlers.tasks import task_reference
-from viewer.views.head import archive_filter_keys, filter_archives
+from viewer.views.head import archive_filter_keys, archive_order_fields, filter_archives
 from viewer.views.head.common import apply_tag_filters
 from workers import client
 
@@ -49,7 +49,7 @@ def get_archive_data(data: QueryDict) -> "QuerySet[Archive]":
     # sort and filter results by parameters
     order = "create_date"
     order_data = data.get("order")
-    if order_data is not None:
+    if order_data in archive_order_fields:
         order = order_data
     if order == "rating":
         order = "gallery__" + order
@@ -58,7 +58,8 @@ def get_archive_data(data: QueryDict) -> "QuerySet[Archive]":
     if "asc" not in data:
         order = "-" + order
 
-    results = Archive.objects.order_by(order)
+    # pk breaks ties, so paging over many equal values (category, reason...) neither repeats nor skips archives.
+    results = Archive.objects.order_by(order, "-pk" if order.startswith("-") else "pk")
 
     title = data.get("title")
 
@@ -231,26 +232,37 @@ def handle_get_archive_reader(request: HttpRequest, data: QueryDict, user_is_aut
     )
 
 
+# The image viewer asks for its preload window (about a dozen pages); this bounds the query and the response.
+MAX_ARCHIVE_IMAGES_POSITIONS = 100
+
+
 def handle_get_archive_images(request: HttpRequest, data: QueryDict, user_is_authenticated: bool) -> HttpResponse:
     """URLs and sizes of the images at the requested positions (``i``, repeated), in that order: the extracted
     ones, and for logged-in users with ``viewer_read_from_zip`` on, the ones read from the zip."""
     archive_id = _archive_id(data, "archive-images")
-    positions = data.getlist("i")
-    images = Image.objects.filter(archive=archive_id, position__in=positions)
+    raw_positions = data.getlist("i")
+    if len(raw_positions) > MAX_ARCHIVE_IMAGES_POSITIONS:
+        raise ApiError.bad_request(f"At most {MAX_ARCHIVE_IMAGES_POSITIONS} image positions can be requested.")
+    try:
+        positions = [int(position) for position in raw_positions]
+    except ValueError:
+        raise ApiError.bad_request("Image positions must be integers.") from None
+    # Each image is returned once, in the order of the first time its position was requested.
+    order = {position: index for index, position in reversed(list(enumerate(positions)))}
+    images = Image.objects.filter(archive=archive_id, position__in=order)
     if not user_is_authenticated:
         images = images.filter(archive__public=True)
     from_zip = read_from_zip_enabled(user_is_authenticated)
     if from_zip:
-        images = images.filter(Q(extracted=True) | Q(zip_member__isnull=False)).select_related("archive")
+        images = images.filter(Q(extracted=True) | Q(zip_member__isnull=False))
     else:
         images = images.filter(extracted=True)
-    try:
-        ordered_images = sorted(images, key=lambda img: positions.index(str(img.position)))
-    except ValueError:
-        raise ApiError.bad_request("Image positions must be integers.") from None
+    ordered_images = sorted(images, key=lambda img: order[img.position])
     streamed = [image for image in ordered_images if from_zip and not image.extracted]
     if streamed:
-        fill_page_dimensions(streamed[0].archive, streamed)
+        # Only the archive's file is needed, fetched once instead of joined to every image row.
+        archive = Archive.objects.only("pk", "zipped").get(pk=archive_id)
+        fill_page_dimensions(archive, streamed)
     return json_response(
         [page_info(image, request, from_zip and not image.extracted) for image in ordered_images]
     )
@@ -332,6 +344,11 @@ def handle_get_archives_simple(request: HttpRequest, data: QueryDict, user_is_au
     """Archive IDs and titles matching a title or tag query (``q``, or the command's own value)."""
     q_args = data.get("q") or data.get("archives-simple") or ""
     results = simple_archive_filter(q_args, public=not user_is_authenticated)
+    if not user_is_authenticated:
+        if not q_args.strip():
+            # An empty query matches every public archive.
+            return json_response([])
+        results = results[:MAX_ANON_UNPAGINATED_ARCHIVES]
     return json_response([{"id": o.pk, "title": o.best_title} for o in results])
 
 

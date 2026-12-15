@@ -310,12 +310,7 @@ class SessionRetentionConfigAndServiceTests(SimpleTestCase):
         self.assertEqual(session_def["date_field"], "expire_date")
 
         fake_qs = MagicMock()
-        fake_pks = MagicMock()
-        fake_pks.__getitem__.side_effect = [["sess1", "sess2"], ["sess3"], []]
-        fake_qs.values_list.return_value = fake_pks
-
         fake_model = MagicMock()
-        fake_model.objects.filter.return_value.delete.side_effect = [(2, {}), (1, {})]
 
         patched_def = dict(session_def)
         patched_def["model"] = fake_model
@@ -323,11 +318,13 @@ class SessionRetentionConfigAndServiceTests(SimpleTestCase):
 
         with (
             patch("viewer.services.retention.get_entity_definitions", return_value=[patched_def]),
+            patch("viewer.services.retention.delete_in_batches", return_value=3) as delete_in_batches,
             patch("viewer.services.retention.logger"),
             patch("viewer.utils.actions.event_log"),
         ):
             res = prune_database(entity="sessions", days_override=1, dry_run=False, chunk_size=2)
 
+        delete_in_batches.assert_called_once_with(fake_model, fake_qs, 2, label=session_def["label"])
         self.assertEqual(res["total_deleted"], 3)
         self.assertEqual(res["entities"]["sessions"]["pruned"], 3)
         fake_qs.count.assert_not_called()

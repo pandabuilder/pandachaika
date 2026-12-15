@@ -333,7 +333,16 @@ class DbLogLevelConfigTests(SimpleTestCase):
         self.assertEqual(parsed["general"]["sql_log_level"], "INFO")
 
         self.assertIn("sql_log_level", EXCLUDED_SETTINGS_ATTRIBUTES)
+        self.assertIn("sql_log_batch_size", EXCLUDED_SETTINGS_ATTRIBUTES)
+        self.assertIn("sql_log_flush_interval_ms", EXCLUDED_SETTINGS_ATTRIBUTES)
+        self.assertIn("sql_log_max_queue_size", EXCLUDED_SETTINGS_ATTRIBUTES)
+        self.assertIn("sql_log_synchronous_commit", EXCLUDED_SETTINGS_ATTRIBUTES)
+        self.assertEqual(GeneralSettings().sql_log_batch_size, 50)
+        self.assertEqual(GeneralSettings().sql_log_flush_interval_ms, 250)
+        self.assertEqual(GeneralSettings().sql_log_max_queue_size, 5000)
+        self.assertFalse(GeneralSettings().sql_log_synchronous_commit)
 
         db_handler = django_settings.LOGGING["handlers"].get("db_log")
         if db_handler is not None:
             self.assertEqual(db_handler["level"], "INFO")
+            self.assertEqual(db_handler["class"], "core.base.db_log_handler.BatchedDatabaseLogHandler")

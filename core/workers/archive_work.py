@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import logging
 import traceback
 import typing
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 
 from core.base.cancellation import TaskCancelledError
 from core.base.errors import TaskFailedError
@@ -13,6 +13,36 @@ if typing.TYPE_CHECKING:
     from viewer.models import Archive
 
 logger = logging.getLogger(__name__)
+
+# Archives are loaded this many at a time by the local loops, so an "all archives" run never holds the whole table.
+ARCHIVE_LOAD_CHUNK_SIZE = 200
+
+
+def _archive_pks(archives: typing.Any) -> list[int]:
+    """The primary keys of ``archives`` (a queryset, archives or primary keys), in order and without duplicates.
+    A queryset is read with ``values_list``, without loading its rows."""
+    if hasattr(archives, "values_list"):
+        return list(dict.fromkeys(archives.values_list("pk", flat=True)))
+    return list(dict.fromkeys(int(a.pk if hasattr(a, "pk") else a) for a in archives))
+
+
+def _iter_archives(archives: typing.Any, chunk_size: int = ARCHIVE_LOAD_CHUNK_SIZE) -> Iterator["Archive"]:
+    """Iterate ``archives`` (a queryset, archives or primary keys; ``None`` for all archives), read again from the
+    database ``chunk_size`` at a time.
+
+    Only the primary keys are collected up front, so the loops don't keep every row in memory, and each archive is
+    current when it's processed (no ``refresh_from_db`` needed). Archives deleted in the meantime are skipped.
+    """
+    from viewer.models import Archive
+
+    pks = _archive_pks(Archive.objects.order_by("pk") if archives is None else archives)
+    for start in range(0, len(pks), chunk_size):
+        chunk = pks[start : start + chunk_size]
+        loaded = Archive.objects.in_bulk(chunk)
+        for pk in chunk:
+            archive = loaded.get(pk)
+            if archive is not None:
+                yield archive
 
 
 class ArchiveWorker:
@@ -28,6 +58,40 @@ class ArchiveWorker:
                 self.settings = getattr(django_settings, "CRAWLER_SETTINGS", None)
             except Exception:
                 pass
+
+    def _run_in_pool_in_chunks(
+        self,
+        archives: typing.Iterable["Archive"],
+        fn: Callable[["Archive"], typing.Any],
+        thread_name_prefix: str,
+        chunk_size: int = ARCHIVE_LOAD_CHUNK_SIZE,
+    ) -> dict[str, int]:
+        """``_run_in_pool`` over the archives that have their file, ``chunk_size`` at a time, so only one chunk of
+        archives is in memory. Returns processed / failed / skipped (no file) counts."""
+        import os
+
+        totals = {"processed": 0, "failed": 0, "skipped": 0}
+        chunk: list["Archive"] = []
+
+        def _flush() -> None:
+            for key, value in self._run_in_pool(chunk, fn, thread_name_prefix).items():
+                totals[key] += value
+            chunk.clear()
+
+        for archive in archives:
+            try:
+                has_file = bool(archive.zipped) and os.path.exists(archive.zipped.path)
+            except (ValueError, FileNotFoundError):
+                has_file = False
+            if not has_file:
+                totals["skipped"] += 1
+                continue
+            chunk.append(archive)
+            if len(chunk) >= chunk_size:
+                _flush()
+        if chunk:
+            _flush()
+        return totals
 
     def _run_in_pool(
         self,
@@ -71,16 +135,7 @@ class ArchiveWorker:
         if force_local:
             import os
             import zipfile
-            from viewer.models import Archive
-            archive_qs: typing.Iterable[Archive]
-            if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
-                archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
-            elif hasattr(archives, "filter"):
-                archive_qs = archives
-            elif archives is not None:
-                archive_qs = list(archives)
-            else:
-                archive_qs = Archive.objects.all()
+            archive_qs = _iter_archives(archives)
 
             activity_cb = getattr(self.settings, "activity_callback", None) if self.settings else None
             effective_user = user or (getattr(self.settings, "archive_user", None) if self.settings else None)
@@ -93,7 +148,6 @@ class ArchiveWorker:
                     if activity_cb:
                         activity_cb()
                     try:
-                        archive.refresh_from_db()
                         if not archive.zipped or not os.path.exists(archive.zipped.path):
                             totals["skipped"] += 1
                             continue
@@ -122,7 +176,6 @@ class ArchiveWorker:
                     if activity_cb:
                         activity_cb()
                     try:
-                        archive.refresh_from_db()
                         archive.recalc_fileinfo()
                         totals["processed"] += 1
                         if effective_user:
@@ -141,20 +194,13 @@ class ArchiveWorker:
                             traceback.format_exc(),
                         )
             else:
-                valid_archives: list[Archive] = []
-                for archive in archive_qs:
-                    try:
-                        if archive.zipped and os.path.exists(archive.zipped.path):
-                            valid_archives.append(archive)
-                            continue
-                    except (ValueError, FileNotFoundError):
-                        pass
-                    totals["skipped"] += 1
-                totals.update(self._run_in_pool(valid_archives, lambda a: a.recalc_fileinfo(), "fi_worker"))
+                pool_totals = self._run_in_pool_in_chunks(archive_qs, lambda a: a.recalc_fileinfo(), "fi_worker")
+                for key, value in pool_totals.items():
+                    totals[key] += value
             return totals
         else:
             from workers.client import enqueue
-            archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
+            archive_pks = _archive_pks(archives) if archives is not None else []
             if archives is not None and not archive_pks:
                 logger.info("No archives to recalculate file info for, not enqueueing fileinfo_worker.")
                 return None
@@ -185,31 +231,11 @@ class ArchiveWorker:
     ) -> typing.Any:
         """Enqueue or run thumbnail regeneration for all or specific archives."""
         if force_local:
-            import os
-            from viewer.models import Archive
-            archive_qs: typing.Iterable[Archive]
-            if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
-                archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
-            elif hasattr(archives, "filter"):
-                archive_qs = archives
-            elif archives is not None:
-                archive_qs = list(archives)
-            else:
-                archive_qs = Archive.objects.all()
-            skipped = 0
-            valid_archives: list[Archive] = []
-            for archive in archive_qs:
-                try:
-                    if archive.zipped and os.path.exists(archive.zipped.path):
-                        valid_archives.append(archive)
-                        continue
-                except (ValueError, FileNotFoundError):
-                    pass
-                skipped += 1
-            return {**self._run_in_pool(valid_archives, lambda a: a.generate_thumbnails(), "tn_worker"), "skipped": skipped}
+            archive_qs = _iter_archives(archives)
+            return self._run_in_pool_in_chunks(archive_qs, lambda a: a.generate_thumbnails(), "tn_worker")
         else:
             from workers.client import enqueue
-            archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
+            archive_pks = _archive_pks(archives) if archives is not None else []
             if archives is not None and not archive_pks:
                 logger.info("No archives to regenerate thumbnails for, not enqueueing thumbnails_worker.")
                 return None
@@ -272,18 +298,11 @@ class ArchiveWorker:
     ) -> dict[str, int] | None:
         """Enqueue or run image extraction for one or more archives. Run locally, returns what it did."""
         if force_local:
-            from viewer.models import Archive
             from viewer.utils.actions import event_log
 
             if archives is None:
                 return None
-            archive_qs: typing.Iterable[Archive]
-            if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
-                archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
-            elif hasattr(archives, "filter"):
-                archive_qs = archives
-            else:
-                archive_qs = list(archives)
+            archive_qs = _iter_archives(archives)
 
             activity_cb = getattr(self.settings, "activity_callback", None) if self.settings else None
             effective_user = user or (getattr(self.settings, "archive_user", None) if self.settings else None)
@@ -295,7 +314,6 @@ class ArchiveWorker:
                 if activity_cb:
                     activity_cb()
                 try:
-                    archive.refresh_from_db()
                     if archive.extracted:
                         totals["skipped"] += 1
                         continue
@@ -325,7 +343,7 @@ class ArchiveWorker:
         else:
             from workers.client import enqueue
 
-            archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
+            archive_pks = _archive_pks(archives) if archives is not None else []
             if not archive_pks:
                 return None
             enqueue(
@@ -351,18 +369,11 @@ class ArchiveWorker:
     ) -> dict[str, int] | None:
         """Enqueue or run reduction (deleting extracted images) for one or more archives. Run locally, returns what it did."""
         if force_local:
-            from viewer.models import Archive
             from viewer.utils.actions import event_log
 
             if archives is None:
                 return None
-            archive_qs: typing.Iterable[Archive]
-            if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
-                archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
-            elif hasattr(archives, "filter"):
-                archive_qs = archives
-            else:
-                archive_qs = list(archives)
+            archive_qs = _iter_archives(archives)
 
             activity_cb = getattr(self.settings, "activity_callback", None) if self.settings else None
             effective_user = user or (getattr(self.settings, "archive_user", None) if self.settings else None)
@@ -374,7 +385,6 @@ class ArchiveWorker:
                 if activity_cb:
                     activity_cb()
                 try:
-                    archive.refresh_from_db()
                     if not archive.extracted:
                         totals["skipped"] += 1
                         continue
@@ -399,7 +409,7 @@ class ArchiveWorker:
         else:
             from workers.client import enqueue
 
-            archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
+            archive_pks = _archive_pks(archives) if archives is not None else []
             if not archive_pks:
                 return None
             enqueue(
@@ -421,17 +431,10 @@ class ArchiveWorker:
     ) -> typing.Any:
         """Enqueue or run images SHA1 calculation for one or more archives. Run locally, returns what it did."""
         if force_local:
-            from viewer.models import Archive
 
             if archives is None:
                 return None
-            archive_qs: typing.Iterable[Archive]
-            if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
-                archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
-            elif hasattr(archives, "filter"):
-                archive_qs = archives
-            else:
-                archive_qs = list(archives)
+            archive_qs = _iter_archives(archives)
 
             activity_cb = getattr(self.settings, "activity_callback", None) if self.settings else None
             totals = {"processed": 0, "failed": 0}
@@ -440,7 +443,6 @@ class ArchiveWorker:
                 if activity_cb:
                     activity_cb()
                 try:
-                    archive.refresh_from_db()
                     archive.calculate_sha1_and_data_for_images()
                     totals["processed"] += 1
                 except Exception:
@@ -454,7 +456,7 @@ class ArchiveWorker:
         else:
             from workers.client import enqueue
 
-            archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
+            archive_pks = _archive_pks(archives) if archives is not None else []
             if not archive_pks:
                 return None
             task = enqueue(
@@ -476,18 +478,11 @@ class ArchiveWorker:
     ) -> typing.Any:
         """Enqueue or run the "Fill image data" tool: calculate only the image data each archive is missing."""
         if force_local:
-            from viewer.models import Archive
             from viewer.utils.actions import event_log
 
             if archives is None:
                 return None
-            archive_qs: typing.Iterable[Archive]
-            if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
-                archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
-            elif hasattr(archives, "filter"):
-                archive_qs = archives
-            else:
-                archive_qs = list(archives)
+            archive_qs = _iter_archives(archives)
 
             activity_cb = getattr(self.settings, "activity_callback", None) if self.settings else None
             is_cancelled = getattr(self.settings, "is_cancelled", None) if self.settings else None
@@ -501,7 +496,6 @@ class ArchiveWorker:
                 if activity_cb:
                     activity_cb()
                 try:
-                    archive.refresh_from_db()
                     if activity_cb:
                         setattr(archive, "_activity_callback", activity_cb)
                     result = archive.fill_missing_image_data()
@@ -533,7 +527,7 @@ class ArchiveWorker:
         else:
             from workers.client import enqueue
 
-            archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
+            archive_pks = _archive_pks(archives) if archives is not None else []
             if not archive_pks:
                 return None
             task = enqueue(
@@ -557,16 +551,9 @@ class ArchiveWorker:
     ) -> dict[str, typing.Any]:
         """Run ``operation(archive, user, reason)`` on each archive, logging an event per archive. The operation
         returns ("done", data), ("skipped", why) or ("failed", why); exceptions count as failed."""
-        from viewer.models import Archive
         from viewer.utils.actions import event_log
 
-        archive_qs: typing.Iterable[Archive]
-        if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
-            archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
-        elif hasattr(archives, "filter"):
-            archive_qs = archives
-        else:
-            archive_qs = list(archives or [])
+        archive_qs = _iter_archives(archives or [])
 
         activity_cb = getattr(self.settings, "activity_callback", None) if self.settings else None
         is_cancelled = getattr(self.settings, "is_cancelled", None) if self.settings else None
@@ -580,7 +567,6 @@ class ArchiveWorker:
             if activity_cb:
                 activity_cb()
             try:
-                archive.refresh_from_db()
                 outcome, data = operation(archive, effective_user, reason)
             except Exception:
                 outcome, data = "failed", "unexpected error, see the log"
@@ -605,7 +591,7 @@ class ArchiveWorker:
     def _enqueue_per_archive(self, archives: typing.Any, user: typing.Any, task_type: str, event_action: str) -> typing.Any:
         from workers.client import enqueue
 
-        archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
+        archive_pks = _archive_pks(archives) if archives is not None else []
         if not archive_pks:
             return None
         task = enqueue(
@@ -672,18 +658,11 @@ class ArchiveWorker:
     ) -> dict[str, int] | None:
         """Enqueue or run filetype check and conversion to ZIP. Run locally, returns what it did."""
         if force_local:
-            from viewer.models import Archive
             from viewer.utils.actions import event_log
 
             if archives is None:
                 return None
-            archive_qs: typing.Iterable[Archive]
-            if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
-                archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
-            elif hasattr(archives, "filter"):
-                archive_qs = archives
-            else:
-                archive_qs = list(archives)
+            archive_qs = _iter_archives(archives)
 
             activity_cb = getattr(self.settings, "activity_callback", None) if self.settings else None
             effective_user = user or (getattr(self.settings, "archive_user", None) if self.settings else None)
@@ -694,7 +673,6 @@ class ArchiveWorker:
                 if activity_cb:
                     activity_cb()
                 try:
-                    archive.refresh_from_db()
                     extension, result = archive.check_and_convert_to_zip()
                     if result == 2:
                         result_message = "success"
@@ -728,7 +706,7 @@ class ArchiveWorker:
         else:
             from workers.client import enqueue
 
-            archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
+            archive_pks = _archive_pks(archives) if archives is not None else []
             if not archive_pks:
                 return None
             enqueue(
@@ -751,17 +729,10 @@ class ArchiveWorker:
     ) -> dict[str, int] | None:
         """Enqueue or run marking similar archives. Run locally, returns what it did."""
         if force_local:
-            from viewer.models import Archive
 
             if archives is None:
                 return None
-            archive_qs: typing.Iterable[Archive]
-            if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
-                archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
-            elif hasattr(archives, "filter"):
-                archive_qs = archives
-            else:
-                archive_qs = list(archives)
+            archive_qs = _iter_archives(archives)
 
             activity_cb = getattr(self.settings, "activity_callback", None) if self.settings else None
             totals = {"processed": 0, "failed": 0}
@@ -770,7 +741,6 @@ class ArchiveWorker:
                 if activity_cb:
                     activity_cb()
                 try:
-                    archive.refresh_from_db()
                     archive.create_marks_for_similar_archives(use_recycled_archives=use_recycled)
                     totals["processed"] += 1
                 except Exception:
@@ -784,7 +754,7 @@ class ArchiveWorker:
         else:
             from workers.client import enqueue
 
-            archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
+            archive_pks = _archive_pks(archives) if archives is not None else []
             if not archive_pks:
                 return None
             enqueue(
@@ -1002,17 +972,10 @@ class ArchiveWorker:
     ) -> None:
         """Enqueue or run offline matching (possible matches, or auto-link) for non-match archives."""
         if force_local:
-            from viewer.models import Archive
 
             if archives is None:
                 return
-            archive_qs: typing.Iterable[Archive]
-            if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
-                archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
-            elif hasattr(archives, "filter"):
-                archive_qs = archives
-            else:
-                archive_qs = list(archives)
+            archive_qs = _iter_archives(archives)
 
             from django.conf import settings as django_settings
 
@@ -1039,7 +1002,6 @@ class ArchiveWorker:
                 if activity_cb:
                     activity_cb()
                 try:
-                    archive.refresh_from_db()
                     if archive.gallery or archive.match_type != "non-match" or not archive.zipped.name:
                         continue
                     engine.match_archive(archive)
@@ -1054,7 +1016,7 @@ class ArchiveWorker:
         else:
             from workers.client import enqueue
 
-            archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
+            archive_pks = _archive_pks(archives) if archives is not None else []
             if not archive_pks:
                 return
             options = {
@@ -1219,18 +1181,11 @@ class ArchiveWorker:
         """Enqueue or run archive publishing (zip test, image set, thumbnails, SHA1, public state) for one or more archives."""
         if force_local:
             import zipfile
-            from viewer.models import Archive
             from viewer.utils.actions import event_log
 
             if archives is None:
                 return None
-            archive_qs: typing.Iterable[Archive]
-            if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
-                archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
-            elif hasattr(archives, "filter"):
-                archive_qs = archives
-            else:
-                archive_qs = list(archives)
+            archive_qs = _iter_archives(archives)
 
             activity_cb = getattr(self.settings, "activity_callback", None) if self.settings else None
             effective_user = user or (getattr(self.settings, "archive_user", None) if self.settings else None)
@@ -1246,7 +1201,6 @@ class ArchiveWorker:
                 if activity_cb:
                     activity_cb()
                 try:
-                    archive.refresh_from_db()
                     if archive.public:
                         totals["already_public"] += 1
                         if archive.gallery and not archive.gallery.public:
@@ -1294,7 +1248,7 @@ class ArchiveWorker:
         else:
             from workers.client import enqueue
 
-            archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
+            archive_pks = _archive_pks(archives) if archives is not None else []
             if not archive_pks:
                 return None
             effective_reason = (
@@ -1330,19 +1284,12 @@ class ArchiveWorker:
         """
         selected_profile = profile or getattr(self.settings, "manga_extractor_profile", None)
         if force_local:
-            from viewer.models import Archive
             from viewer.services.archive_contextual_extractor import ContextualExtractionError
             from viewer.utils.actions import event_log
 
             if archives is None:
                 return None
-            archive_qs: typing.Iterable[Archive]
-            if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
-                archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
-            elif hasattr(archives, "filter"):
-                archive_qs = archives
-            else:
-                archive_qs = list(archives)
+            archive_qs = _iter_archives(archives)
 
             activity_cb = getattr(self.settings, "activity_callback", None) if self.settings else None
             is_cancelled_cb = getattr(self.settings, "is_cancelled", None) if self.settings else None
@@ -1365,7 +1312,6 @@ class ArchiveWorker:
                 error: str | None = None
                 res = False
                 try:
-                    archive.refresh_from_db()
                     if activity_cb:
                         setattr(archive, "_activity_callback", activity_cb)
                     if is_cancelled_cb:

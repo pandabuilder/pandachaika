@@ -1380,10 +1380,19 @@ def workers_action_api(request: HttpRequest) -> HttpResponse:
         elif action == "purge_completed_tasks":
             days = int(payload.get("days", 7))
             purge_cutoff = django_tz.now() - timedelta(days=days)
-            deleted, _ = TaskQueue.objects.filter(
-                status__in=[TaskQueue.Status.COMPLETED, TaskQueue.Status.CANCELLED],
-                finished_at__lt=purge_cutoff,
-            ).delete()
+            from viewer.services.retention import configured_chunk_size, delete_in_batches
+
+            # Batched keyset deletes: a plain .delete() makes Django's collector load every matching task (JSON
+            # args, results, tracebacks) because of the reverse SET_NULL keys.
+            deleted = delete_in_batches(
+                TaskQueue,
+                TaskQueue.objects.filter(
+                    status__in=[TaskQueue.Status.COMPLETED, TaskQueue.Status.CANCELLED],
+                    finished_at__lt=purge_cutoff,
+                ),
+                configured_chunk_size(),
+                label="Completed tasks",
+            )
             logger.info("Admin %s purged %d old tasks older than %d days", request.user, deleted, days)
             return JsonResponse(
                 {"success": True, "message": f"Purged {deleted} completed/cancelled task(s) older than {days} days."}

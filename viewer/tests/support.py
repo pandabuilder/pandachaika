@@ -143,12 +143,12 @@ def run_pending_tasks(runner: "WorkerRunner | None" = None) -> None:
 
 
 def mute_db_log_handler(test: unittest.TestCase) -> None:
-    """Stop ``DatabaseLogHandler`` writing for the rest of the test.
+    """Stop ``BatchedDatabaseLogHandler`` writing for the rest of the test.
 
-    Job threads log through it on their own autocommit connection, so their StatusLog rows would be committed outside
-    the test transaction and leak into later tests.
+    ``BatchedDatabaseLogHandler`` is already disabled by default under ``settings.TESTING``;
+    patching ``emit`` ensures tests remain isolated even if a handler is explicitly enabled.
     """
-    patcher = patch("django_db_logger.db_log_handler.DatabaseLogHandler.emit")
+    patcher = patch("core.base.db_log_handler.BatchedDatabaseLogHandler.emit")
     patcher.start()
     test.addCleanup(patcher.stop)
 

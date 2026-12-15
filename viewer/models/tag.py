@@ -1,4 +1,5 @@
 import typing
+from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 from django.db.models import QuerySet
 
@@ -43,6 +44,16 @@ class Tag(models.Model):
         constraints = [models.UniqueConstraint(fields=["scope", "name"], name="unique_scope_name")]
         indexes = [
             models.Index(fields=["name"], name="tag_name_idx"),
+            GinIndex(
+                fields=["name"],
+                name="tag_name_trgm_gin",
+                opclasses=["gin_trgm_ops"],
+            ),
+            GinIndex(
+                fields=["scope"],
+                name="tag_scope_trgm_gin",
+                opclasses=["gin_trgm_ops"],
+            ),
         ]
 
     def natural_key(self):

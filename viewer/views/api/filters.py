@@ -74,6 +74,9 @@ def filter_galleries_no_request(
     else:
         results = Gallery.objects.eligible_for_use().order_by(order)
 
+    # Defer large TOAST/JSONB columns never read by API gallery-search serializers.
+    results = results.defer("provider_metadata", "extra_provider_data")
+
     if filter_args["public"]:
         results = results.filter(public=bool(filter_args["public"]))
 

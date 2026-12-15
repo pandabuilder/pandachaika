@@ -8,7 +8,7 @@ All endpoints use the public JSON API at `/api/` (or `/jsearch/`, or slashless `
 
 ## Authentication & Access Control
 
-- **Unauthenticated requests**: Callers only receive archives marked as `public=true`. Any attempt to access a non-public archive directly returns `404 Not Found` (`{"error": {"code": "not_found", "message": "Archive does not exist."}}`). In search endpoints, non-public archives are automatically excluded.
+- **Unauthenticated requests**: Callers only receive archives marked as `public=true`. Any attempt to access a non-public archive directly returns `404 Not Found` (`{"error": {"code": "not_found", "message": "Archive does not exist."}}`). In search endpoints, non-public archives are automatically excluded. The unpaginated searches (`sha1`, `qa`, `q`, `archives-simple`) return at most 300 archives, an empty `q` / `archives-simple` returns `[]`, and `archives` / `aid` take at most 100 ids (`400` otherwise).
 - **Authenticated requests**: Passing an `Authorization: Bearer <API_TOKEN>` header or an active Django session gives access to all archives regardless of public status. Authenticated callers also receive private timestamps (`create_date`).
 - **Archive Downloads**: The `download` field provides direct access to download the zip file (`/archive/<id>/download/`). Download permission is governed by the archive's public status and user session.
 
@@ -92,7 +92,7 @@ Fetches full details for multiple archives in a single call.
 
 - **Endpoint**: `/api/`
 - **Method**: `GET`
-- **Query Parameters**: `?archives=<id>&archives=<id>...` (repeatable)
+- **Query Parameters**: `?archives=<id>&archives=<id>...` (repeatable). At most 100 without authentication (`400` otherwise).
 
 ### Example Request
 ```bash
@@ -217,7 +217,7 @@ Fetches complete page-by-page image technical metadata (dimensions, file formats
 
 - **Endpoint**: `/api/`
 - **Method**: `GET`
-- **Query Parameters**: `?aid=<id>&aid=<id>...` (repeatable)
+- **Query Parameters**: `?aid=<id>&aid=<id>...` (repeatable). At most 100 without authentication (`400` otherwise).
 
 ### Example Request
 ```bash
@@ -267,6 +267,8 @@ Reverse image search: finds all archives in the database that contain an image m
 - **Method**: `GET`
 - **Query Parameters**: `?sha1=<sha1_hex>`
 
+Each archive is listed once, however many of its pages match. Without authentication, at most 300 archives are returned.
+
 ### Example Request
 ```bash
 curl "https://example.chaika.moe/api/?sha1=356a192b7913b04c54574d18c28d46e6395428ab"
@@ -304,7 +306,7 @@ Performs a filtered archive search and returns compact archive identifiers and d
 
 - **Endpoint**: `/api/`
 - **Method**: `GET`
-- **Query Parameters**: `?qa=` plus filters from [Archive Filter Parameters](#archive-filter-parameters).
+- **Query Parameters**: `?qa=` plus filters from [Archive Filter Parameters](#archive-filter-parameters). Without authentication, at most 300 archives are returned.
 
 ### Example Request
 ```bash
@@ -331,7 +333,7 @@ Simple keyword and tag search over archive titles and tags.
 
 - **Endpoint**: `/api/`
 - **Method**: `GET`
-- **Query Parameters**: `?q=<search_text>`
+- **Query Parameters**: `?q=<search_text>`. Without authentication, an empty `q` returns `[]` and at most 300 archives are returned.
 
 Supports space-separated title keywords and comma-separated tags (with `-` and `^` prefixes).
 

@@ -4,16 +4,20 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
+from django.db import connection
 from django.test import Client, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
-from django_db_logger.models import StatusLog
+from viewer.models import ServerLog as StatusLog
 
 from core.base.config_models import RetentionSettings, PandaGalleryConfig
 from core.base.setup import Settings
 from core.workers.retention import TimedDatabasePruner
-from viewer.models import DownloadEvent, EventLog, ProcessedLinks
+from viewer.models import ArchiveFileCheck, DownloadEvent, EventLog, Gallery, ProcessedLinks
 from viewer.services.retention import (
+    _set_null_relations,
+    delete_in_batches,
     get_database_info,
     get_retention_counts,
     prune_database,
@@ -208,6 +212,56 @@ class DatabaseRetentionServiceTests(TestCase):
         self.assertEqual(res_status["total_deleted"], 1)
         self.assertFalse(StatusLog.objects.filter(pk=s_old.pk).exists())
         self.assertTrue(StatusLog.objects.filter(pk=s_recent.pk).exists())
+
+    def test_prune_task_queue_in_batches_without_loading_rows(self):
+        """Pruning the task queue reads only primary keys, nulls the reverse SET_NULL keys and deletes with plain SQL,
+        batch by batch: loading whole batches of tasks (JSON args, results, tracebacks) ran the server out of
+        memory."""
+        old_time = self.now - datetime.timedelta(days=40)
+        old_tasks = [
+            TaskQueue.objects.create(
+                task_type="web_crawler",
+                status=TaskQueue.Status.COMPLETED,
+                finished_at=old_time,
+                created_at=old_time,
+                traceback="x" * 100,
+            )
+            for _ in range(5)
+        ]
+        kept = TaskQueue.objects.create(task_type="web_crawler", status=TaskQueue.Status.PENDING, created_at=old_time)
+        check = ArchiveFileCheck.objects.create(task=old_tasks[1])
+
+        with CaptureQueriesContext(connection) as ctx:
+            res = prune_database(entity="task_queue", days_override=30, chunk_size=2)
+
+        self.assertEqual(res["total_deleted"], 5)
+        self.assertEqual(list(TaskQueue.objects.values_list("pk", flat=True)), [kept.pk])
+        check.refresh_from_db()
+        self.assertIsNone(check.task_id)
+        selects = [q["sql"] for q in ctx.captured_queries if q["sql"].startswith("SELECT")]
+        self.assertFalse([sql for sql in selects if '"traceback"' in sql])
+        deletes = [q["sql"] for q in ctx.captured_queries if q["sql"].startswith("DELETE")]
+        self.assertEqual(len(deletes), 3)
+
+    def test_delete_in_batches_walks_primary_key(self):
+        old_time = self.now - datetime.timedelta(days=100)
+        logs = [EventLog.objects.create(action="TEST_ACTION", create_date=old_time) for _ in range(7)]
+        recent = EventLog.objects.create(action="TEST_ACTION")
+
+        cutoff = self.now - datetime.timedelta(days=90)
+        deleted = delete_in_batches(EventLog, EventLog.objects.filter(create_date__lt=cutoff), chunk_size=3)
+
+        self.assertEqual(deleted, len(logs))
+        self.assertEqual(list(EventLog.objects.values_list("pk", flat=True)), [recent.pk])
+
+    def test_set_null_relations(self):
+        self.assertEqual(_set_null_relations(EventLog, "default"), [])
+        self.assertCountEqual(
+            [(m.__name__, f) for m, f in _set_null_relations(TaskQueue, "default")],
+            [("ArchiveAnalysisRun", "task"), ("ArchiveRecreation", "task"), ("ArchiveFileCheck", "task")],
+        )
+        # Cascades and delete signals keep Django's collector.
+        self.assertIsNone(_set_null_relations(Gallery, "default"))
 
     def test_prune_processed_links(self):
         old_time = self.now - datetime.timedelta(days=200)

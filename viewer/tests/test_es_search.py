@@ -553,6 +553,17 @@ class EsSearchCommandTests(TestCase):
         # under a URL prefix (viewer_main_url).
         self.assertContains(response, f'<meta name="panda-backup-root" content="{reverse("viewer:main-page")}">', html=False)
 
+    def test_constellation_page(self) -> None:
+        client = MagicMock()
+        client.indices.exists.side_effect = lambda index: index == django_settings.ES_GALLERY_INDEX_NAME
+        with override_settings(ES_ENABLED=True), patch.object(es_views, "es_client", client):
+            response = self.client.get(reverse("viewer:constellation"))
+        self.assertContains(response, 'data-indexes="gallery"')
+        self.assertContains(response, "/static/constellation/", html=False)
+        with override_settings(ES_ENABLED=False):
+            response = self.client.get(reverse("viewer:constellation"))
+        self.assertContains(response, "Elasticsearch is disabled")
+
 
 @unittest.skipUnless(es_available(), "Elasticsearch is not available")
 class EsSearchLiveTests(TestCase):
