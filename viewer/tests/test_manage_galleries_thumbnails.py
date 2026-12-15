@@ -19,7 +19,7 @@ class ManageGalleriesThumbnailTests(ClassTempMediaMixin, TestCase):
             gid="1", provider="panda", title="Missing", thumbnail_url="https://example.com/t/1.jpg"
         )
         cls.no_url = Gallery.objects.create(gid="2", provider="panda", title="No URL", thumbnail_url="")
-        cls.null_url = Gallery.objects.create(gid="3", provider="panda", title="Null URL", thumbnail_url=None)
+        cls.empty_url = Gallery.objects.create(gid="3", provider="panda", title="Empty URL")
         cls.has_thumb = Gallery.objects.create(
             gid="4", provider="panda", title="Has thumb", thumbnail_url="https://example.com/t/4.jpg"
         )

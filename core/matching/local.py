@@ -11,7 +11,6 @@ from collections.abc import Callable, Sequence
 from difflib import SequenceMatcher
 from functools import cached_property
 
-from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 
 from core.base.comparison import get_list_closer_text_from_list
@@ -241,18 +240,12 @@ class LocalCrc32Matcher(LocalMatcher):
 
 
 class _ItemHashMatcher(LocalMatcher):
-    """Galleries whose stored image hashes ("hash-compare" ItemProperties) equal the archive's."""
+    """Galleries whose stored thumbnail pHash equals the archive's or one of its pages' pHash."""
 
-    def gallery_ids_with_hash(self, algorithm: str, value: str) -> list[int]:
-        from viewer.models import Gallery, ItemProperties
+    def gallery_ids_with_phash(self, value: str) -> list[int]:
+        from viewer.models import Gallery
 
-        gallery_type = ContentType.objects.get_for_model(Gallery)
-        return [
-            int(object_id)
-            for object_id in ItemProperties.objects.filter(
-                content_type=gallery_type, tag="hash-compare", name=algorithm, value=value
-            ).values_list("object_id", flat=True)
-        ]
+        return list(Gallery.objects.filter(thumbnail_phash=value).values_list("pk", flat=True))
 
 
 class LocalThumbnailHashMatcher(_ItemHashMatcher):
@@ -260,24 +253,19 @@ class LocalThumbnailHashMatcher(_ItemHashMatcher):
     type = "hash_thumbnail"
 
     def find(self, target: MatchTarget, cutoff: float, max_matches: int) -> list[MatchCandidate]:
-        from viewer.models import Archive, ItemProperties
+        from viewer.models import Archive
 
         if target.archive_id is None:
             return []
-        archive_type = ContentType.objects.get_for_model(Archive)
-        candidates: list[MatchCandidate] = []
-        for algorithm, value in ItemProperties.objects.filter(
-            content_type=archive_type, object_id=target.archive_id, tag="hash-compare"
-        ).values_list("name", "value"):
-            candidates.extend(
-                self.gallery_candidates(
-                    target,
-                    self.gallery_ids_with_hash(algorithm, value),
-                    max_matches,
-                    match_type="hash_thumbnail_{}".format(algorithm),
-                )
-            )
-        return candidates
+        phash = Archive.objects.filter(pk=target.archive_id).values_list("thumbnail_phash", flat=True).first()
+        if not phash:
+            return []
+        return self.gallery_candidates(
+            target,
+            self.gallery_ids_with_phash(phash),
+            max_matches,
+            match_type="hash_thumbnail_phash",
+        )
 
 
 class LocalImageHashMatcher(_ItemHashMatcher):
@@ -285,24 +273,22 @@ class LocalImageHashMatcher(_ItemHashMatcher):
     type = "hash_image"
 
     def find(self, target: MatchTarget, cutoff: float, max_matches: int) -> list[MatchCandidate]:
-        from viewer.models import Image, ItemProperties
+        from viewer.models import Image
 
         if target.archive_id is None:
             return []
-        image_type = ContentType.objects.get_for_model(Image)
-        positions = dict(Image.objects.filter(archive_id=target.archive_id).values_list("pk", "position"))
-        if not positions:
-            return []
         candidates: list[MatchCandidate] = []
-        for object_id, algorithm, value in ItemProperties.objects.filter(
-            content_type=image_type, object_id__in=list(positions), tag="hash-compare"
-        ).values_list("object_id", "name", "value"):
+        for position, phash in Image.objects.filter(
+            archive_id=target.archive_id, phash__isnull=False
+        ).values_list("position", "phash"):
+            if not phash:
+                continue
             candidates.extend(
                 self.gallery_candidates(
                     target,
-                    self.gallery_ids_with_hash(algorithm, value),
+                    self.gallery_ids_with_phash(phash),
                     max_matches,
-                    match_type="hash_image_{}_{}".format(positions.get(int(object_id)), algorithm),
+                    match_type="hash_image_{}_phash".format(position),
                 )
             )
         return candidates

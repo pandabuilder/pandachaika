@@ -5,9 +5,6 @@
 
 {% block extra_head %}
   {% load compress %}
-  {% compress css %}
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-  {% endcompress %}
   <style>
     .dm-tool-controls .form-control-sm { max-width: 10rem; }
     .dm-tool-controls .task-status .btn { white-space: nowrap; }
@@ -143,6 +140,26 @@
 
         <div class="dm-tool">
           <div class="dm-tool-info">
+            <div class="dm-tool-name"><i class="fas fa-arrows-alt-h"></i>Regenerate small wide thumbnails
+              <span class="badge {% if counts.small_wide_thumbs %}bg-warning text-dark{% else %}dm-badge-outline text-secondary{% endif %} ms-1" title="Archives with a cover wider than tall, made at the old width">{{ counts.small_wide_thumbs }}</span>
+            </div>
+            <div class="dm-tool-desc">Remakes the covers wider than tall that are still 250px wide, at twice the width, so they stay sharp in the /search/ cover view.</div>
+          </div>
+          <div class="dm-tool-controls">
+            {% if active_tasks.regenerate_wide_thumbs %}
+              {% task_status active_tasks.regenerate_wide_thumbs %}
+            {% else %}
+              <form action="{% url 'viewer:tools-id' 'regenerate_wide_thumbs' %}" method="POST" class="task-action" data-task-fluid="true"
+                    hx-post="{% url 'viewer:tools-id' 'regenerate_wide_thumbs' %}" hx-target="this" hx-swap="outerHTML">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-outline-info"><i class="fas fa-play me-1"></i>Run</button>
+              </form>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="dm-tool">
+          <div class="dm-tool-info">
             <div class="dm-tool-name"><i class="fas fa-images"></i>Regenerate all thumbnails</div>
             <div class="dm-tool-desc">Replaces the thumbnail of every archive. Might be slow.</div>
           </div>
@@ -190,6 +207,42 @@
             {% else %}
               <form action="{% url 'viewer:tools-id' 'cleanup_media_dirs' %}" method="POST" class="task-action"
                     hx-post="{% url 'viewer:tools-id' 'cleanup_media_dirs' %}" hx-target="this" hx-swap="outerHTML">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-outline-info"><i class="fas fa-play me-1"></i>Run</button>
+              </form>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="dm-tool" data-dm-filter-text="backfill zip members entries pages folders interleaved page order upgrade">
+          <div class="dm-tool-info">
+            <div class="dm-tool-name"><i class="fas fa-map-marker-alt"></i>Store the zip entry of pages</div>
+            <div class="dm-tool-desc">Run once after upgrading (migration 0258): records where each page of the existing archives is in its zip, without changing which page is shown, and marks the archives whose pages from different folders are interleaved (<code>folder_page_order</code>, fixed with "Fix page order" in Manage archives). Reads the archives that still have pages without an entry, so running it again is quick. Same as <code>manage.py backfill_zip_members</code>.</div>
+          </div>
+          <div class="dm-tool-controls">
+            {% if active_tasks.backfill_zip_members %}
+              {% task_status active_tasks.backfill_zip_members %}
+            {% else %}
+              <form action="{% url 'viewer:tools-id' 'backfill_zip_members' %}" method="POST" class="task-action" data-task-fluid="true"
+                    hx-post="{% url 'viewer:tools-id' 'backfill_zip_members' %}" hx-target="this" hx-swap="outerHTML">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-outline-info"><i class="fas fa-play me-1"></i>Run</button>
+              </form>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="dm-tool" data-dm-filter-text="backfill image sizes width height dimensions thumbnails slow pages missing files">
+          <div class="dm-tool-info">
+            <div class="dm-tool-name"><i class="fas fa-ruler-combined"></i>Store missing image sizes</div>
+            <div class="dm-tool-desc">Stores the width and height of the page images, page thumbnails and archive, gallery and mention thumbnails saved without them (by older extractions, for instance). Without a stored size, the file is read again every time its page or archive is loaded. Files missing from disk keep an empty size. Only rows without a size are read, so running it again is quick. Same as <code>manage.py backfill_image_sizes</code>.</div>
+          </div>
+          <div class="dm-tool-controls">
+            {% if active_tasks.backfill_image_sizes %}
+              {% task_status active_tasks.backfill_image_sizes %}
+            {% else %}
+              <form action="{% url 'viewer:tools-id' 'backfill_image_sizes' %}" method="POST" class="task-action" data-task-fluid="true"
+                    hx-post="{% url 'viewer:tools-id' 'backfill_image_sizes' %}" hx-target="this" hx-swap="outerHTML">
                 {% csrf_token %}
                 <button type="submit" class="btn btn-sm btn-outline-info"><i class="fas fa-play me-1"></i>Run</button>
               </form>

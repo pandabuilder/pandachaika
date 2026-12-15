@@ -1,9 +1,7 @@
 from django.contrib.auth.models import User
-from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
 
 from viewer.models import Archive, ArchiveManageEntry, Gallery
-from viewer.models.common import ItemProperties
 from viewer.services.archive_similarity import ArchiveSimilarityService
 
 
@@ -57,16 +55,8 @@ class ArchiveSimilarityMarksTest(TestCase):
         self.assertEqual(self.marks(archive)["same_title"].mark_comment, "kept")
 
     def test_gallery_phash_mark_is_cleared_once_the_thumbnails_match(self) -> None:
-        gallery = Gallery.objects.create(gid="1", provider="panda", title="G")
-        archive = Archive.objects.create(title="A", gallery=gallery, user=self.user)
-        gallery_type = ContentType.objects.get_for_model(Gallery)
-        archive_type = ContentType.objects.get_for_model(Archive)
-        ItemProperties.objects.create(
-            content_type=gallery_type, object_id=gallery.pk, tag="hash-compare", name="phash", value="0" * 16
-        )
-        archive_hash = ItemProperties.objects.create(
-            content_type=archive_type, object_id=archive.pk, tag="hash-compare", name="phash", value="0" * 15 + "f"
-        )
+        gallery = Gallery.objects.create(gid="1", provider="panda", title="G", thumbnail_phash="0" * 16)
+        archive = Archive.objects.create(title="A", gallery=gallery, user=self.user, thumbnail_phash="0" * 15 + "f")
 
         ArchiveSimilarityService.create_phash_gallery_similarity_mark(archive)
 
@@ -74,8 +64,8 @@ class ArchiveSimilarityMarksTest(TestCase):
         self.assertIn("(max is 16): 1", mark.mark_comment)
         self.assertAlmostEqual(mark.mark_priority or 0.0, 1 / 16 * 2.0)
 
-        archive_hash.value = "0" * 16
-        archive_hash.save()
+        archive.thumbnail_phash = "0" * 16
+        archive.save(update_fields=["thumbnail_phash"])
 
         ArchiveSimilarityService.create_phash_gallery_similarity_mark(archive)
 

@@ -13,14 +13,14 @@ from django.utils.translation import gettext_lazy as _
 
 
 class EventLog(models.Model):
-    content_type = models.ForeignKey(ContentType, null=True, on_delete=models.SET_NULL)
+    content_type = models.ForeignKey(ContentType, null=True, on_delete=models.SET_NULL, db_index=False)
     object_id = models.PositiveBigIntegerField(null=True)
     content_object = GenericForeignKey("content_type", "object_id")
-    action = models.CharField(max_length=50, db_index=True)
-    reason = models.CharField(max_length=200, blank=True, null=True, default="")
-    data = models.CharField(max_length=2000, blank=True, null=True, default="")
-    result = models.CharField(max_length=200, blank=True, null=True, default="")
-    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    action = models.CharField(max_length=50)
+    reason = models.CharField(max_length=200, blank=True, default="")
+    data = models.CharField(max_length=2000, blank=True, default="")
+    result = models.CharField(max_length=200, blank=True, default="")
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, db_index=False)
     create_date = models.DateTimeField(default=django_tz.now, db_index=True)
 
     class Meta:
@@ -30,6 +30,10 @@ class EventLog(models.Model):
             ("read_all_logs", "Can view a general log from all users"),
             ("read_activity_logs", "Can view a general log for all activity, no users"),
         )
+        indexes = [
+            models.Index(fields=["user", "-create_date"], name="eventlog_user_created_idx"),
+            models.Index(fields=["action", "-create_date"], name="eventlog_action_created_idx"),
+        ]
 
 
 # Generalization of the Auto_Search system, allowing multiple links per provider, and different frequencies.
@@ -338,7 +342,7 @@ class MonitoredLinkRun(models.Model):
         NO_RESPONSE = "no_response", _("No response")
         REPEATED_PAGE = "repeated_page", _("Next page didn't change")
 
-    monitored_link = models.ForeignKey(MonitoredLink, on_delete=models.CASCADE, related_name="runs")
+    monitored_link = models.ForeignKey(MonitoredLink, on_delete=models.CASCADE, related_name="runs", db_index=False)
     provider = models.ForeignKey("viewer.Provider", on_delete=models.SET_NULL, null=True, blank=True)
     kind = models.CharField(max_length=20, choices=Kind.choices)
     started = models.DateTimeField(default=django_tz.now, db_index=True)
@@ -431,19 +435,19 @@ class MonitoredLinkRun(models.Model):
 
 class DownloadEventQuerySet(models.QuerySet):
     def in_progress(self, **kwargs: typing.Any) -> QuerySet:
-        return self.filter(completed=False, **kwargs)
+        return self.filter(status__in=DownloadEvent.ACTIVE_STATUSES, **kwargs)
 
     def queued(self, **kwargs: typing.Any) -> QuerySet:
-        return self.filter(completed=False, failed=False, status=DownloadEvent.Status.QUEUED, **kwargs)
+        return self.filter(status=DownloadEvent.Status.QUEUED, **kwargs)
 
     def downloading(self, **kwargs: typing.Any) -> QuerySet:
-        return self.filter(completed=False, failed=False, status=DownloadEvent.Status.IN_PROGRESS, **kwargs)
+        return self.filter(status=DownloadEvent.Status.IN_PROGRESS, **kwargs)
 
     def completed(self, **kwargs: typing.Any) -> QuerySet:
-        return self.filter(completed=True, failed=False, **kwargs)
+        return self.filter(status=DownloadEvent.Status.COMPLETED, **kwargs)
 
     def failed(self, **kwargs: typing.Any) -> QuerySet:
-        return self.filter(failed=True, **kwargs)
+        return self.filter(status__in=DownloadEvent.FAILED_STATUSES, **kwargs)
 
 
 class DownloadEventManager(models.Manager["DownloadEvent"]):
@@ -475,13 +479,15 @@ class DownloadEvent(models.Model):
         FAILED = "failed", "Failed"
         CANCELLED = "cancelled", "Cancelled"
 
+    ACTIVE_STATUSES = (Status.QUEUED, Status.IN_PROGRESS)
+    TERMINAL_STATUSES = (Status.COMPLETED, Status.FAILED, Status.CANCELLED)
+    FAILED_STATUSES = (Status.FAILED, Status.CANCELLED)
+
     name = models.CharField()
     archive = models.ForeignKey("viewer.Archive", on_delete=models.SET_NULL, blank=True, null=True)
     gallery = models.ForeignKey("viewer.Gallery", on_delete=models.SET_NULL, blank=True, null=True)
     progress = models.FloatField(default=0.0)
     total_size = models.BigIntegerField(default=0)
-    failed = models.BooleanField(default=False)
-    completed = models.BooleanField(default=False)
     method = models.CharField()
     agent = models.CharField()
     download_id = models.CharField()
@@ -489,15 +495,14 @@ class DownloadEvent(models.Model):
         max_length=20,
         choices=Status.choices,
         default=Status.IN_PROGRESS,
-        db_index=True,
     )
-    provider = models.CharField(max_length=50, blank=True, default="", db_index=True)
+    provider = models.CharField(max_length=50, blank=True, default="")
     download_url = models.TextField(blank=True, default="")
     request_options = models.JSONField(default=dict, blank=True)
     attempts = models.IntegerField(default=0)
     max_attempts = models.IntegerField(default=3)
     error_message = models.TextField(blank=True, default="")
-    priority = models.IntegerField(default=10, db_index=True)
+    priority = models.IntegerField(default=10)
     worker_pid = models.IntegerField(blank=True, null=True)
     create_date = models.DateTimeField(auto_now_add=True)
     started_date = models.DateTimeField("Started date", blank=True, null=True)
@@ -505,21 +510,34 @@ class DownloadEvent(models.Model):
 
     objects = DownloadEventManager()
 
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["status", "priority", "create_date"],
+                condition=models.Q(status__in=["queued", "in_progress"]),
+                name="downloadevent_active_idx",
+            ),
+            models.Index(fields=["create_date"], name="downloadevent_created_idx"),
+            models.Index(
+                fields=["completed_date"],
+                condition=models.Q(completed_date__isnull=False),
+                name="downloadevent_completed_idx",
+            ),
+        ]
+
+    @property
+    def completed(self) -> bool:
+        """True once the download has reached any terminal state (completed, failed, or cancelled)."""
+        return self.status in self.TERMINAL_STATUSES
+
+    @property
+    def failed(self) -> bool:
+        """True when the download failed or was cancelled."""
+        return self.status in self.FAILED_STATUSES
+
     @property
     def effective_status(self) -> str:
-        """Return the effective status resolving any discrepancies with completed/failed booleans."""
-        if self.completed:
-            if self.failed:
-                if self.status in (self.Status.FAILED, self.Status.CANCELLED):
-                    return self.status
-                return self.Status.FAILED
-            if self.status != self.Status.COMPLETED:
-                return self.Status.COMPLETED
-            return self.status
-        if self.failed:
-            if self.status in (self.Status.FAILED, self.Status.CANCELLED):
-                return self.status
-            return self.Status.FAILED
+        """Return the canonical download status."""
         return self.status
 
     @property
@@ -535,32 +553,14 @@ class DownloadEvent(models.Model):
                 return str(archive_gallery.provider)
         return ""
 
-    def sync_status_with_flags(self) -> None:
-        """Synchronize status and completed/failed booleans."""
-        if self.completed:
-            if self.failed:
-                if self.status not in (self.Status.FAILED, self.Status.CANCELLED):
-                    self.status = self.Status.FAILED
-            else:
-                if self.status != self.Status.COMPLETED:
-                    self.status = self.Status.COMPLETED
-        elif self.failed:
-            self.completed = True
-            if self.status not in (self.Status.FAILED, self.Status.CANCELLED):
-                self.status = self.Status.FAILED
-        elif self.status == self.Status.COMPLETED:
-            self.completed = True
-        elif self.status in (self.Status.FAILED, self.Status.CANCELLED):
-            self.completed = True
-            self.failed = True
-
     def _recycle_empty_archive(self, reason: str = "") -> None:
         if self.archive_id:
             try:
                 archive = self.archive
                 if archive and not archive.crc32 and not archive.is_recycled():
-                    qs = DownloadEvent.objects.filter(archive_id=archive.pk, completed=False).exclude(
-                        status__in=[self.Status.COMPLETED, self.Status.FAILED, self.Status.CANCELLED]
+                    qs = DownloadEvent.objects.filter(
+                        archive_id=archive.pk,
+                        status__in=self.ACTIVE_STATUSES,
                     )
                     if self.pk:
                         qs = qs.exclude(pk=self.pk)
@@ -570,41 +570,29 @@ class DownloadEvent(models.Model):
                 pass
 
     def save(self, *args: typing.Any, **kwargs: typing.Any) -> None:
-        orig_status = self.status
-        orig_completed = self.completed
-        orig_failed = self.failed
-
-        self.sync_status_with_flags()
-
-        update_fields = kwargs.get("update_fields")
-        if update_fields is not None:
-            update_fields_set = set(update_fields)
-            state_fields = {"status", "completed", "failed"}
-            if (
-                bool(update_fields_set & state_fields)
-                or self.status != orig_status
-                or self.completed != orig_completed
-                or self.failed != orig_failed
-            ):
-                update_fields_set.update(state_fields)
-            kwargs["update_fields"] = list(update_fields_set)
-
         super().save(*args, **kwargs)
 
-        if self.status in (self.Status.FAILED, self.Status.CANCELLED) or self.failed:
+        if getattr(self, "_finished_download", False):
+            self._finished_download = False
+            if self.archive_id and self.status == self.Status.COMPLETED:
+                from viewer.services.archive_recreation import schedule_ingest_optimization
+
+                schedule_ingest_optimization(self.archive_id, "download")
+
+        if self.status in self.FAILED_STATUSES:
             self._recycle_empty_archive(
                 reason=f"Download {self.status}: {self.error_message or 'Download failed'}"
             )
 
     def finish_download(self):
         self.progress = 100
-        self.completed = True
         self.status = self.Status.COMPLETED
         self.completed_date = django_tz.now()
+        # Saving it queues the optimization of the downloaded archive (archive_recreation.ingest), once the
+        # downloader's checks are done.
+        self._finished_download = True
 
     def set_as_failed(self, error_message: str = ""):
-        self.failed = True
-        self.completed = True
         self.status = self.Status.FAILED
         if error_message:
             self.error_message = error_message
@@ -614,8 +602,6 @@ class DownloadEvent(models.Model):
         )
 
     def set_as_cancelled(self):
-        self.failed = True
-        self.completed = True
         self.status = self.Status.CANCELLED
         self.completed_date = django_tz.now()
         self._recycle_empty_archive(reason="Download cancelled")

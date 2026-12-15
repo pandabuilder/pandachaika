@@ -13,13 +13,46 @@
           </form>
           <div class="dropdown">
             <button class="btn btn-primary btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown">Match</button>
-            <div class="dropdown-menu dropdown-menu-end bg-dark border-secondary">
-              <a class="dropdown-item text-light small" href="#" onclick="sendJSONAPICommand('{% url 'viewer:api-v1-remote' %}', 'match_archive', {archive: {{ archive.pk }}, match_filter: ''}); return false;">All</a>
+            <div class="dropdown-menu dropdown-menu-end bg-dark border-secondary" id="archive-match-menu"
+                 data-url="{% url 'viewer:api-v1-remote' %}" data-archive="{{ archive.pk }}">
+              <button type="button" class="dropdown-item text-light small" data-match-filter="">All</button>
               {% for matcher, priority in matchers %}
-                <a class="dropdown-item text-light small" href="#" onclick="sendJSONAPICommand('{% url 'viewer:api-v1-remote' %}', 'match_archive', {archive: {{ archive.pk }}, match_filter: '{{ matcher }}'}); return false;">{{ matcher }}</a>
+                <button type="button" class="dropdown-item text-light small" data-match-filter="{{ matcher }}">{{ matcher }}</button>
               {% endfor %}
             </div>
           </div>
+          <script>
+            // Match dropdown: runs match_archive through the remote API and shows the answer as a toast (js/pg-notify.js).
+            (function () {
+              const menu = document.getElementById('archive-match-menu');
+              menu.addEventListener('click', function (event) {
+                const item = event.target.closest('[data-match-filter]');
+                if (!item) return;
+                const toast = function (message, type) { window.PG.toast(message, { type: type }); };
+                const headers = { 'Content-Type': 'application/json' };
+                const csrf = document.querySelector('input[name="csrfmiddlewaretoken"]');
+                if (csrf) headers['X-CSRFToken'] = csrf.value;
+                // API token saved on the profile page, if any; otherwise the session cookie authenticates.
+                try { const token = localStorage.getItem('activeUserToken'); if (token) headers.Authorization = 'Bearer ' + token; } catch (err) { /* ignore */ }
+                fetch(menu.dataset.url, {
+                  method: 'POST',
+                  headers: headers,
+                  credentials: 'same-origin',
+                  body: JSON.stringify({ operation: 'match_archive', args: { archive: Number(menu.dataset.archive), match_filter: item.dataset.matchFilter } }),
+                })
+                  .then(function (response) {
+                    return response.json().catch(function () { throw new Error('Could not parse server response (HTTP ' + response.status + ')'); });
+                  })
+                  .then(function (data) {
+                    // API error envelope: {"error": {"code": "...", "message": "..."}}
+                    if (data.error) toast(typeof data.error === 'object' ? data.error.message : data.error, 'error');
+                    else if ('message' in data) toast(data.message, 'success');
+                    else toast('Could not parse server response', 'error');
+                  })
+                  .catch(function (err) { toast(err.message || 'Request failed', 'error'); });
+              });
+            })();
+          </script>
           <form method="POST" action="{% url 'viewer:archive-update-tool' archive.pk 'clear-possible-matches' %}" class="d-inline">
             {% csrf_token %}
             <button type="submit" class="btn btn-sm btn-outline-danger">Clear possible matches</button>

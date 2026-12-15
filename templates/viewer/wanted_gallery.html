@@ -5,9 +5,6 @@
 {% block sidebar %}{% endblock %}
 
 {% block extra_head %}
-  {% compress css %}
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-  {% endcompress %}
   {% if can_change %}
     {% load django_vite %}
     {% vite_asset 'src/main.tsx' app="admin_widgets" %}

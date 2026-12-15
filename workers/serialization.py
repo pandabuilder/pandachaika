@@ -24,6 +24,7 @@ EXCLUDED_SETTINGS_ATTRIBUTES = {
     "db_engine",
     "MEDIA_ROOT",
     "STATIC_ROOT",
+    "STATIC_OVERRIDES_DIR",
     "default_dir",
     "log_location",
     "log_level",

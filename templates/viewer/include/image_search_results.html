@@ -71,7 +71,9 @@
                 {% endif %}
                 <div class="is-card-badges">
                   {% for mtype in result.match_types %}
-                    <span class="badge {% if mtype == 'sha1' %}is-badge-sha1{% else %}is-badge-phash{% endif %}">{{ mtype|upper }}</span>
+                    <span class="badge {% if mtype == 'sha1' %}is-badge-sha1{% else %}is-badge-phash{% endif %}">
+                      {{ mtype|upper }}{% if mtype == 'phash' and result.phash_distance %} · d={{ result.phash_distance }}{% endif %}
+                    </span>
                   {% endfor %}
                 </div>
                 <span class="is-card-page">Page {{ result.image.archive_position }}</span>
@@ -132,7 +134,9 @@
                 <td class="text-end" data-dm-value="{{ result.image.archive_position }}">{{ result.image.archive_position }}</td>
                 <td class="text-nowrap">
                   {% for mtype in result.match_types %}
-                    <span class="badge {% if mtype == 'sha1' %}is-badge-sha1{% else %}is-badge-phash{% endif %} me-1">{{ mtype|upper }}</span>
+                    <span class="badge {% if mtype == 'sha1' %}is-badge-sha1{% else %}is-badge-phash{% endif %} me-1">
+                      {{ mtype|upper }}{% if mtype == 'phash' and result.phash_distance %} · d={{ result.phash_distance }}{% endif %}
+                    </span>
                   {% endfor %}
                 </td>
                 <td class="text-end text-nowrap">

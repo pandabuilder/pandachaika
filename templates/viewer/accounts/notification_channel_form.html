@@ -5,9 +5,6 @@
 
 {% block extra_head %}
   {% load compress %}
-  {% compress css %}
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-  {% endcompress %}
   <style>
     .nt-event { border: 1px solid var(--pg-border-subtle); border-radius: 6px; background: var(--pg-bg-inset); padding: 0.5rem 0.75rem 0.5rem 2.6rem; margin-bottom: 0.5rem; }
     .nt-event .form-check-input { margin-left: -1.85rem; cursor: pointer; }

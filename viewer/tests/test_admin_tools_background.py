@@ -94,6 +94,40 @@ class AdminToolsBackgroundTests(TestCase):
         data = json.loads(resp.content)
         self.assertEqual(data["error"], "Thumbnails worker is already running.")
 
+    def test_regenerate_wide_thumbs_enqueues_only_small_wide_covers(self):
+        def create(title, width, height, **kwargs):
+            return Archive.objects.create(
+                title=title,
+                thumbnail=f"thumbs/{title}.jpg",
+                thumbnail_width=width,
+                thumbnail_height=height,
+                user=self.admin_user,
+                **kwargs,
+            )
+
+        small_wide = create("small_wide", 250, 177)
+        create("big_wide", 500, 354)
+        create("tall", 250, 354)
+        create("deleted", 250, 177, file_deleted=True)
+        Archive.objects.create(title="no_thumb", thumbnail="", user=self.admin_user)
+
+        resp = self.client.post(reverse("viewer:tools-api", args=["regenerate_wide_thumbs"]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("for 1 archives", json.loads(resp.content)["message"])
+        task = TaskQueue.objects.filter(task_type="thumbnails_worker").latest("pk")
+        self.assertEqual(task.args, [small_wide.pk])
+        self.assertTrue(task.options.get("wide"))
+
+        page = self.client.get(reverse("viewer:tools"))
+        self.assertEqual(page.context["counts"]["small_wide_thumbs"], 1)
+        self.assertEqual(page.context["active_tasks"]["regenerate_wide_thumbs"], task)
+        self.assertNotIn("generate_missing_thumbs", page.context["active_tasks"])
+
+    def test_regenerate_wide_thumbs_without_archives(self):
+        resp = self.client.post(reverse("viewer:tools-api", args=["regenerate_wide_thumbs"]))
+        self.assertEqual(json.loads(resp.content)["message"], "No archives with small wide thumbnails found.")
+        self.assertFalse(TaskQueue.objects.filter(task_type="thumbnails_worker").exists())
+
     def test_calculate_missing_info_view_no_archives(self):
         resp = self.client.post(reverse("viewer:tools-id", args=["calculate_missing_info"]), HTTP_REFERER="/tools/")
         self.assertEqual(resp.status_code, 302)

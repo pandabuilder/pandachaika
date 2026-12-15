@@ -437,7 +437,7 @@ class ExtrasIntegrationTests(TestCase):
             is_shared=False,
         )
 
-        # Anonymous can use public preset on Search, RSS, and Reader API
+        # Anonymous can use public preset on Search and RSS. The reader API (the image viewer's) needs a login.
         search_res = self.client.get(reverse("viewer:archive-search"), {"preset": pub_preset.slug, "json": "1"})
         self.assertEqual([a["id"] for a in json.loads(search_res.content)["archives"]], [self.pub_archive.pk])
 
@@ -448,15 +448,17 @@ class ExtrasIntegrationTests(TestCase):
         self.assertNotContains(rss_res, "Private Beta")
 
         api_res = self.client.get(reverse("viewer:api-v1"), {"archives-browse": "", "preset": pub_preset.slug})
-        self.assertEqual(api_res.status_code, 200)
-        self.assertEqual([a["id"] for a in api_res.json()["objects"]], [self.pub_archive.pk])
+        self.assertEqual(api_res.status_code, 401)
 
         # Anonymous cannot use private preset (falls back cleanly to public archives only)
         anon_priv_res = self.client.get(reverse("viewer:archive-search"), {"preset": priv_preset.slug, "json": "1"})
         self.assertEqual([a["id"] for a in json.loads(anon_priv_res.content)["archives"]], [self.pub_archive.pk])
 
-        # Staff can use private preset on RSS and Search
+        # Staff can use private preset on RSS and Search, and presets on the reader API
         self.client.force_login(self.staff)
+        api_res = self.client.get(reverse("viewer:api-v1"), {"archives-browse": "", "preset": pub_preset.slug})
+        self.assertEqual(api_res.status_code, 200)
+        self.assertEqual([a["id"] for a in api_res.json()["objects"]], [self.pub_archive.pk])
         staff_rss = self.client.get(reverse("viewer:archive-rss"), {"preset": priv_preset.slug})
         self.assertContains(staff_rss, "Private Beta")
         self.assertNotContains(staff_rss, "Public Alpha")

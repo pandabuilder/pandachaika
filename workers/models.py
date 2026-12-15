@@ -23,7 +23,7 @@ class TaskQueue(models.Model):
         FAILED = "failed", "Failed"
         CANCELLED = "cancelled", "Cancelled"
 
-    task_type = models.CharField(max_length=50, default="web_crawler", db_index=True)
+    task_type = models.CharField(max_length=50, default="web_crawler")
     args = models.JSONField(default=list, help_text="Command line arguments or URLs for the task.")
     options = models.JSONField(default=dict, blank=True, help_text="Serialized override options.")
     user = models.ForeignKey(
@@ -40,9 +40,8 @@ class TaskQueue(models.Model):
         max_length=20,
         choices=Status.choices,
         default=Status.PENDING,
-        db_index=True,
     )
-    priority = models.IntegerField(default=10, db_index=True, help_text="Lower value means higher priority.")
+    priority = models.IntegerField(default=10, help_text="Lower value means higher priority.")
     created_at = models.DateTimeField(default=django_tz.now, db_index=True)
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
@@ -82,6 +81,7 @@ class TaskQueue(models.Model):
         ordering = ["priority", "created_at", "id"]
         indexes = [
             models.Index(fields=["status", "priority", "created_at"]),
+            models.Index(fields=["task_type"], name="taskqueue_task_type_idx"),
             models.Index(
                 fields=["priority", "created_at", "id"],
                 condition=Q(status="pending"),
@@ -254,7 +254,6 @@ class WorkerProcess(models.Model):
                 from viewer.models import DownloadEvent
 
                 DownloadEvent.objects.filter(
-                    completed=False,
                     status=DownloadEvent.Status.IN_PROGRESS,
                     worker_pid__isnull=False,
                 ).exclude(download_url="").exclude(worker_pid__in=active_pids).update(

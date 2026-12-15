@@ -5,9 +5,6 @@
 
 {% block extra_head %}
   {% load compress %}
-  {% compress css %}
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-  {% endcompress %}
   <style>
     .cl-date-cell { width: 12rem; white-space: nowrap; vertical-align: top !important; }
     .cl-date-abs { font-size: 0.76rem; color: var(--pg-text-secondary); font-variant-numeric: tabular-nums; }

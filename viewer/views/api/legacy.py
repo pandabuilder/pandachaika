@@ -110,6 +110,9 @@ def legacy_rapi(
                 return _state_modifying(req, obj_id, action)
             if req.method != "GET":
                 raise ApiError.method_not_allowed(["GET"], "Method not allowed. Use GET.")
+            # The image viewer's routes, like their successors, need a login.
+            if not authenticated:
+                raise ApiError.not_authenticated()
             if action == "image_list":
                 return handle_get_archive_images(req, _with_command(req.GET, "archive-images", str(obj_id)), authenticated)
             return handle_get_archive_reader(req, _with_command(req.GET, "archive-reader", str(obj_id)), authenticated)
@@ -118,6 +121,8 @@ def legacy_rapi(
             raise ApiError.method_not_allowed(["GET"], "Unsupported request method")
         if model in LIST_MODELS:
             key, handler = LIST_MODELS[model]
+            if not authenticated and key in ("archives-quick", "archives-browse"):
+                raise ApiError.not_authenticated()
             data = req.GET if key == "archives-browse" else _with_command(req.GET, key)
             return handler(req, data, authenticated)
         if model == "me":

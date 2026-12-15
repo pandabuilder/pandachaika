@@ -148,7 +148,7 @@ You only need to override the tokens you want to change; everything else falls b
 
 To add a permanent named theme to the navbar switcher:
 
-1. Append a `:root[data-theme='<name>'] { ... }` block to [`viewer/static/css/theme-tokens.css`](../viewer/static/css/theme-tokens.css) (following `.stylelintrc`: single quotes and 6-digit hex colors).
+1. Append a `:root[data-theme='<name>'] { ... }` block to [`viewer/static/css/theme-tokens.css`](../viewer/static/css/theme-tokens.css).
 2. Add a `<button data-pg-theme="<name>">` entry to `#pg-theme-menu` in [`templates/viewer/base.html`](../templates/viewer/base.html).
 3. Run `uv run python manage.py collectstatic --noinput` and `uv run python manage.py compress` when deploying with `DEBUG=False`.
 

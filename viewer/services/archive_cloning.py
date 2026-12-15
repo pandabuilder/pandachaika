@@ -11,7 +11,7 @@ from tempfile import mkdtemp
 
 from django.conf import settings
 
-from core.base.utilities import available_filename, file_matches_any_filter, get_images_from_zip
+from core.base.utilities import ZipImageLocator, available_filename, file_matches_any_filter, get_images_from_zip
 
 if typing.TYPE_CHECKING:
     from core.base.setup import CloningImageToolSettings
@@ -72,6 +72,7 @@ class ArchiveCloningService:
         new_file_name = available_filename(settings.MEDIA_ROOT, archive.zipped.name)
         new_file_path = os.path.join(settings.MEDIA_ROOT, new_file_name)
         new_zipfile = zipfile.ZipFile(new_file_path, "w")
+        locator = ZipImageLocator(my_zip)
 
         for count, sha1 in enumerate(sha1s, start=1):
             current_image = images.filter(sha1=sha1).first()
@@ -80,8 +81,12 @@ class ArchiveCloningService:
                 my_zip.close()
                 return None, f"Image from SHA1 value: {sha1} does not exist"
 
-            archive_position = current_image.archive_position
-            current_file_tuple = filtered_files[archive_position - 1]
+            current_file_tuple = locator.entry_for(current_image)
+            if current_file_tuple is None:
+                new_zipfile.close()
+                my_zip.close()
+                os.remove(new_file_path)
+                return None, f"Image from SHA1 value: {sha1} is not in the zip file"
             if current_file_tuple[1] is None:
                 with my_zip.open(current_file_tuple[0]) as current_zip_img:
                     current_basename = os.path.basename(current_file_tuple[0])
@@ -212,6 +217,7 @@ class ArchiveCloningService:
         new_file_path = os.path.join(settings.MEDIA_ROOT, new_file_name)
         new_zipfile = zipfile.ZipFile(new_file_path, "w")
         dir_path = mkdtemp(dir=settings.CRAWLER_SETTINGS.temp_directory_path)
+        locator = ZipImageLocator(my_zip)
 
         def abort(message: str) -> "tuple[Archive | None, str]":
             new_zipfile.close()
@@ -227,8 +233,10 @@ class ArchiveCloningService:
             except Exception:
                 return abort(f"Image from SHA1 value: {sha1} does not exist")
 
-            archive_position = current_image.archive_position
-            current_file_tuple = filtered_files[archive_position - 1]
+            located = locator.entry_for(current_image)
+            if located is None:
+                return abort(f"Image from SHA1 value: {sha1} is not in the zip file")
+            current_file_tuple = located
 
             if current_file_tuple[1] is None:
                 # ZipFile.extract() sanitizes member names (strips '..' and absolute paths),
@@ -337,6 +345,7 @@ class ArchiveCloningService:
             split_data_to_use = split_data
 
         new_archives = []
+        locator = ZipImageLocator(my_zip)
 
         for split_entry in split_data_to_use:
             starting_position, ending_position, file_name, force_filename = split_entry
@@ -363,8 +372,13 @@ class ArchiveCloningService:
                     shutil.rmtree(dir_path, ignore_errors=True)
                     return None, f"Image from position: {position} does not exist"
 
-                archive_position = current_image.archive_position
-                current_file_tuple = filtered_files[archive_position - 1]
+                located = locator.entry_for(current_image)
+                if located is None:
+                    new_zipfile.close()
+                    my_zip.close()
+                    shutil.rmtree(dir_path, ignore_errors=True)
+                    return None, f"Image from position: {position} is not in the zip file"
+                current_file_tuple = located
                 if current_file_tuple[1] is None:
                     extracted_file = my_zip.extract(current_file_tuple[0], path=dir_path)
                     current_basename = os.path.basename(current_file_tuple[0])

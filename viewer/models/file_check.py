@@ -52,7 +52,7 @@ class ArchiveFileCheck(models.Model):
     )
     include_binned = models.BooleanField(default=False)
 
-    status = models.CharField(max_length=20, choices=Status.choices, default=Status.QUEUED, db_index=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.QUEUED)
     task = models.ForeignKey(
         "workers.TaskQueue", null=True, blank=True, on_delete=models.SET_NULL, related_name="archive_file_checks"
     )
@@ -80,6 +80,9 @@ class ArchiveFileCheck(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["status"], name="afcheck_status_idx"),
+        ]
 
     def __str__(self) -> str:
         return f"ArchiveFileCheck #{self.pk} ({self.scope}) - {self.status}"
@@ -203,9 +206,9 @@ class ArchiveFileCheckIssue(models.Model):
         FAILED = "failed", "Zip corrupted"
         NOT_ZIP = "not_zip", "Not a zip"
 
-    check_run = models.ForeignKey(ArchiveFileCheck, on_delete=models.CASCADE, related_name="issues")
+    check_run = models.ForeignKey(ArchiveFileCheck, on_delete=models.CASCADE, related_name="issues", db_index=False)
     archive = models.ForeignKey("viewer.Archive", on_delete=models.CASCADE, related_name="file_check_issues")
-    kind = models.CharField(max_length=20, choices=Kind.choices, db_index=True)
+    kind = models.CharField(max_length=20, choices=Kind.choices)
     path = models.CharField(max_length=500, blank=True, default="")
     expected_size = models.BigIntegerField(null=True, blank=True)
     actual_size = models.BigIntegerField(null=True, blank=True)
@@ -216,7 +219,6 @@ class ArchiveFileCheckIssue(models.Model):
         choices=ZipTest.choices,
         blank=True,
         default="",
-        db_index=True,
         help_text="Result of testing the zip's integrity, after a CRC32 mismatch.",
     )
     message = models.TextField(blank=True, default="")
@@ -226,6 +228,14 @@ class ArchiveFileCheckIssue(models.Model):
         ordering = ["-archive_id"]
         constraints = [
             models.UniqueConstraint(fields=["check_run", "archive"], name="unique_file_check_issue_per_archive"),
+        ]
+        indexes = [
+            models.Index(fields=["kind"], name="afissue_kind_idx"),
+            models.Index(
+                fields=["zip_test"],
+                condition=~models.Q(zip_test=""),
+                name="afissue_zip_test_idx",
+            ),
         ]
 
     def __str__(self) -> str:

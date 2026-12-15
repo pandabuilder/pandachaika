@@ -45,6 +45,7 @@ from viewer.services.archive_groups import (
     serialize_archive_group,
     validate_dynamic_preset,
 )
+from viewer.services.archive_reader import mark_readable
 from viewer.services.filter_presets import (
     get_usable_preset,
     merge_preset_into_querydict,
@@ -308,6 +309,10 @@ def archive_groups_explorer(request: HttpRequest) -> HttpResponse:
         user=request.user,
         preview_limit=6,
     )
+    mark_readable(
+        [entry.archive for grp in page_groups for entry in getattr(grp, "preview_entries", [])],
+        request.user.is_authenticated,
+    )
     for grp in page_groups:
         if grp.is_dynamic:
             grp.filter_chips = group_filter_chips(grp.effective_filter_params)  # type: ignore[attr-defined]
@@ -434,6 +439,8 @@ def archive_group_details(request: HttpRequest, pk: int | None = None, slug: str
         ]
         first_archive = page_entries[0].archive if page_entries else None
         total_archives_count = dynamic_paginator.count
+
+    mark_readable([entry.archive for entry in page_entries], request.user.is_authenticated)
 
     effective_params = archive_group_instance.effective_filter_params if archive_group_instance.is_dynamic else {}
     manage_query = (
@@ -665,6 +672,7 @@ def archive_group_edit(request: HttpRequest, pk: int | None = None, slug: str | 
             DynamicEntryView(archive=arch, title=arch.best_title, position=offset + idx + 1)
             for idx, arch in enumerate(results_page.object_list)
         ]
+    mark_readable([entry.archive for entry in preview_entries], request.user.is_authenticated)
 
     # Multi-add search panel (static groups only)
     if archive_group_instance.is_static and "add_multiple" in get:

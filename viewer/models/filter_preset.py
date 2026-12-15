@@ -18,7 +18,7 @@ class SavedFilterPreset(models.Model):
     name = models.CharField(max_length=120)
     slug = models.SlugField(max_length=140, unique=True)
     description = models.TextField(blank=True, default="")
-    target = models.CharField(max_length=20, choices=Target.choices, default=Target.ARCHIVE, db_index=True)
+    target = models.CharField(max_length=20, choices=Target.choices, default=Target.ARCHIVE)
     filter_params = models.JSONField(default=dict, blank=True)
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,

@@ -1,28 +1,33 @@
-from collections.abc import Callable
+import typing
 
+from PIL import Image as PImage
+from PIL import UnidentifiedImageError
+import imagehash
+
+from core.base.image_ops import flatten_to_rgb
 from core.base.utilities import sha1_from_file_object
 
-available_image_hash_functions: dict[str, Callable] = {}
+OBLIGATORY_HASH_ALGORITHMS: tuple[str, ...] = ("sha1", "phash")
 
-available_file_hash_functions: dict[str, Callable] = {}
 
-try:
-    import imagehash
+def calc_sha1(fp: typing.IO[bytes]) -> str:
+    """Compute the lowercase 40-char hexadecimal SHA-1 digest of a file-like object."""
+    return sha1_from_file_object(fp, True)
 
-    available_image_hash_functions = {
-        **available_image_hash_functions,
-        **dict(
-            [
-                ("ahash", imagehash.average_hash),
-                ("phash", imagehash.phash),
-                ("dhash", imagehash.dhash),
-                ("whash-haar", imagehash.whash),
-                ("whash-db4", lambda img: imagehash.whash(img, mode="db4")),
-                ("colorhash", imagehash.colorhash),
-            ]
-        ),
-    }
-except ImportError:
-    pass
 
-available_file_hash_functions["sha1"] = lambda x: sha1_from_file_object(x, True)
+def calc_phash(image: PImage.Image) -> str:
+    """Compute the lowercase 16-char hexadecimal 64-bit pHash of a Pillow image."""
+    return str(imagehash.phash(flatten_to_rgb(image)))
+
+
+def calc_phash_from_file(fp: typing.IO[bytes] | typing.BinaryIO | str) -> str | None:
+    """Compute the lowercase 16-char hexadecimal pHash of an image path or file-like object."""
+    try:
+        if isinstance(fp, str):
+            with open(fp, "rb") as file_obj:
+                with PImage.open(file_obj) as image:
+                    return calc_phash(image)
+        with PImage.open(fp) as image:
+            return calc_phash(image)
+    except (UnidentifiedImageError, OSError):
+        return None

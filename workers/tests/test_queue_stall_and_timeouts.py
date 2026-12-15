@@ -43,7 +43,6 @@ class QueueStallAndTimeoutFixesTests(TestCase):
             download_id="torrent_hash_123",
             download_url="",
             status=DownloadEvent.Status.IN_PROGRESS,
-            completed=False,
         )
 
         # Queued panda archive download should NOT be blocked by the torrent IN_PROGRESS row
@@ -289,7 +288,6 @@ class QueueStallAndTimeoutFixesTests(TestCase):
                 download_id=tmp_path,
                 download_url="",
                 status=DownloadEvent.Status.IN_PROGRESS,
-                completed=False,
             )
             timed_out_while_downloading = runner.check_stuck_jobs()
             self.assertEqual(timed_out_while_downloading, [])

@@ -1679,7 +1679,7 @@
           "Reader"
         ],
         "summary": "Archive details for the image viewer",
-        "description": "Anonymous callers only see public, extracted archives.\n\nAnonymous callers only see public data.",
+        "description": "`readable` tells whether the viewer can show the archive: it's extracted, or the instance has `viewer_read_from_zip` on and every page has its zip entry stored. `startImage` is null when it isn't readable.\n\nToken scope: `read`.",
         "parameters": [
           {
             "name": "archive-reader",
@@ -1720,12 +1720,14 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
         },
         "security": [
-          {},
           {
             "bearerAuth": []
           },
@@ -1742,8 +1744,8 @@
         "tags": [
           "Reader"
         ],
-        "summary": "Extracted images of an archive",
-        "description": "Anonymous callers only see public data.",
+        "summary": "Images of an archive, extracted or read from the zip",
+        "description": "Extracted images link to their file. With `viewer_read_from_zip` on, the images that aren't extracted are listed too, linking to the image view, which reads them from the zip.\n\nToken scope: `read`.",
         "parameters": [
           {
             "name": "archive-images",
@@ -1789,12 +1791,14 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
         },
         "security": [
-          {},
           {
             "bearerAuth": []
           },
@@ -1812,7 +1816,7 @@
           "Reader"
         ],
         "summary": "Paginated archive list, filtered like the archive search page",
-        "description": "Anonymous callers only see public data.",
+        "description": "Token scope: `read`.",
         "parameters": [
           {
             "name": "archives-browse",
@@ -2132,10 +2136,12 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         },
         "security": [
-          {},
           {
             "bearerAuth": []
           },
@@ -2153,7 +2159,7 @@
           "Reader"
         ],
         "summary": "Paginated quick archive search",
-        "description": "Anonymous callers only see public data.",
+        "description": "Token scope: `read`.",
         "parameters": [
           {
             "name": "archives-quick",
@@ -2344,10 +2350,12 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         },
         "security": [
-          {},
           {
             "bearerAuth": []
           },
@@ -2365,7 +2373,7 @@
           "Archives"
         ],
         "summary": "Archives, their images and image hashes, to compare them",
-        "description": "Images and hashes are keyed by image position. Hashes come from the stored ones; users with viewer.download_gallery can use every algorithm, and archives without stored hashes are hashed from their file (slow). Others only get sha1 and phash, and nothing for archives without stored hashes. Anonymous callers only see public archives, and only get image URLs for extracted images.\n\nAnonymous callers only see public data.",
+        "description": "Images and hashes are keyed by image position. Hashes come from stored Image.sha1 and Image.phash values. Anonymous callers only see public archives, and only get image URLs for extracted images.\n\nAnonymous callers only see public data.",
         "parameters": [
           {
             "name": "compare-archives",
@@ -2402,7 +2410,7 @@
                 "type": "string"
               }
             },
-            "description": "Hash algorithm (repeat the parameter): sha1, phash, ahash, dhash, whash-haar, whash-db4 or colorhash.",
+            "description": "Hash algorithm (repeat the parameter): sha1 or phash. Defaults to both.",
             "style": "form",
             "explode": true
           }

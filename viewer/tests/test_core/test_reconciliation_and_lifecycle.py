@@ -86,7 +86,6 @@ class ReconciliationAndLifecycleSyncTest(TestCase):
             download_id="post1",
             archive=archive,
             status="in_progress",
-            completed=False,
         )
 
         with patch("os.path.isfile", return_value=True), patch.object(archive, "recalc_fileinfo"), patch.object(archive, "save"):
@@ -106,19 +105,19 @@ class ReconciliationAndLifecycleSyncTest(TestCase):
 
         # 2. Archive with failed event (simulate legacy un-binned archive)
         arch_failed = Archive.objects.create(title="failed arch", match_type="torrent", crc32="", user=None)
-        DownloadEvent.objects.create(name="ev_failed", method="torrent", download_id="r1", archive=arch_failed, status="failed", completed=True, failed=True)
+        DownloadEvent.objects.create(name="ev_failed", method="torrent", download_id="r1", archive=arch_failed, status="failed")
         Archive.objects.filter(pk=arch_failed.pk).update(binned=False)
         arch_failed.refresh_from_db()
 
         # 3. False-completed archive (completed event, but missing file) -> event marked failed, archive recycled
         arch_false_completed = Archive.objects.create(title="false completed arch", match_type="torrent", crc32="", user=None)
-        ev_false = DownloadEvent.objects.create(name="ev_false", method="torrent", download_id="r2", archive=arch_false_completed, status="completed", completed=True, failed=False)
+        ev_false = DownloadEvent.objects.create(name="ev_false", method="torrent", download_id="r2", archive=arch_false_completed, status="completed")
         Archive.objects.filter(pk=arch_false_completed.pk).update(binned=False)
         arch_false_completed.refresh_from_db()
 
         # 4. Active in-progress archive -> kept in progress
         arch_active = Archive.objects.create(title="active arch", match_type="torrent", crc32="", user=None)
-        DownloadEvent.objects.create(name="ev_active", method="torrent", download_id="r3", archive=arch_active, status="in_progress", completed=False)
+        DownloadEvent.objects.create(name="ev_active", method="torrent", download_id="r3", archive=arch_active, status="in_progress")
         Archive.objects.filter(pk=arch_active.pk).update(binned=False)
         arch_active.refresh_from_db()
 
@@ -240,8 +239,8 @@ class ReconciliationAndLifecycleSyncTest(TestCase):
         self.client.force_login(staff_user)
 
         arch = Archive.objects.create(title="arch queued", match_type="archive", crc32="", user=None)
-        ev_queued = DownloadEvent.objects.create(name="ev_q", method="archive", download_id="q1", archive=arch, status=DownloadEvent.Status.QUEUED, completed=False)
-        ev_active = DownloadEvent.objects.create(name="ev_act", method="torrent", download_id="q2", status=DownloadEvent.Status.IN_PROGRESS, completed=False)
+        ev_queued = DownloadEvent.objects.create(name="ev_q", method="archive", download_id="q1", archive=arch, status=DownloadEvent.Status.QUEUED)
+        ev_active = DownloadEvent.objects.create(name="ev_act", method="torrent", download_id="q2", status=DownloadEvent.Status.IN_PROGRESS)
 
         response = self.client.post(
             reverse("viewer:downloads"),

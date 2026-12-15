@@ -3,13 +3,6 @@
 {% block title %}Collection Stats | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
 
-{% block extra_head %}
-  {% load compress %}
-  {% compress css %}
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-  {% endcompress %}
-{% endblock %}
-
 {% block content %}
 <div class="container-fluid py-3">
   {% include "viewer/include/dm_messages.html" %}

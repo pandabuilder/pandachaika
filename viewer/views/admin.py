@@ -269,6 +269,8 @@ def _active_admin_tools_tasks() -> dict[str, TaskQueue]:
     crawler_aliases = client.get_task_type_aliases("web_crawler")
     reconcile_aliases = client.get_task_type_aliases("reconcile_downloads_worker")
     media_cleanup_aliases = client.get_task_type_aliases("media_cleanup_worker")
+    zip_members_aliases = client.get_task_type_aliases("zip_members_backfill_worker")
+    image_sizes_aliases = client.get_task_type_aliases("image_sizes_backfill_worker")
 
     active_tasks = client.get_active_tasks_by_types(
         (
@@ -281,6 +283,8 @@ def _active_admin_tools_tasks() -> dict[str, TaskQueue]:
             "web_crawler",
             "reconcile_downloads_worker",
             "media_cleanup_worker",
+            "zip_members_backfill_worker",
+            "image_sizes_backfill_worker",
         )
     )
     found: dict[str, TaskQueue] = {}
@@ -296,11 +300,12 @@ def _active_admin_tools_tasks() -> dict[str, TaskQueue]:
         opts = task.options if isinstance(task.options, dict) else {}
         args = task.args if isinstance(task.args, list) else []
         if task.task_type in thumb_aliases:
-            key = (
-                "regenerate_all_thumbs"
-                if (opts.get("all") or task.task_type == "regenerate_all_thumbs")
-                else "generate_missing_thumbs"
-            )
+            if opts.get("all") or task.task_type == "regenerate_all_thumbs":
+                key = "regenerate_all_thumbs"
+            elif opts.get("wide"):
+                key = "regenerate_wide_thumbs"
+            else:
+                key = "generate_missing_thumbs"
             _record(key, task)
         elif task.task_type in fileinfo_aliases:
             key = (
@@ -330,6 +335,10 @@ def _active_admin_tools_tasks() -> dict[str, TaskQueue]:
             _record("reconcile_downloads", task)
         elif task.task_type in media_cleanup_aliases:
             _record("cleanup_media_dirs", task)
+        elif task.task_type in zip_members_aliases:
+            _record("backfill_zip_members", task)
+        elif task.task_type in image_sizes_aliases:
+            _record("backfill_image_sizes", task)
     return found
 
 
@@ -361,6 +370,7 @@ def tools(request: HttpRequest, tool: str = "main", tool_arg: str = "") -> HttpR
         # What each tool would act on, shown next to it.
         context["counts"] = {
             "missing_thumbs": Archive.objects.filter_by_missing_thumbnails().count(),
+            "small_wide_thumbs": Archive.objects.filter_by_small_wide_thumbnails().count(),
             "missing_info": Archive.objects.filter_by_missing_file_info().count(),
             "hidden_gallery_archives": Archive.objects.filter(gallery__hidden=True).count(),
             "unmatched_archives": Archive.objects.filter(gallery__isnull=True).count(),

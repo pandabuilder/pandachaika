@@ -5,11 +5,8 @@ import typing
 import zipfile
 import zlib
 
-from django.conf import settings
-from django.contrib.contenttypes.models import ContentType
-
 from core.base.types import ArchiveStatisticsCalculator
-from core.base.utilities import calc_crc32, get_images_from_zip, sha1_from_file_object
+from core.base.utilities import ZipImageLocator, calc_crc32, sha1_from_file_object
 
 if typing.TYPE_CHECKING:
     from viewer.models import Archive
@@ -18,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 class ArchiveHashingService:
-    """Service handling SHA1, pHash, and CRC32 hash calculations for archives and images."""
+    """Service handling obligatory SHA-1, pHash, and CRC32 hash calculations for archives and images."""
 
     @classmethod
     def calculate_archive_crc32(cls, archive: "Archive", use_pool: bool = True) -> str:
@@ -36,7 +33,7 @@ class ArchiveHashingService:
         process_archive_statistics: bool = True,
         skip_zip_check: bool = False,
     ) -> bool:
-        """Compute SHA1, dimensions, pHash, and metadata for images within the archive."""
+        """Compute SHA-1, pHash, dimensions, and metadata for images within the archive."""
         if not archive.zipped.name or not os.path.isfile(archive.zipped.path):
             return False
         my_zip = None
@@ -64,13 +61,11 @@ class ArchiveHashingService:
                 my_zip.close()
             return False
 
-        from viewer.models import ArchiveStatistics, Image, ItemProperties
+        from viewer.models import ArchiveStatistics, Image
 
         activity_cb = getattr(archive, "_activity_callback", None)
 
         image_set = archive.image_set.all().order_by("archive_position")
-        filtered_files = get_images_from_zip(my_zip)
-        image_type = ContentType.objects.get_for_model(Image)
 
         archive_statistics = None
         archive_stats_calc = None
@@ -78,12 +73,12 @@ class ArchiveHashingService:
             archive_statistics, _ = ArchiveStatistics.objects.get_or_create(archive=archive)
             archive_stats_calc = ArchiveStatisticsCalculator()
 
-        images_to_update = []
+        images_to_update: list[Image] = []
         phash_tasks: list[tuple[str, str, str | None]] = []
         phash_task_images: list[Image] = []
         member_to_image_map: dict[str, Image] = {}
 
-        for filename_tuple, image in zip(filtered_files, image_set):
+        for image, filename_tuple in ZipImageLocator(my_zip).entries_for(image_set):
             if callable(activity_cb):
                 activity_cb()
             image_filename, nested_zip_filename, _ = filename_tuple
@@ -91,7 +86,7 @@ class ArchiveHashingService:
             if not image:
                 continue
 
-            if process_image_data and settings.CRAWLER_SETTINGS.auto_phash_images:
+            if process_image_data:
                 phash_tasks.append((archive.zipped.path, image_filename, nested_zip_filename))
                 phash_task_images.append(image)
 
@@ -136,17 +131,14 @@ class ArchiveHashingService:
                     file_type=os.path.splitext(image_filename)[1],
                 )
 
-        phash_by_image_id: dict[int, str] = {}
         if phash_tasks:
             from core.base.process_pool import calculate_phash_for_zip_members_in_pool
 
             phash_results = calculate_phash_for_zip_members_in_pool(phash_tasks)
-            for ( _, image_filename, _), image in zip(phash_tasks, phash_task_images):
-                if not image.pk:
-                    continue
+            for (_, image_filename, _), image in zip(phash_tasks, phash_task_images):
                 hash_val = phash_results.get(image_filename)
                 if hash_val:
-                    phash_by_image_id[image.pk] = hash_val
+                    image.phash = hash_val
 
             for filename, hash_val in phash_results.items():
                 if not hash_val:
@@ -154,51 +146,23 @@ class ArchiveHashingService:
                 image_from_name = member_to_image_map.get(filename) or member_to_image_map.get(
                     os.path.basename(filename)
                 )
-                if image_from_name and image_from_name.pk and image_from_name.pk not in phash_by_image_id:
-                    phash_by_image_id[image_from_name.pk] = hash_val
+                if image_from_name and not image_from_name.phash:
+                    image_from_name.phash = hash_val
 
         if images_to_update:
             Image.objects.bulk_update(
                 images_to_update,
-                ["sha1", "image_size", "original_height", "original_width", "image_format", "image_mode", "image_name"],
+                [
+                    "sha1",
+                    "phash",
+                    "image_size",
+                    "original_height",
+                    "original_width",
+                    "image_format",
+                    "image_mode",
+                    "image_name",
+                ],
             )
-
-        if phash_by_image_id:
-            props_to_create = []
-            props_to_update = []
-            existing_props_qs = ItemProperties.objects.filter(
-                content_type=image_type,
-                object_id__in=list(phash_by_image_id.keys()),
-                tag="hash-compare",
-                name="phash",
-            )
-            existing_props_map = {prop.object_id: prop for prop in existing_props_qs}
-
-            for image_pk, hash_val in phash_by_image_id.items():
-                if image_pk in existing_props_map:
-                    prop = existing_props_map[image_pk]
-                    prop.value = hash_val
-                    props_to_update.append(prop)
-                else:
-                    props_to_create.append(
-                        ItemProperties(
-                            content_type=image_type,
-                            object_id=image_pk,
-                            tag="hash-compare",
-                            name="phash",
-                            value=hash_val,
-                        )
-                    )
-
-            if props_to_create:
-                ItemProperties.objects.bulk_create(
-                    props_to_create,
-                    update_conflicts=True,
-                    unique_fields=["content_type", "object_id", "name"],
-                    update_fields=["value", "tag"],
-                )
-            if props_to_update:
-                ItemProperties.objects.bulk_update(props_to_update, ["value"])
 
         if process_archive_statistics and archive_stats_calc is not None and archive_statistics is not None:
             cls._save_archive_statistics(archive_statistics, archive_stats_calc)
@@ -207,7 +171,7 @@ class ArchiveHashingService:
             for file_entry in archive.archivefileentry_set.all():
                 with my_zip.open(file_entry.file_name) as current_other_file:
                     file_entry.sha1 = sha1_from_file_object(current_other_file)
-                    file_entry.save()
+                    file_entry.save(update_fields=["sha1"])
 
         my_zip.close()
         return True
@@ -229,7 +193,7 @@ class ArchiveHashingService:
 
     @staticmethod
     def image_missing_fields(image: typing.Any) -> list[str]:
-        """Names of the file data fields that aren't set on the image."""
+        """Names of the file data fields that aren't set on the image (excluding phash, handled in pool)."""
         missing = [
             field
             for field in ("sha1", "image_format", "image_mode", "image_name")
@@ -243,36 +207,20 @@ class ArchiveHashingService:
         return missing
 
     @classmethod
-    def fill_missing_image_data(cls, archive: "Archive", compute_phash: bool | None = None) -> dict[str, int] | None:
-        """Calculate only the image data that is missing: SHA1, size, dimensions, format, mode, name, and pHash.
+    def fill_missing_image_data(cls, archive: "Archive") -> dict[str, int] | None:
+        """Calculate only the image data that is missing: SHA-1, pHash, size, dimensions, format, mode, and name.
 
-        pHash is only calculated when ``compute_phash`` is true, which defaults to the ``auto_phash_images``
-        setting. Images that already have all their data aren't read from the zip. Returns the number of images
+        Images that already have all their data aren't read from the zip. Returns the number of images
         updated and pHashes added, or None when the archive has no file.
         """
         if not archive.zipped.name or not os.path.isfile(archive.zipped.path):
             return None
 
-        from viewer.models import ArchiveStatistics, Image, ItemProperties
+        from viewer.models import ArchiveStatistics, Image
 
-        if compute_phash is None:
-            compute_phash = bool(settings.CRAWLER_SETTINGS.auto_phash_images)
-
-        image_type = ContentType.objects.get_for_model(Image)
         images = list(archive.image_set.all().order_by("archive_position"))
-        has_phash: set[int] = set()
-        if compute_phash and images:
-            has_phash = set(
-                ItemProperties.objects.filter(
-                    content_type=image_type,
-                    object_id__in=[image.pk for image in images],
-                    tag="hash-compare",
-                    name="phash",
-                ).values_list("object_id", flat=True)
-            )
-
         missing_by_pk = {image.pk: cls.image_missing_fields(image) for image in images}
-        needs_phash = {image.pk for image in images if compute_phash and image.pk not in has_phash}
+        needs_phash = {image.pk for image in images if not image.phash}
         has_statistics = ArchiveStatistics.objects.filter(archive=archive).exists()
         result = {"images": 0, "phash": 0}
 
@@ -286,14 +234,14 @@ class ArchiveHashingService:
             logger.error("Error opening zipfile for archive: %s on file: %s: %s", archive, archive.zipped.path, e)
             return None
 
-        images_to_update: list[Image] = []
+        images_to_update_by_pk: dict[int, Image] = {}
+        data_updated_pks: set[int] = set()
         phash_tasks: list[tuple[str, str, str | None]] = []
         phash_task_images: list[Image] = []
         archive_stats_calc = ArchiveStatisticsCalculator()
 
         with my_zip:
-            filtered_files = get_images_from_zip(my_zip)
-            for (image_filename, nested_zip_filename, _), image in zip(filtered_files, images):
+            for image, (image_filename, nested_zip_filename, _) in ZipImageLocator(my_zip).entries_for(images):
                 if callable(activity_cb):
                     activity_cb()
 
@@ -305,7 +253,8 @@ class ArchiveHashingService:
                 if missing:
                     try:
                         cls._fill_image_fields(my_zip, image, image_filename, nested_zip_filename, missing)
-                        images_to_update.append(image)
+                        images_to_update_by_pk[image.pk] = image
+                        data_updated_pks.add(image.pk)
                     except (zipfile.BadZipFile, NotImplementedError, zlib.error, OSError, KeyError) as e:
                         logger.error(
                             "Error reading image %s from archive: %s on file: %s: %s",
@@ -326,38 +275,36 @@ class ArchiveHashingService:
                     file_type=os.path.splitext(image_filename)[1],
                 )
 
-        if images_to_update:
-            Image.objects.bulk_update(
-                images_to_update,
-                ["sha1", "image_size", "original_height", "original_width", "image_format", "image_mode", "image_name"],
-            )
-            result["images"] = len(images_to_update)
-
         if phash_tasks:
             from core.base.process_pool import calculate_phash_for_zip_members_in_pool
 
             phash_results = calculate_phash_for_zip_members_in_pool(phash_tasks)
-            props_to_create = [
-                ItemProperties(
-                    content_type=image_type,
-                    object_id=image.pk,
-                    tag="hash-compare",
-                    name="phash",
-                    value=phash_results[image_filename],
-                )
-                for (_, image_filename, _), image in zip(phash_tasks, phash_task_images)
-                if phash_results.get(image_filename)
-            ]
-            if props_to_create:
-                ItemProperties.objects.bulk_create(
-                    props_to_create,
-                    update_conflicts=True,
-                    unique_fields=["content_type", "object_id", "name"],
-                    update_fields=["value", "tag"],
-                )
-            result["phash"] = len(props_to_create)
+            phash_added = 0
+            for (_, image_filename, _), image in zip(phash_tasks, phash_task_images):
+                hash_val = phash_results.get(image_filename)
+                if hash_val:
+                    image.phash = hash_val
+                    images_to_update_by_pk[image.pk] = image
+                    phash_added += 1
+            result["phash"] = phash_added
 
-        if images_to_update or not has_statistics:
+        if images_to_update_by_pk:
+            Image.objects.bulk_update(
+                list(images_to_update_by_pk.values()),
+                [
+                    "sha1",
+                    "phash",
+                    "image_size",
+                    "original_height",
+                    "original_width",
+                    "image_format",
+                    "image_mode",
+                    "image_name",
+                ],
+            )
+            result["images"] = len(data_updated_pks)
+
+        if data_updated_pks or not has_statistics:
             archive_statistics, _ = ArchiveStatistics.objects.get_or_create(archive=archive)
             cls._save_archive_statistics(archive_statistics, archive_stats_calc)
 
@@ -388,55 +335,3 @@ class ArchiveHashingService:
         calculated.sha1 = sha1_from_file_object(io.BytesIO(data))
         for field in missing:
             setattr(image, field, getattr(calculated, field))
-
-    @classmethod
-    def hash_images_with_function(
-        cls, archive: "Archive", hashing_function: typing.Callable[[typing.IO], str]
-    ) -> dict[int, str]:
-        """Hash all images in the archive with an arbitrary hashing function."""
-        image_set = archive.image_set.all()
-        image_result: dict[int, str] = {}
-
-        my_zip = None
-        try:
-            my_zip = zipfile.ZipFile(archive.zipped.path, "r")
-            bad_file = my_zip.testzip()
-            if bad_file:
-                logger.error(
-                    "Zip file CRC check failed on file %s for archive: %s on file: %s",
-                    bad_file,
-                    archive,
-                    archive.zipped.path,
-                )
-                my_zip.close()
-                return image_result
-        except (zipfile.BadZipFile, NotImplementedError, zlib.error) as e:
-            logger.error(
-                "Error opening or testing zipfile for archive: %s on file: %s: %s",
-                archive,
-                archive.zipped.path,
-                e,
-            )
-            if my_zip:
-                my_zip.close()
-            return image_result
-
-        filtered_files = get_images_from_zip(my_zip)
-
-        for count, filename_tuple in enumerate(filtered_files, start=1):
-            image = image_set.get(archive_position=count)
-            if image.extracted:
-                with open(image.image.path, "rb") as current_img:
-                    image_result[count] = hashing_function(current_img)
-            else:
-                if filename_tuple[1] is None:
-                    with my_zip.open(filename_tuple[0]) as current_zip_img:
-                        image_result[count] = hashing_function(current_zip_img)
-                else:
-                    with my_zip.open(filename_tuple[1]) as current_zip:
-                        with zipfile.ZipFile(current_zip) as my_nested_zip:
-                            with my_nested_zip.open(filename_tuple[0]) as current_zip_img:
-                                image_result[count] = hashing_function(current_zip_img)
-
-        my_zip.close()
-        return image_result

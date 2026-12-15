@@ -6,11 +6,11 @@ from io import StringIO
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.core.management import CommandError, call_command
+from django.core.management import call_command
 from django.test import Client, TestCase
 from django.urls import reverse
 
-from viewer.models import Archive, Gallery, Image, ItemProperties, UserLongLivedToken
+from viewer.models import Archive, Gallery, Image, UserLongLivedToken
 from viewer.services.compare import CompareObjectsService
 from viewer.tests.support import TempMediaMixin, image_bytes
 from viewer.views.admin_api import READ_ONLY_TOOLS, SUPERUSER_ONLY_TOOLS
@@ -101,10 +101,7 @@ class ModernizedManagementCommandsTests(TempMediaMixin, TestCase):
         mock_calc.assert_called_once()
         self.assertIn("Processed 1 archive(s), failed: 0.", out.getvalue())
 
-    def test_image_hashing_validates_algorithm_and_batches_via_service(self):
-        with self.assertRaises(CommandError):
-            call_command("image_hashing", "--archive", "--algorithm", "nonexistent_algo")
-
+    def test_image_hashing_batches_phash_via_service(self):
         from django.core.files.base import ContentFile
 
         gallery = Gallery.objects.create(gid="ih-1", provider="panda", title="Hashed Gallery")
@@ -121,16 +118,21 @@ class ModernizedManagementCommandsTests(TempMediaMixin, TestCase):
         )
 
         out = StringIO()
-        call_command("image_hashing", "--archive", "--gallery", "--image", "--algorithm", "phash", stdout=out)
-        self.assertEqual(ItemProperties.objects.filter(tag="hash-compare", name="phash").count(), 3)
+        call_command("image_hashing", "--archive", "--gallery", "--image", stdout=out)
+        archive.refresh_from_db()
+        gallery.refresh_from_db()
+        img.refresh_from_db()
+        self.assertEqual(len(archive.thumbnail_phash or ""), 16)
+        self.assertEqual(len(gallery.thumbnail_phash or ""), 16)
+        self.assertEqual(len(img.phash or ""), 16)
         self.assertIn("hashed: 1", out.getvalue())
 
         # Second run without --force skips all already-hashed rows
-        stats = CompareObjectsService.batch_hash_thumbnails(Archive, "phash", force=False)
+        stats = CompareObjectsService.batch_hash_thumbnails(Archive, force=False)
         self.assertEqual(stats, {"total": 0, "hashed": 0, "skipped": 0})
 
         # Run with --force re-hashes existing rows
-        stats_forced = CompareObjectsService.batch_hash_thumbnails(Archive, "phash", force=True)
+        stats_forced = CompareObjectsService.batch_hash_thumbnails(Archive, force=True)
         self.assertEqual(stats_forced, {"total": 1, "hashed": 1, "skipped": 0})
 
     def test_standardized_command_names_and_legacy_aliases(self):

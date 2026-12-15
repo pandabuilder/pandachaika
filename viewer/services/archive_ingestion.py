@@ -9,7 +9,7 @@ import zlib
 
 from django.conf import settings
 
-from core.base.utilities import get_images_from_zip, get_zip_fileinfo
+from core.base.utilities import ZipImageLocator, get_images_from_zip, get_zip_fileinfo
 
 if typing.TYPE_CHECKING:
     from viewer.models import Archive
@@ -23,15 +23,11 @@ class ArchiveIngestionService:
     @classmethod
     def sync_gallery_metadata(cls, archive: "Archive") -> None:
         """Synchronize archive titles, tags, and parent-gallery marks from its linked gallery."""
-        from viewer.models.archive import ArchiveOption
-
         if archive.pk is None:
             return
 
-        archive_option = ArchiveOption.objects.filter(archive=archive).first()
-
         # title
-        if archive.gallery and archive.gallery.title and (not archive_option or not archive_option.freeze_titles):
+        if archive.gallery and archive.gallery.title and not archive.freeze_titles:
             archive.title = archive.gallery.title
             archive.possible_matches.clear()
         elif archive.title is None and archive.zipped and archive.zipped.name:
@@ -42,10 +38,30 @@ class ArchiveIngestionService:
             archive.set_tags_from_gallery(archive.gallery)
 
         # title_jpn
-        if archive.gallery and archive.gallery.title_jpn and (not archive_option or not archive_option.freeze_titles):
+        if archive.gallery and archive.gallery.title_jpn and not archive.freeze_titles:
             archive.title_jpn = archive.gallery.title_jpn
 
         archive.create_mark_if_parent_gallery()
+
+    @staticmethod
+    def flatten_nested_zips(archive: "Archive") -> bool:
+        """Replace the nested zips of the archive's file with folders, in place (see core.base.zip_flatten).
+        Returns whether the file changed."""
+        from core.base.zip_flatten import flatten_zip_in_place
+
+        try:
+            result = flatten_zip_in_place(archive.zipped.path, temp_dir=settings.CRAWLER_SETTINGS.temp_directory_path)
+        except (zipfile.BadZipFile, NotImplementedError, zlib.error, OSError) as e:
+            logger.warning("Could not check archive %s for nested zips: %s", archive, e)
+            return False
+        if result is None:
+            return False
+        logger.info(
+            "Flattened the nested zips of archive %s into folders: %s",
+            archive,
+            ", ".join(f"{name} -> {folder}/" for name, folder in result.folders.items()),
+        )
+        return True
 
     @classmethod
     def ingest(cls, archive: "Archive", save: bool = True, skip_zip_check: bool = False) -> bool:
@@ -63,6 +79,12 @@ class ArchiveIngestionService:
             if save:
                 archive.save(force_update=True)
             return False
+
+        # Nested zips become folders before anything reads the pages. Only for archives without pages yet: the
+        # positions of existing pages refer to the nested layout.
+        if settings.CRAWLER_SETTINGS.flatten_nested_zips and not archive.image_set.exists():
+            if cls.flatten_nested_zips(archive):
+                archive.crc32 = ""
 
         # crc32: Calculate CRC32 first, since it doesn't depend on the zipfile being correct or not.
         if archive.crc32 is None or archive.crc32 == "":
@@ -112,21 +134,18 @@ class ArchiveIngestionService:
                 ArchiveMarkService.set_system_mark(archive, "found_nested_files", mark_comment, 1.0)
 
             if not image_set_present and filtered_files:
-                archive.create_images(len(filtered_files))
+                archive.create_images(filtered_files)
                 was_new_archive = True
 
-            should_hash_images = bool(settings.CRAWLER_SETTINGS.auto_hash_images and not archive.thumbnail)
+            should_hash_images = not archive.thumbnail
 
             if not archive.thumbnail and filtered_files:
+                first_file = filtered_files[0]
                 if image_set_present:
                     first_img = archive.image_set.first()
-                    first_file = (
-                        filtered_files[first_img.archive_position - 1]
-                        if first_img and 0 < first_img.archive_position <= len(filtered_files)
-                        else filtered_files[0]
-                    )
-                else:
-                    first_file = filtered_files[0]
+                    first_entry = ZipImageLocator(my_zip).entry_for(first_img) if first_img else None
+                    if first_entry is not None:
+                        first_file = first_entry
 
                 thumb_name = thumb_path_handler(archive, "thumb2.jpg")
                 output_path = pjoin(settings.MEDIA_ROOT, thumb_name)
@@ -152,8 +171,7 @@ class ArchiveIngestionService:
                             with zipfile.ZipFile(current_zip) as my_nested_zip:
                                 with my_nested_zip.open(first_file[0]) as current_img:
                                     ArchiveThumbnailService.create_thumbnail_from_io_image(archive, current_img)
-                if settings.CRAWLER_SETTINGS.auto_phash_images:
-                    archive.create_or_update_thumbnail_hash("phash")
+                archive.create_or_update_thumbnail_hash(save=False)
 
             my_zip.close()
 

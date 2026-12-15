@@ -742,13 +742,7 @@ def get_workers_dashboard_snapshot(
     active_crawl_batches_count = sum(1 for b in crawl_batches if b["is_active"])
 
     # 7. Download Events & Live Scheduler Downloads
-    active_downloads_qs = DownloadEvent.objects.filter(completed=False).exclude(
-        status__in=[
-            DownloadEvent.Status.COMPLETED,
-            DownloadEvent.Status.FAILED,
-            DownloadEvent.Status.CANCELLED,
-        ]
-    )
+    active_downloads_qs = DownloadEvent.objects.filter(status__in=DownloadEvent.ACTIVE_STATUSES)
 
     # Per-type totals over *all* active downloads (not limited), so the summary stays accurate.
     download_type_stats: dict[str, dict[str, Any]] = {}
@@ -1331,7 +1325,6 @@ def workers_action_api(request: HttpRequest) -> HttpResponse:
 
             DownloadEvent.objects.filter(
                 worker_pid=pid,
-                completed=False,
                 status=DownloadEvent.Status.IN_PROGRESS,
             ).exclude(download_url="").update(
                 status=DownloadEvent.Status.QUEUED,
@@ -1365,7 +1358,6 @@ def workers_action_api(request: HttpRequest) -> HttpResponse:
 
                 DownloadEvent.objects.filter(
                     worker_pid__in=dead_pids,
-                    completed=False,
                     status=DownloadEvent.Status.IN_PROGRESS,
                 ).exclude(download_url="").update(
                     status=DownloadEvent.Status.QUEUED,

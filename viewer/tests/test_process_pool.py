@@ -28,7 +28,7 @@ from core.base.process_pool import (
 )
 from core.base.utilities import calc_crc32
 from core.workers.archive_work import ArchiveWorker
-from viewer.models import Archive, Image as GalleryImage, ItemProperties
+from viewer.models import Archive, Image as GalleryImage
 from viewer.services import CompareObjectsService
 
 
@@ -140,6 +140,24 @@ class ProcessPoolUnitTests(TestCase):
             if os.path.exists(out_path):
                 os.unlink(out_path)
 
+    def test_worker_generate_thumbnail_from_zip_doubles_the_width_of_wide_covers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            zip_path = os.path.join(tmp, "archive.zip")
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                for name, size in (("wide.jpg", (1410, 1000)), ("tall.jpg", (1000, 1410))):
+                    buf = io.BytesIO()
+                    Image.new("RGB", size, color="orange").save(buf, format="JPEG")
+                    zf.writestr(name, buf.getvalue())
+
+            self.assertEqual(
+                worker_generate_thumbnail_from_zip(zip_path, "wide.jpg", None, os.path.join(tmp, "wide_thumb.jpg")),
+                (500, 355),
+            )
+            self.assertEqual(
+                worker_generate_thumbnail_from_zip(zip_path, "tall.jpg", None, os.path.join(tmp, "tall_thumb.jpg")),
+                (250, 353),
+            )
+
     def test_worker_resize_image(self) -> None:
         img = Image.new("RGB", (600, 400), color="teal")
         buf = io.BytesIO()
@@ -185,13 +203,9 @@ class ProcessPoolUnitTests(TestCase):
                 for name, data in images.items():
                     zf.writestr(f"{name}.png", data)
 
-            for algorithm in ("phash", "ahash", "colorhash"):
-                with self.subTest(algorithm=algorithm):
-                    expected = worker_calc_image_hash(images["8"], algorithm=algorithm)
-                    self.assertEqual(worker_calc_image_hash(images["16"], algorithm=algorithm), expected)
-                    self.assertEqual(
-                        CompareObjectsService.hash_thumbnail(io.BytesIO(images["16"]), algorithm), expected
-                    )
+            expected = worker_calc_image_hash(images["8"], algorithm="phash")
+            self.assertEqual(worker_calc_image_hash(images["16"], algorithm="phash"), expected)
+            self.assertEqual(CompareObjectsService.hash_thumbnail(io.BytesIO(images["16"])), expected)
             self.assertEqual(
                 worker_calc_phash_for_zip_member((zip_path, "16.png", None))[1],
                 worker_calc_phash_for_zip_member((zip_path, "8.png", None))[1],
@@ -308,26 +322,16 @@ class ProcessPoolArchiveIntegrationTests(TestCase):
                 image_name=f"page_{i:03d}.jpg",
             )
 
-        from django.conf import settings
-        settings.CRAWLER_SETTINGS.auto_phash_images = True
-        try:
-            success = self.archive.calculate_sha1_and_data_for_images(
-                process_image_data=True, process_other_data=True, process_archive_statistics=True
-            )
-            self.assertTrue(success)
+        success = self.archive.calculate_sha1_and_data_for_images(
+            process_image_data=True, process_other_data=True, process_archive_statistics=True
+        )
+        self.assertTrue(success)
 
-            # Check that SHA1 and pHash properties were created
-            images = list(self.archive.image_set.order_by("archive_position"))
-            for img in images:
-                self.assertIsNotNone(img.sha1)
-                self.assertNotEqual(img.sha1, "")
-
-            props = ItemProperties.objects.filter(
-                tag="hash-compare", name="phash", object_id__in=[img.pk for img in images]
-            )
-            self.assertEqual(props.count(), 3)
-        finally:
-            settings.CRAWLER_SETTINGS.auto_phash_images = False
+        # Check that SHA1 and pHash fields were populated directly on Image
+        images = list(self.archive.image_set.order_by("archive_position"))
+        for img in images:
+            self.assertEqual(len(img.sha1 or ""), 40)
+            self.assertEqual(len(img.phash or ""), 16)
 
     def test_archive_worker_batch_methods(self) -> None:
         worker = ArchiveWorker()
@@ -362,27 +366,21 @@ class ProcessPoolArchiveIntegrationTests(TestCase):
             img1 = GalleryImage.objects.create(archive=dup_archive, archive_position=1, position=1)
             img2 = GalleryImage.objects.create(archive=dup_archive, archive_position=2, position=2)
 
-            from django.conf import settings
-            settings.CRAWLER_SETTINGS.auto_phash_images = True
-            try:
-                success = dup_archive.calculate_sha1_and_data_for_images(
-                    process_image_data=True, process_other_data=False, process_archive_statistics=True
-                )
-                self.assertTrue(success)
+            success = dup_archive.calculate_sha1_and_data_for_images(
+                process_image_data=True, process_other_data=False, process_archive_statistics=True
+            )
+            self.assertTrue(success)
 
-                props = ItemProperties.objects.filter(
-                    tag="hash-compare", name="phash", object_id__in=[img1.pk, img2.pk]
-                )
-                self.assertEqual(props.count(), 2)
+            img1.refresh_from_db()
+            img2.refresh_from_db()
+            self.assertEqual(len(img1.phash or ""), 16)
+            self.assertEqual(len(img2.phash or ""), 16)
 
-                # Re-running (e.g. concurrent or repeated ingest) should also succeed without UniqueViolation
-                success_again = dup_archive.calculate_sha1_and_data_for_images(
-                    process_image_data=True, process_other_data=False, process_archive_statistics=True
-                )
-                self.assertTrue(success_again)
-                self.assertEqual(props.count(), 2)
-            finally:
-                settings.CRAWLER_SETTINGS.auto_phash_images = False
+            # Re-running (e.g. concurrent or repeated ingest) should also succeed cleanly
+            success_again = dup_archive.calculate_sha1_and_data_for_images(
+                process_image_data=True, process_other_data=False, process_archive_statistics=True
+            )
+            self.assertTrue(success_again)
         finally:
             if os.path.exists(dup_zip.name):
                 os.unlink(dup_zip.name)

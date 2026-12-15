@@ -41,7 +41,7 @@ class WantedMatchingDirectionsAgreeTest(TestCase):
         cls.galleries = {
             "full": gallery("1", [english, artist_a], title_jpn="アルファ"),
             "no_category": gallery("2", [english], title="Alpha Beta", category=""),
-            "null_category": gallery("3", [english], category=None),
+            "null_category": gallery("3", [english], category=""),
             "no_filecount": gallery("4", [english], filecount=None, category="Doujinshi"),
             "zero_filecount": gallery("5", [english], filecount=0),
             "no_title": gallery("6", [english], title="", title_jpn=""),

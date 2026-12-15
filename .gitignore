@@ -39,3 +39,6 @@ docker-compose.local.yml
 
 # Thumbnails written by tests/dev runs into the repo root
 /images/
+
+# Static overrides folder (locations.static_overrides_dir default) when the config dir is the checkout
+/static_overrides/

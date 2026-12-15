@@ -282,29 +282,21 @@ def worker_calc_image_hash(
     image_path_or_bytes: str | bytes,
     algorithm: str = "phash",
 ) -> str | None:
-    """Calculate perceptual or cryptographic hash for an image path or raw bytes."""
+    """Calculate pHash or SHA-1 for an image path or raw bytes."""
     try:
-        from PIL import Image as PImage
         from core.base import hashing
-        from core.base.image_ops import flatten_to_rgb
 
         fp: str | io.BytesIO = (
             io.BytesIO(image_path_or_bytes) if isinstance(image_path_or_bytes, bytes) else image_path_or_bytes
         )
 
-        if algorithm in hashing.available_image_hash_functions:
-            hash_func = hashing.available_image_hash_functions[algorithm]
-            im: PImage.Image = flatten_to_rgb(PImage.open(fp))
-            res = str(hash_func(im))
-            im.close()
-            return res
-        elif algorithm in hashing.available_file_hash_functions:
-            file_hash_func = hashing.available_file_hash_functions[algorithm]
+        if algorithm == "phash":
+            return hashing.calc_phash_from_file(fp)
+        if algorithm == "sha1":
             if isinstance(fp, str):
                 with open(fp, "rb") as f:
-                    return str(file_hash_func(f))
-            else:
-                return str(file_hash_func(fp))
+                    return hashing.calc_sha1(f)
+            return hashing.calc_sha1(fp)
         return None
     except Exception as e:
         logger.debug("Failed to calculate %s for image: %s", algorithm, e)
@@ -318,8 +310,12 @@ def worker_generate_thumbnail_from_zip(
     output_path: str,
     width: float = 250,
     height: float = 362.5,
+    wide_width: float | None = 500,
 ) -> tuple[int, int] | None:
-    """Extract member from zip, downsample to thumbnail dimensions using Lanczos, and write JPEG to output_path."""
+    """Extract member from zip, downsample to thumbnail dimensions using Lanczos, and write JPEG to output_path.
+
+    This makes archive covers: the ones wider than tall fit in wide_width instead of width.
+    """
     try:
         from PIL import Image as PImage
         from core.base.image_ops import img_to_thumbnail
@@ -339,7 +335,7 @@ def worker_generate_thumbnail_from_zip(
             return None
 
         im: PImage.Image = PImage.open(io.BytesIO(raw_data))
-        im = img_to_thumbnail(im, width, height)
+        im = img_to_thumbnail(im, width, height, wide_width)
         os.makedirs(os.path.dirname(output_path), exist_ok=True)
         im.save(output_path, "JPEG")
         im_size = (im.size[0], im.size[1])
@@ -463,9 +459,10 @@ def generate_thumbnail_in_pool(
     output_path: str,
     width: float = 250,
     height: float = 362.5,
+    wide_width: float | None = 500,
     timeout: float | None = None,
 ) -> tuple[int, int] | None:
-    """Generate thumbnail for an archive member in the ProcessPoolExecutor, releasing the GIL."""
+    """Generate an archive cover thumbnail for a member in the ProcessPoolExecutor, releasing the GIL."""
     return run_in_pool(
         worker_generate_thumbnail_from_zip,
         zip_path,
@@ -474,6 +471,7 @@ def generate_thumbnail_in_pool(
         output_path,
         width,
         height,
+        wide_width,
         timeout=timeout,
     )
 

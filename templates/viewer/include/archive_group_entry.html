@@ -43,7 +43,7 @@
               data-bs-toggle="popover" data-bs-trigger="focus" data-bs-pk="{{ archive.pk }}" title="Preview tags">
         <i class="fas fa-tags"></i>
       </button>
-      {% if user.is_authenticated and archive.extracted %}
+      {% if user.is_authenticated and archive.readable %}
         <a class="btn btn-outline-info"
            href="{% url 'viewer:new-image-viewer' archive.pk '1' %}?archive-group={{ archive_group.title_slug }}&group-order=1"
            title="Read in image viewer">

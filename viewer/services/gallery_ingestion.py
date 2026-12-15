@@ -72,11 +72,9 @@ class GalleryIngestionService:
                 gallery.thumbnail.save(file_name, File(lf), save=False)
                 lf.close()
 
+                gallery.create_or_update_thumbnail_hash(save=False)
                 super(Gallery, gallery).save(force_update=True)
                 gallery.schedule_index_update()
-
-                if settings.CRAWLER_SETTINGS.auto_phash_images:
-                    gallery.create_or_update_thumbnail_hash("phash")
 
                 return True
 

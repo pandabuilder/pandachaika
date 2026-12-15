@@ -3,12 +3,11 @@ import io
 
 from PIL import Image as PILImage
 from django.contrib.auth import get_user_model
-from django.contrib.contenttypes.models import ContentType
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
 from django.urls import reverse
 
-from viewer.models import Archive, Image, ItemProperties
+from viewer.models import Archive, Image
 from viewer.services import CompareObjectsService
 
 User = get_user_model()
@@ -29,7 +28,7 @@ class ImageSearchViewTests(TestCase):
 
         cls.png_bytes = _make_png_bytes()
         cls.sha1_hex = hashlib.sha1(cls.png_bytes).hexdigest()
-        cls.phash_hex = str(CompareObjectsService.hash_thumbnail(io.BytesIO(cls.png_bytes), "phash"))
+        cls.phash_hex = str(CompareObjectsService.hash_thumbnail(io.BytesIO(cls.png_bytes)))
 
         cls.pub_archive = Archive.objects.create(
             title="Public Matched Archive", zipped="pub.zip", public=True, user=cls.user
@@ -44,6 +43,7 @@ class ImageSearchViewTests(TestCase):
             archive_position=1,
             image_name="page_001.png",
             sha1=cls.sha1_hex,
+            phash=cls.phash_hex,
         )
         cls.priv_img = Image.objects.create(
             archive=cls.priv_archive,
@@ -51,22 +51,7 @@ class ImageSearchViewTests(TestCase):
             archive_position=2,
             image_name="secret_002.png",
             sha1=cls.sha1_hex,
-        )
-
-        image_ct = ContentType.objects.get_for_model(Image)
-        ItemProperties.objects.create(
-            content_type=image_ct,
-            object_id=cls.pub_img.pk,
-            tag="hash-compare",
-            name="phash",
-            value=cls.phash_hex,
-        )
-        ItemProperties.objects.create(
-            content_type=image_ct,
-            object_id=cls.priv_img.pk,
-            tag="hash-compare",
-            name="phash",
-            value=cls.phash_hex,
+            phash=cls.phash_hex,
         )
 
     def setUp(self):
@@ -132,3 +117,37 @@ class ImageSearchViewTests(TestCase):
         )
         self.assertEqual(resp_bad.status_code, 200)
         self.assertContains(resp_bad, "Enter a valid 16-character hex pHash or 40-character hex SHA1.")
+
+    def test_fuzzy_phash_search_uses_bit_distance(self):
+        # 8000000000000000 has top bit set (tests signed int64 two's-complement XOR in PostgreSQL)
+        base_hash = "8000000000000000"
+        near_hash = "8000000000000007"  # 3 bits different
+        far_hash = "800000000000ffff"   # 16 bits different
+
+        near_archive = Archive.objects.create(
+            title="Near Fuzzy Archive", zipped="near.zip", public=True, user=self.user
+        )
+        far_archive = Archive.objects.create(
+            title="Far Fuzzy Archive", zipped="far.zip", public=True, user=self.user
+        )
+        Image.objects.create(
+            archive=near_archive, position=1, archive_position=1, image_name="near.png", phash=near_hash
+        )
+        Image.objects.create(
+            archive=far_archive, position=1, archive_position=1, image_name="far.png", phash=far_hash
+        )
+
+        # Exact search (default max_distance=0) should not match near_hash or far_hash
+        resp_exact = self.client.get(reverse("viewer:image-search"), {"phash": base_hash})
+        self.assertEqual(resp_exact.status_code, 200)
+        self.assertNotContains(resp_exact, "Near Fuzzy Archive")
+        self.assertNotContains(resp_exact, "Far Fuzzy Archive")
+
+        # Fuzzy search with max_distance=4 should match near_hash (d=3) but not far_hash (d=16)
+        resp_fuzzy = self.client.get(
+            reverse("viewer:image-search"), {"phash": base_hash, "max_distance": "4"}
+        )
+        self.assertEqual(resp_fuzzy.status_code, 200)
+        self.assertContains(resp_fuzzy, "Near Fuzzy Archive")
+        self.assertContains(resp_fuzzy, "d=3")
+        self.assertNotContains(resp_fuzzy, "Far Fuzzy Archive")

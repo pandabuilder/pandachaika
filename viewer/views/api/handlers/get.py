@@ -425,7 +425,14 @@ def handle_get_gt(request: HttpRequest, data: QueryDict, user_is_authenticated: 
 
 
 def handle_get_sha1(request: HttpRequest, data: QueryDict, user_is_authenticated: bool):
-    archives = Archive.objects.filter(image__sha1=data["sha1"]).select_related("gallery").prefetch_related("tags")
+    from viewer.utils.general import valid_sha1_string
+
+    raw_sha1 = data.get("sha1")
+    sha1_value = raw_sha1.strip().lower() if isinstance(raw_sha1, str) else ""
+    if not valid_sha1_string(sha1_value):
+        return HttpResponse(json.dumps([]), content_type="application/json; charset=utf-8")
+
+    archives = Archive.objects.filter(image__sha1=sha1_value).select_related("gallery").prefetch_related("tags")
 
     if not user_is_authenticated:
         archives = archives.filter(public=True)

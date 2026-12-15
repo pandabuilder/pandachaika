@@ -237,13 +237,13 @@ class GeneralSettings(BaseConfigModel):
         default=False,
         description="Automatically generate review marks in the Mark system when a newly added archive is similar to an existing one.",
     )
-    auto_hash_images: bool = Field(
+    viewer_read_from_zip: bool = Field(
         default=False,
-        description="Calculate image SHA1 and CRC32 checksums for every page when adding new archives.",
+        description="Let logged-in users read archives that aren't extracted in the image viewer (/new-image-viewer/): each page is read from the zip when it's requested, so nothing has to be extracted first. The image viewer and the API it uses need a login.",
     )
-    auto_phash_images: bool = Field(
-        default=False,
-        description="Compute perceptual image hashes (pHash) on pages when adding new archives to enable visual similarity matching.",
+    flatten_nested_zips: bool = Field(
+        default=True,
+        description="When adding an archive, replace the zip/cbz files nested inside it with folders, so its pages can be read directly. The file is only rewritten if every page comes out identical and in the same order.",
     )
     process_pool_workers: int = Field(
         default=0,
@@ -702,6 +702,14 @@ class ArchiveAnalysisSettings(BaseConfigModel):
         default_factory=dict,
         description="Named external archive analysis tools (key -> ArchiveAnalysisToolConfig).",
     )
+    parallel_archives: int = Field(
+        default=4,
+        ge=1,
+        description=(
+            "Archives an analysis run checks at the same time, each with its own analyzer process "
+            "(the bundled analyzer uses one core and a few hundred MB each)."
+        ),
+    )
 
     def enabled_tools(self) -> dict[str, ArchiveAnalysisToolConfig]:
         if not self.enable:
@@ -722,6 +730,175 @@ class ArchiveAnalysisSettings(BaseConfigModel):
         if self.default_tool and self.default_tool in enabled:
             return self.default_tool
         return next(iter(enabled))
+
+
+class ArchiveRecreationToolConfig(BaseConfigModel):
+    """External command-line tool that writes an optimized copy of an archive (see docs/ARCHIVE_ANALYSIS.md)."""
+
+    enable: bool = Field(
+        default=True,
+        description="Enable this archive recreation tool.",
+    )
+    name: str = Field(
+        default="",
+        description="Display name shown in the UI (defaults to the tool key if omitted).",
+    )
+    description: str = Field(
+        default="",
+        description="Human-readable description of what this tool does.",
+    )
+    executable_path: str = Field(
+        default="",
+        description=(
+            "Command template executed without a shell. Placeholders: '{input_archive}', '{output_archive}', "
+            "'{analysis_json}' (a JSON file with the analysis verdict), '{action}', '{archive_id}' and '{title}'. "
+            "The tool writes the new zip to '{output_archive}'; page file extensions may change (PNG -> WebP)."
+        ),
+    )
+    extra_arguments: list[str] | str = Field(
+        default_factory=list,
+        description="Optional extra CLI arguments appended to the command.",
+    )
+    timeout: int = Field(
+        default=1800,
+        ge=10,
+        description="Per-archive subprocess timeout in seconds.",
+    )
+    actions: list[str] = Field(
+        default_factory=list,
+        description=(
+            "recommended_action tokens this tool handles (e.g. ['convert_png_l', 'convert_webp']). "
+            "Empty means every action."
+        ),
+    )
+
+    def get_label(self, fallback_key: str = "") -> str:
+        if self.name and self.name.strip():
+            return self.name.strip()
+        return fallback_key or "recreator"
+
+    def handles(self, action: str) -> bool:
+        return not self.actions or action in self.actions
+
+
+class IngestOptimizationSettings(BaseConfigModel):
+    """Analyze new archives when they are ingested and optimize their file in place (no new archive)."""
+
+    enable: bool = Field(
+        default=False,
+        description=(
+            "Analyze every new archive (uploads, finished downloads, folder crawls) and, when the analyzer recommends "
+            "one of 'actions', replace its file with the optimized copy. The original file is deleted."
+        ),
+    )
+    analysis_tool: str = Field(
+        default="",
+        description="Key of the archive_analysis tool to run (defaults to archive_analysis.default_tool).",
+    )
+    recreation_tool: str = Field(
+        default="",
+        description="Key of the archive_recreation tool to run (defaults to archive_recreation.default_tool).",
+    )
+    actions: list[str] = Field(
+        default_factory=lambda: ["convert_png_l", "optimize_png"],
+        description="recommended_action tokens applied automatically. Other findings are only recorded.",
+    )
+    allow_lossy: bool = Field(
+        default=False,
+        description="Accept an optimized file whose pages aren't pixel identical to the original's.",
+    )
+    sources: list[str] = Field(
+        default_factory=lambda: ["upload", "download", "folder"],
+        description="Where the new archives come from: 'upload', 'download' and/or 'folder' (folder crawler).",
+    )
+    delay_seconds: int = Field(
+        default=60,
+        ge=0,
+        description="Wait before optimizing, so the checks that run after a download finishes are done.",
+    )
+    write_marks: bool = Field(
+        default=False,
+        description="Write a system mark for archives flagged by the analyzer that weren't optimized.",
+    )
+
+
+class ArchiveRecreationSettings(BaseConfigModel):
+    """External archive recreation / optimization tools driven by /archive-analysis/ results."""
+
+    enable: bool = Field(
+        default=False,
+        description="Enable archive recreation from /archive-analysis/ results and the archive manager.",
+    )
+    default_tool: str = Field(
+        default="",
+        description="Key of the default recreation tool.",
+    )
+    tools: dict[str, ArchiveRecreationToolConfig] = Field(
+        default_factory=dict,
+        description="Named external archive recreation tools (key -> ArchiveRecreationToolConfig).",
+    )
+    max_phash_distance: int = Field(
+        default=6,
+        ge=0,
+        le=64,
+        description="Largest pHash distance between an original page and its re-encoded page.",
+    )
+    min_psnr: float = Field(
+        default=30.0,
+        ge=0.0,
+        description=(
+            "A re-encoded page whose pHash distance is too large still passes with at least this PSNR (dB) "
+            "against the original (pHash is unstable on pages with little structure)."
+        ),
+    )
+    min_savings_pct: float = Field(
+        default=5.0,
+        ge=0.0,
+        description="Discard the new file unless it is at least this much smaller (percent of the original).",
+    )
+    review_by_default: bool = Field(
+        default=True,
+        description=(
+            "Recreated archives start as a private copy for review (the original stays) instead of replacing the "
+            "original right away."
+        ),
+    )
+    ingest: IngestOptimizationSettings = Field(
+        default_factory=IngestOptimizationSettings,
+        description="Analyze and optimize new archives when they are ingested.",
+    )
+
+    def enabled_tools(self) -> dict[str, ArchiveRecreationToolConfig]:
+        if not self.enable:
+            return {}
+        return {
+            key: tool
+            for key, tool in self.tools.items()
+            if tool.enable and bool((tool.executable_path or "").strip())
+        }
+
+    def get_tool(self, key: str) -> ArchiveRecreationToolConfig | None:
+        return self.enabled_tools().get(key)
+
+    def resolve_default_tool_key(self) -> str:
+        enabled = self.enabled_tools()
+        if not enabled:
+            return ""
+        if self.default_tool and self.default_tool in enabled:
+            return self.default_tool
+        return next(iter(enabled))
+
+    def tool_for_action(self, action: str, preferred: str = "") -> tuple[str, ArchiveRecreationToolConfig] | None:
+        """The tool to run for ``action``: ``preferred`` (or the default tool) when it handles it, else the first
+        one that does."""
+        enabled = self.enabled_tools()
+        for key in (preferred, self.resolve_default_tool_key()):
+            if key and key in enabled and enabled[key].handles(action):
+                return key, enabled[key]
+        for key, tool in enabled.items():
+            if tool.handles(action):
+                return key, tool
+        return None
 
 
 class MailSettings(BaseConfigModel):
@@ -1019,6 +1196,14 @@ class LocationsSettings(BaseConfigModel):
     static_root: str = Field(
         default="",
         description="Absolute filesystem path where static assets are collected. If blank, Django defaults to '<BASE_DIR>/static/'.",
+    )
+    static_overrides_dir: str = Field(
+        default="",
+        description=(
+            "Folder with static files that replace the bundled ones at the same relative path (favicon.ico, "
+            "favicon-32.png, css/...), picked up by collectstatic. If blank, '<config_dir>/static_overrides/' "
+            "is used when it exists."
+        ),
     )
     archive_dl_folder: str = Field(
         default="galleries/archive_dls",
@@ -2056,6 +2241,10 @@ class PandaGalleryConfig(BaseConfigModel):
         default_factory=ArchiveAnalysisSettings,
         description="External archive quality, bloat, and upscale analysis tools for /archive-analysis/.",
     )
+    archive_recreation: ArchiveRecreationSettings = Field(
+        default_factory=ArchiveRecreationSettings,
+        description="External archive recreation / optimization tools, from analysis results or at ingestion.",
+    )
     allowed: AllowedSettings = Field(
         default_factory=AllowedSettings,
         description="Operational permission flags for redownloads, metadata overwrites, and conversions.",
@@ -2362,13 +2551,15 @@ general:
   # Default: false
   mark_similar_new_archives: false
 
-  # Compute image SHA1 and CRC32 checksums for every page when adding new archives.
+  # Let logged-in users read archives that aren't extracted in the image viewer (/new-image-viewer/): each page is
+  # read from the zip when it's requested. The image viewer and the API it uses need a login.
   # Default: false
-  auto_hash_images: false
+  viewer_read_from_zip: false
 
-  # Compute perceptual hashes (pHash) on pages when adding new archives to support visual matching.
-  # Default: false
-  auto_phash_images: false
+  # Replace the zip/cbz files nested inside newly added archives with folders, so their pages can be read
+  # directly. The file is only rewritten when every page comes out identical and in the same order.
+  # Default: true
+  flatten_nested_zips: true
 
   # Number of worker processes in the process pool for CPU-bound tasks
   # (pHash calculation, image resizing, zip CRC recalculation).
@@ -2533,6 +2724,11 @@ archive_analysis:
   # Default: ''
   default_tool: ''
 
+  # Archives an analysis run checks at the same time, each with its own analyzer process
+  # (the bundled analyzer uses one core and a few hundred MB each).
+  # Default: 4
+  parallel_archives: 4
+
   # Named external analysis tools. Example:
   # tools:
   #   bloat_analyzer:
@@ -2547,6 +2743,93 @@ archive_analysis:
   #     clear_mark_on_pass: false
   # Default: {}
   tools: {}
+
+# ------------------------------------------------------------------------------
+# External Archive Recreation / Optimization Tools
+# Rewrite archives flagged by archive_analysis (e.g. RGB PNG on grayscale pages ->
+# 8-bit grayscale PNG, over-saved JPEG -> JPEG Q90), from /archive-analysis/ results,
+# the archive manager, or automatically when new archives are ingested.
+# Every new file is checked page by page against the original before it's used.
+# ------------------------------------------------------------------------------
+archive_recreation:
+  # Enable archive recreation from /archive-analysis/ results and the archive manager.
+  # Default: false
+  enable: false
+
+  # Key of the default recreation tool (must match a key under 'tools').
+  # Default: ''
+  default_tool: ''
+
+  # Named external recreation tools. Example:
+  # tools:
+  #   recreator:
+  #     enable: true
+  #     name: 'Archive Recreator'
+  #     description: 'Bundled Pillow based recreator (PNG-L, WebP, JPEG, downscale).'
+  #     executable_path: 'python3 scripts/archive_recreator.py {input_archive} {output_archive} --analysis {analysis_json} --action {action}'
+  #     extra_arguments: []
+  #     timeout: 1800
+  #     actions: []
+  # Default: {}
+  tools: {}
+
+  # Largest pHash distance accepted between an original page and its re-encoded page.
+  # Default: 6
+  max_phash_distance: 6
+
+  # A re-encoded page whose pHash distance is larger still passes with at least this PSNR (dB)
+  # against the original. pHash is unstable on pages with little structure (gradients, noise).
+  # Default: 30.0
+  min_psnr: 30.0
+
+  # Discard the new file unless it is at least this much smaller (percent of the original file).
+  # Default: 5.0
+  min_savings_pct: 5.0
+
+  # Recreated archives start as a private copy for review (the original stays) instead of
+  # replacing the original right away.
+  # Default: true
+  review_by_default: true
+
+  # Analyze new archives when they are ingested (uploads, finished downloads, folder crawls) and
+  # optimize their file in place: same archive, the original file is deleted. Runs in the
+  # background workers after the download checks (size, SHA1) are done.
+  ingest:
+    # Default: false
+    enable: false
+
+    # archive_analysis tool to run (defaults to archive_analysis.default_tool).
+    # Default: ''
+    analysis_tool: ''
+
+    # archive_recreation tool to run (defaults to archive_recreation.default_tool).
+    # Default: ''
+    recreation_tool: ''
+
+    # recommended_action tokens applied automatically. Other findings are only recorded.
+    # Default: ['convert_png_l', 'optimize_png']
+    actions:
+      - convert_png_l
+      - optimize_png
+
+    # Accept a new file whose pages aren't pixel identical to the original's.
+    # Default: false
+    allow_lossy: false
+
+    # Where the new archives come from: upload, download, folder.
+    # Default: ['upload', 'download', 'folder']
+    sources:
+      - upload
+      - download
+      - folder
+
+    # Seconds to wait before optimizing a new archive.
+    # Default: 60
+    delay_seconds: 60
+
+    # Write a system mark for flagged archives that weren't optimized.
+    # Default: false
+    write_marks: false
 
 # ------------------------------------------------------------------------------
 # Matchers & Downloaders Priorities
@@ -2876,6 +3159,11 @@ locations:
   # If left empty, Django automatically defaults to '<BASE_DIR>/static/'.
   # Default: ''
   static_root: ''
+
+  # Folder with static files that replace the bundled ones at the same path (favicon.ico, favicon-32.png,
+  # css/...), picked up by collectstatic. If left empty, '<config_dir>/static_overrides/' is used when it exists.
+  # Default: ''
+  static_overrides_dir: ''
 
   # Relative subdirectory under media_root where direct archive HTTP downloads are stored.
   # Default: galleries/archive_dls

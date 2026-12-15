@@ -28,8 +28,13 @@ class DatabaseIndexesOptimizationTest(TestCase):
 
         self.assertIn("archive_crc32_idx", archive_index_names)
         self.assertIn("archive_filesize_filecount_idx", archive_index_names)
+        self.assertIn("archive_thumb_phash_idx", archive_index_names)
         self.assertIn("gallery_filesize_idx", gallery_index_names)
-        self.assertIn("itemprop_hash_value_idx", [idx.name for idx in ItemProperties._meta.indexes])
+        self.assertIn("gallery_thumb_phash_idx", gallery_index_names)
+        image_index_names = [idx.name for idx in Image._meta.indexes]
+        self.assertIn("image_archive_pos_idx", image_index_names)
+        self.assertIn("image_sha1", image_index_names)
+        self.assertIn("image_phash_idx", image_index_names)
 
         # Verify index defined on Tag
         tag_index_names = [idx.name for idx in Tag._meta.indexes]
@@ -51,8 +56,18 @@ class DatabaseIndexesOptimizationTest(TestCase):
             "gallery_stat_pub_create_idx": "viewer_gallery",
             "archive_crc32_idx": "viewer_archive",
             "archive_filesize_filecount_idx": "viewer_archive",
+            "archive_thumb_phash_idx": "viewer_archive",
             "gallery_filesize_idx": "viewer_gallery",
-            "itemprop_hash_value_idx": "viewer_itemproperties",
+            "gallery_thumb_phash_idx": "viewer_gallery",
+            "image_archive_pos_idx": "viewer_image",
+            "image_sha1": "viewer_image",
+            "image_phash_idx": "viewer_image",
+            "archivetag_user_archive_idx": "viewer_archivetag",
+            "archivemanage_arch_reason_idx": "viewer_archivemanageentry",
+            "downloadevent_active_idx": "viewer_downloadevent",
+            "eventlog_user_created_idx": "viewer_eventlog",
+            "processedlinks_nonproc_idx": "viewer_processedlinks",
+            "wanted_eligible_search_idx": "viewer_wantedgallery",
         }
 
         with connection.cursor() as cursor:
@@ -75,17 +90,45 @@ class DatabaseIndexesOptimizationTest(TestCase):
             self.assertIn(index_name, found, f"Index {index_name} was not found in the database")
             self.assertEqual(found[index_name], table_name)
 
-    def test_hash_value_index_is_partial(self):
-        # manga-extractor values (bubbles JSON) go past the btree row size limit, so only hash rows can be indexed.
+    def test_compact_hash_column_types_and_partial_indexes(self):
+        # Verify PHashField is BIGINT, SHA1Field is BYTEA, and Gallery.rating is double precision in PostgreSQL.
         with connection.cursor() as cursor:
-            cursor.execute("SELECT indexdef FROM pg_indexes WHERE indexname = 'itemprop_hash_value_idx'")
-            (indexdef,) = cursor.fetchone()
-        self.assertIn("WHERE ((tag)::text = 'hash-compare'::text)", indexdef)
+            cursor.execute(
+                """
+                SELECT table_name, column_name, data_type
+                FROM information_schema.columns
+                WHERE (table_name = 'viewer_image' AND column_name IN ('sha1', 'phash'))
+                   OR (table_name = 'viewer_archive' AND column_name = 'thumbnail_phash')
+                   OR (table_name = 'viewer_gallery' AND column_name IN ('thumbnail_phash', 'rating'))
+                """
+            )
+            types = {(t, c): dt for t, c, dt in cursor.fetchall()}
+        self.assertEqual(types[("viewer_image", "sha1")], "bytea")
+        self.assertEqual(types[("viewer_image", "phash")], "bigint")
+        self.assertEqual(types[("viewer_archive", "thumbnail_phash")], "bigint")
+        self.assertEqual(types[("viewer_gallery", "thumbnail_phash")], "bigint")
+        self.assertEqual(types[("viewer_gallery", "rating")], "double precision")
 
+        # Verify high-bit pHashes (top bit set, >= 2^63) round-trip cleanly through signed BIGINT.
+        archive = Archive.objects.create(title="High Bit Hash", thumbnail_phash="8000000000000000")
+        img = Image.objects.create(
+            archive=archive, archive_position=1, position=1, sha1="A" * 40, phash="FFFFFFFFFFFFFFFF"
+        )
+        archive.refresh_from_db()
+        img.refresh_from_db()
+        self.assertEqual(archive.thumbnail_phash, "8000000000000000")
+        self.assertEqual(img.sha1, "a" * 40)
+        self.assertEqual(img.phash, "ffffffffffffffff")
+        self.assertTrue(Image.objects.filter(phash="ffffffffffffffff", sha1="a" * 40).exists())
+
+        # Large manga-extractor JSON values still store in ItemProperties with no value index overhead,
+        # and deleting the archive cascades to clean up ItemProperties automatically.
         archive_type = ContentType.objects.get_for_model(Archive)
         ItemProperties.objects.create(
-            content_type=archive_type, object_id=1, tag="manga-extractor", name="bubbles", value="x" * 10000
+            content_type=archive_type, object_id=archive.pk, tag="manga-extractor", name="bubbles", value="x" * 10000
         )
+        archive.delete()
+        self.assertFalse(ItemProperties.objects.filter(content_type=archive_type, object_id=archive.pk).exists())
 
     def test_no_missing_migrations(self):
         out = StringIO()
@@ -103,11 +146,12 @@ class PhashSimilarityMarkTest(TestCase):
 
     def make_archive(self, title: str, phashes: list[str], binned: bool = False) -> Archive:
         archive = Archive.objects.create(title=title, filecount=len(phashes), binned=binned, user=self.user)
-        for position, phash in enumerate(phashes, start=1):
-            image = Image.objects.create(archive=archive, archive_position=position, position=position)
-            ItemProperties.objects.create(
-                content_type=self.image_type, object_id=image.pk, tag="hash-compare", name="phash", value=phash
-            )
+        Image.objects.bulk_create(
+            [
+                Image(archive=archive, archive_position=position, position=position, phash=phash)
+                for position, phash in enumerate(phashes, start=1)
+            ]
+        )
         return archive
 
     def test_marks_archives_sharing_page_phashes(self):
@@ -133,36 +177,26 @@ class PhashSimilarityMarkTest(TestCase):
 
         self.assertFalse(ArchiveManageEntry.objects.filter(archive=archive).exists())
 
-    def test_similar_images_query_uses_literal_lists(self):
+    def test_similar_images_query_uses_phash_index(self):
         archive = self.make_archive("Source", ["a" * 16, "b" * 16])
         self.make_archive("Same pages", ["a" * 16, "b" * 16])
-        # Unrelated hash rows so the index is clearly the cheapest path. On a near-empty table the planner's costs
-        # for itemprop_hash_value_idx and the primary key index (presorted on id for the DISTINCT) tie, and which
-        # one wins depends on whatever stats autovacuum left behind from earlier tests.
-        ItemProperties.objects.bulk_create(
-            ItemProperties(
-                content_type=self.image_type,
-                object_id=1_000_000 + i,
-                tag="hash-compare",
-                name="phash",
-                value=f"{i:016x}",
-            )
+        noise = Archive.objects.create(title="Noise", filecount=1000, user=self.user)
+        Image.objects.bulk_create(
+            Image(archive=noise, archive_position=i + 1, position=i + 1, phash=f"{i:016x}")
             for i in range(1000)
         )
 
         with CaptureQueriesContext(connection) as ctx:
             archive.create_phash_similarity_mark()
 
-        # A "NOT IN (subquery)" on the own rows makes Postgres skip itemprop_hash_value_idx and scan the whole table.
-        lookup = next(q["sql"] for q in ctx.captured_queries if '"viewer_itemproperties"."value" IN' in q["sql"])
-        self.assertNotIn("IN (SELECT", lookup.split('"viewer_itemproperties"."value" IN', 1)[1])
+        lookup = next(q["sql"] for q in ctx.captured_queries if '"viewer_image"."phash" IN' in q["sql"])
+        self.assertNotIn("IN (SELECT", lookup.split('"viewer_image"."phash" IN', 1)[1])
 
         with connection.cursor() as cursor:
-            # Fresh stats for this transaction's rows, so the plan doesn't depend on earlier tests or autovacuum.
-            cursor.execute("ANALYZE viewer_itemproperties")
+            cursor.execute("ANALYZE viewer_image")
             cursor.execute("EXPLAIN " + lookup)
             plan = "\n".join(row[0] for row in cursor.fetchall())
-        self.assertIn("itemprop_hash_value_idx", plan)
+        self.assertIn("image_phash_idx", plan)
 
 
 class QueryOptimizationsTest(TestCase):
@@ -253,3 +287,67 @@ class QueryOptimizationsTest(TestCase):
             self.assertGreaterEqual(len(items), 1)
             tags_str = feed.item_description(items[0])
             self.assertIn("touhou_project", tags_str)
+
+    def test_part2_native_phash_distance_and_schema_optimizations(self):
+        from django.db import IntegrityError, connection, transaction
+        from viewer.models import Image, PHashDistance, phash_bit_distance, phash_within_distance
+        from core.base.types import GalleryData
+
+        # 1. Native PostgreSQL bit_count pHash fuzzy search across signed-int64 boundary
+        self.assertEqual(phash_bit_distance("8000000000000000", "800000000000000f"), 4)
+        self.assertEqual(phash_bit_distance("0000000000000000", "ffffffffffffffff"), 64)
+
+        img_exact = Image.objects.create(archive=self.archive, position=10, phash="8000000000000000")
+        img_close = Image.objects.create(archive=self.archive, position=11, phash="8000000000000005")  # d=2
+        img_far = Image.objects.create(archive=self.archive, position=12, phash="7fffffffffffffff")  # d=64
+
+        fuzzy = list(
+            phash_within_distance(
+                Image.objects.filter(archive=self.archive), "phash", "8000000000000000", max_distance=4
+            ).order_by(PHashDistance("phash", "8000000000000000"))
+        )
+        self.assertEqual([i.pk for i in fuzzy], [img_exact.pk, img_close.pk])
+        self.assertEqual([i.phash_distance for i in fuzzy], [0, 2])
+        self.assertNotIn(img_far.pk, [i.pk for i in fuzzy])
+
+        # 2. ArchiveTag unique constraint prevents duplicate (archive, tag, origin)
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                ArchiveTag.objects.create(
+                    archive=self.archive, tag=self.tag_parody, origin=ArchiveTag.ORIGIN_SYSTEM
+                )
+
+        # 3. Gallery.extra_provider_data JSONField persists and renders on gallery & archive detail
+        g_data = GalleryData(gid="extra-99", provider="panda", title="With Extra")
+        g_data.extra_provider_data = [("parent", "text", "https://example.com/parent")]
+        gal = Gallery.objects.update_or_create_from_values(g_data)
+        self.assertEqual(gal.extra_provider_data, {"parent": "https://example.com/parent"})
+
+        self.client.force_login(self.user)
+        resp = self.client.get(f"/gallery/{gal.pk}/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "https://example.com/parent")
+
+        # 4. Verify _like twin indexes were dropped on optimized enum/key CharFields
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT indexname
+                FROM pg_indexes
+                WHERE tablename IN (
+                    'workers_taskqueue',
+                    'viewer_archiveanalysisrun',
+                    'viewer_archiveanalysisresult',
+                    'viewer_archiverecreation',
+                    'viewer_archivefilecheck',
+                    'viewer_archivefilecheckissue',
+                    'viewer_savedfilterpreset',
+                    'viewer_archivegroup'
+                )
+                  AND indexname LIKE '%_like'
+                """
+            )
+            like_indexes = [row[0] for row in cursor.fetchall()]
+        # Only SavedFilterPreset.slug (unique SlugField) and ArchiveGroup.title_slug (unique SlugField) should remain
+        for idx_name in like_indexes:
+            self.assertIn("slug", idx_name)

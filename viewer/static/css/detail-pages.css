@@ -50,7 +50,6 @@ body:has(.offcanvas-backdrop) { padding-right: 0 !important; }
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.dm-page-header h2.dt-title.archive-diff { color: var(--pg-semantic-danger-strong); }
 .dt-subtitle {
   flex-shrink: 0;
   line-height: 1.5rem;

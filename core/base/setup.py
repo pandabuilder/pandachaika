@@ -78,6 +78,7 @@ from core.base.config_models import (
     AdminReportSettings,
     AllowedSettings,
     ArchiveAnalysisSettings,
+    ArchiveRecreationSettings,
     AutoUpdaterSettings,
     AutoWantedSettings,
     BacklogSearchSettings,
@@ -188,8 +189,8 @@ class Settings:
     ignore_global_filters = _ModelField[bool]("general_model")
     add_as_public = _ModelField[bool]("general_model")
     mark_similar_new_archives = _ModelField[bool]("general_model")
-    auto_hash_images = _ModelField[bool]("general_model")
-    auto_phash_images = _ModelField[bool]("general_model")
+    viewer_read_from_zip = _ModelField[bool]("general_model")
+    flatten_nested_zips = _ModelField[bool]("general_model")
     process_pool_workers = _ModelField[int]("general_model")
     auto_match_phash_tags_archives = _ModelField[bool]("general_model")
     reciprocal_similarity_marks = _ModelField[bool]("general_model")
@@ -214,6 +215,7 @@ class Settings:
     # 'locations' section
     MEDIA_ROOT = _ModelField[str]("locations_model", "media_root")
     STATIC_ROOT = _ModelField[str]("locations_model", "static_root")
+    STATIC_OVERRIDES_DIR = _ModelField[str]("locations_model", "static_overrides_dir")
     archive_dl_folder = _ModelField[str]("locations_model")
     torrent_dl_folder = _ModelField[str]("locations_model")
 
@@ -299,6 +301,7 @@ class Settings:
         self.cold_storage = ColdStorageSettings()
         self.cloning_image_tool = CloningImageToolSettings()
         self.archive_analysis = ArchiveAnalysisSettings()
+        self.archive_recreation = ArchiveRecreationSettings()
         self.webserver = WebServerSettings()
         self.urls = UrlSettings()
 
@@ -434,6 +437,9 @@ class Settings:
             static_root = os.environ.get("STATIC_ROOT")
             if static_root:
                 self.STATIC_ROOT = static_root
+
+        if 'STATIC_OVERRIDES_DIR' in os.environ:
+            self.STATIC_OVERRIDES_DIR = os.environ.get("STATIC_OVERRIDES_DIR", "")
 
         if 'USING_REVERSE_PROXY' in os.environ:
             self.urls.behind_proxy = os.getenv("USING_REVERSE_PROXY", "False").lower() in ('true', '1', 't')
@@ -809,6 +815,7 @@ class Settings:
             ("ftps", self.ftps),
             ("cloning_image_tool", self.cloning_image_tool),
             ("archive_analysis", self.archive_analysis),
+            ("archive_recreation", self.archive_recreation),
             ("auto_wanted", self.auto_wanted),
             ("backlog_search", self.backlog_search),
             ("pushover", self.pushover),

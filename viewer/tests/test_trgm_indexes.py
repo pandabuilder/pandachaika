@@ -85,7 +85,7 @@ class PgTrgmGinIndexesTest(TestCase):
             (Archive.objects.filter(title_jpn__ss="%魔法少女%"), "archive_title_jpn_trgm_gin"),
             (Gallery.objects.filter(title__ss="%Electric%"), "gallery_title_trgm_gin"),
             (Gallery.objects.filter(title_jpn__ss="%エレクトリック%"), "gallery_title_jpn_trgm_gin"),
-            (WantedGallery.objects.filter(search_title__ss="%Special%"), "wanted_search_title_trgm_gin"),
+            (WantedGallery.objects.filter(search_title__ss="%Special%").order_by(), "wanted_search_title_trgm_gin"),
         ]
 
         with connection.cursor() as cursor:

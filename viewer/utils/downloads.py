@@ -88,9 +88,10 @@ def reconcile_downloads(
                         if not dry_run:
                             archive.recalc_fileinfo()
                             archive.ingest(skip_zip_check=True)
-                            DownloadEvent.objects.filter(archive=archive, completed=False).update(
+                            DownloadEvent.objects.filter(
+                                archive=archive, status__in=DownloadEvent.ACTIVE_STATUSES
+                            ).update(
                                 progress=100.0,
-                                completed=True,
                                 status=DownloadEvent.Status.COMPLETED,
                                 completed_date=django_tz.now(),
                             )
@@ -140,13 +141,7 @@ def reconcile_downloads(
             continue
 
         # Check for active / in-progress events
-        active_events = [
-            ev
-            for ev in events
-            if not ev.completed
-            and ev.status
-            not in (DownloadEvent.Status.COMPLETED, DownloadEvent.Status.FAILED, DownloadEvent.Status.CANCELLED)
-        ]
+        active_events = [ev for ev in events if ev.status in DownloadEvent.ACTIVE_STATUSES]
 
         if active_events:
             # Genuinely in progress
@@ -160,7 +155,7 @@ def reconcile_downloads(
         effective_status = latest_event.effective_status
 
         # Failed or Cancelled event
-        if effective_status in (DownloadEvent.Status.FAILED, DownloadEvent.Status.CANCELLED) or latest_event.failed:
+        if effective_status in DownloadEvent.FAILED_STATUSES:
             if recycle_failed:
                 if not dry_run:
                     archive.move_to_recycle_bin(
@@ -180,7 +175,7 @@ def reconcile_downloads(
             continue
 
         # False completion: event is completed, but archive has no file and crc32 is empty
-        if effective_status == DownloadEvent.Status.COMPLETED or latest_event.completed:
+        if effective_status == DownloadEvent.Status.COMPLETED:
             if not dry_run:
                 latest_event.set_as_failed("Torrent completed in client but file was missing from storage")
                 latest_event.save()

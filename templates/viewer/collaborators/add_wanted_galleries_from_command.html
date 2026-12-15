@@ -3,12 +3,6 @@
 {% block title %}Add new Wanted Galleries from Command | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
 
-{% block extra_head %}
-  {% compress css %}
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-  {% endcompress %}
-{% endblock %}
-
 {% block content %}
 <div class="container-fluid py-3" style="max-width: 60rem;">
   {% include "viewer/include/dm_messages.html" %}

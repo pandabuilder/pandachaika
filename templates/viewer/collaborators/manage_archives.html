@@ -7,7 +7,6 @@
   {% load compress %}
   {% compress css %}
     <link href="{% static 'css/vendor/jal/style.css' %}" type="text/css" media="all" rel="stylesheet" />
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
   {% endcompress %}
   <style>
     .ma-title { font-weight: 600; }
@@ -442,7 +441,7 @@
             </button>
           {% endif %}
           {% if perms.viewer.publish_archive %}
-            <button type="submit" name="fill_image_data" class="btn btn-sm btn-outline-info" data-dm-needs-selection disabled title="Calculate only the missing image data: SHA1, size, dimensions, format, mode (and pHash if auto_phash_images is on)">
+            <button type="submit" name="fill_image_data" class="btn btn-sm btn-outline-info" data-dm-needs-selection disabled title="Calculate only the missing image data: SHA1, pHash, size, dimensions, format, mode">
               <i class="fas fa-fill-drip me-1"></i>Fill image data
             </button>
           {% endif %}
@@ -467,6 +466,22 @@
             </span>
           {% endif %}
         </div>
+
+        {% if perms.viewer.modify_archive_tools %}
+          <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+            <span class="dm-lbl me-1">Pages</span>
+            <button type="submit" name="flatten_nested" class="btn btn-sm btn-outline-info" data-dm-needs-selection disabled
+                    data-dm-confirm="Replace the {n} selected archive(s) that have nested zips with new archives where they are folders? The originals go to the Recycle Bin."
+                    title="Create a new archive where each nested zip/cbz is a folder (only if every page is identical, in the same order), moving groups, bookmarks and reading history to it. The original goes to the Recycle Bin. Filter by the found_nested_files mark to find them.">
+              <i class="fas fa-folder-open me-1"></i>Flatten nested zips
+            </button>
+            <button type="submit" name="fix_page_order" class="btn btn-sm btn-outline-info" data-dm-needs-selection disabled
+                    data-dm-confirm="Renumber the pages of {n} selected archive(s) folder by folder? Bookmarks and reading history keep their page numbers."
+                    title="Renumber the pages folder by folder, for archives whose pages from different folders were interleaved. Filter by the folder_page_order mark to find them. Archives with hand reordered pages are skipped.">
+              <i class="fas fa-sort-numeric-down me-1"></i>Fix page order
+            </button>
+          </div>
+        {% endif %}
 
         {% if perms.viewer.change_archivegroup or perms.viewer.match_archive %}
           <div class="d-flex flex-wrap align-items-center gap-2 mb-2">

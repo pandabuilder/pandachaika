@@ -1406,7 +1406,7 @@ class InternalParser(BaseParser):
 
                 gallery_instance = Gallery.objects.update_or_create_from_values(gallery_data)
 
-                gallery_instance.thumbnail_url = original_thumbnail_url
+                gallery_instance.thumbnail_url = original_thumbnail_url or ""
 
                 gallery_instance.save()
             else:

@@ -17,6 +17,13 @@ from django.urls import reverse
 from core.base.types import DataDict
 from core.base.utilities import str_to_int, timestamp_or_zero
 from viewer.models import Archive, ArchiveTag, Image
+from viewer.services.archive_reader import (
+    annotate_streamable,
+    fill_page_dimensions,
+    is_readable,
+    page_info,
+    read_from_zip_enabled,
+)
 from viewer.services.bookmarks import filter_favorite_archives
 from viewer.services.reading_history import instance_enabled, last_read, tracking_info
 from viewer.views.api.auth import get_api_context, require_user
@@ -110,7 +117,11 @@ def get_archive_data(data: QueryDict) -> "QuerySet[Archive]":
     return results
 
 
-def archives_page_to_json(archives_list: "QuerySet[Archive]", request: HttpRequest, data: QueryDict) -> dict[str, Any]:
+def archives_page_to_json(
+    archives_list: "QuerySet[Archive]", request: HttpRequest, data: QueryDict, user_is_authenticated: bool = False
+) -> dict[str, Any]:
+    if read_from_zip_enabled(user_is_authenticated):
+        archives_list = annotate_streamable(archives_list)
     try:
         archives_per_page = min(100, max(1, int(data.get("limit", "48"))))
     except ValueError:
@@ -139,6 +150,7 @@ def archives_page_to_json(archives_list: "QuerySet[Archive]", request: HttpReque
                 "image_width": (archive.thumbnail_width if archive.thumbnail else None),
                 "tags": archive.tag_list_sorted(),
                 "extracted": archive.extracted,
+                "readable": is_readable(archive, user_is_authenticated),
             }
             for archive in archives
         ],
@@ -151,7 +163,8 @@ def archives_page_to_json(archives_list: "QuerySet[Archive]", request: HttpReque
 
 
 def handle_get_archive_reader(request: HttpRequest, data: QueryDict, user_is_authenticated: bool) -> HttpResponse:
-    """Archive details for the image viewer, with the image at ``position`` (default 1) when extracted."""
+    """Archive details for the image viewer, with the image at ``position`` (default 1) when the viewer can show
+    it (``readable``): extracted, or read from the zip (``viewer_read_from_zip``, logged-in users)."""
     archive_id = _archive_id(data, "archive-reader")
     try:
         if user_is_authenticated:
@@ -179,13 +192,17 @@ def handle_get_archive_reader(request: HttpRequest, data: QueryDict, user_is_aut
             last_read_info = {"position": latest.last_position, "date": int(timestamp_or_zero(latest.last_activity))}
 
     start_image = None
-    if archive.extracted:
+    readable = is_readable(archive, user_is_authenticated)
+    if readable:
         image = archive.image_set.filter(position=position).first()
         if image is None:
             raise ApiError.not_found("Image does not exist.")
-        start_image = image.dump_image(request)
+        from_zip = not archive.extracted and not image.extracted
+        if from_zip:
+            fill_page_dimensions(archive, [image])
+        start_image = page_info(image, request, from_zip)
 
-    # startImage is None when the archive is not extracted.
+    # startImage is None when the archive is not readable.
     return json_response(
         {
             "id": archive.pk,
@@ -204,6 +221,7 @@ def handle_get_archive_reader(request: HttpRequest, data: QueryDict, user_is_aut
             "fjord": archive.gallery.fjord if archive.gallery else None,
             "tags": archive.tag_list_sorted(),
             "extracted": archive.extracted,
+            "readable": readable,
             "image": (request.build_absolute_uri(archive.thumbnail.url) if archive.thumbnail else None),
             "lastPosition": int(archive.image_set.count()) or archive.filecount,
             "lastRead": last_read_info,
@@ -214,29 +232,27 @@ def handle_get_archive_reader(request: HttpRequest, data: QueryDict, user_is_aut
 
 
 def handle_get_archive_images(request: HttpRequest, data: QueryDict, user_is_authenticated: bool) -> HttpResponse:
-    """URLs and sizes of the extracted images at the requested positions (``i``, repeated), in that order."""
+    """URLs and sizes of the images at the requested positions (``i``, repeated), in that order: the extracted
+    ones, and for logged-in users with ``viewer_read_from_zip`` on, the ones read from the zip."""
     archive_id = _archive_id(data, "archive-images")
     positions = data.getlist("i")
-    images = Image.objects.filter(archive=archive_id, position__in=positions, extracted=True)
+    images = Image.objects.filter(archive=archive_id, position__in=positions)
     if not user_is_authenticated:
         images = images.filter(archive__public=True)
+    from_zip = read_from_zip_enabled(user_is_authenticated)
+    if from_zip:
+        images = images.filter(Q(extracted=True) | Q(zip_member__isnull=False)).select_related("archive")
+    else:
+        images = images.filter(extracted=True)
     try:
         ordered_images = sorted(images, key=lambda img: positions.index(str(img.position)))
     except ValueError:
         raise ApiError.bad_request("Image positions must be integers.") from None
+    streamed = [image for image in ordered_images if from_zip and not image.extracted]
+    if streamed:
+        fill_page_dimensions(streamed[0].archive, streamed)
     return json_response(
-        [
-            {
-                "position": image.position,
-                "url": request.build_absolute_uri(image.image.url),
-                "is_horizontal": (
-                    image.image_width / image.image_height > 1 if image.image_width and image.image_height else False
-                ),
-                "width": image.image_width,
-                "height": image.image_height,
-            }
-            for image in ordered_images
-        ]
+        [page_info(image, request, from_zip and not image.extracted) for image in ordered_images]
     )
 
 
@@ -252,7 +268,7 @@ def handle_get_archives_quick(request: HttpRequest, data: QueryDict, user_is_aut
         except ValueError:
             raise ApiError.bad_request("Invalid favorites group.") from None
         archives_list = filter_favorite_archives(archives_list, user.pk, favorite_group)
-    return json_response(archives_page_to_json(archives_list, request, data))
+    return json_response(archives_page_to_json(archives_list, request, data, user_is_authenticated))
 
 
 def handle_get_archives_browse(request: HttpRequest, data: QueryDict, user_is_authenticated: bool) -> HttpResponse:
@@ -307,7 +323,9 @@ def handle_get_archives_browse(request: HttpRequest, data: QueryDict, user_is_au
     if "extracted" in data:
         archives_list_filtered = archives_list_filtered.filter(extracted=True)
 
-    return json_response(archives_page_to_json(archives_list_filtered.prefetch_related("tags"), request, data))
+    return json_response(
+        archives_page_to_json(archives_list_filtered.prefetch_related("tags"), request, data, user_is_authenticated)
+    )
 
 
 def handle_get_archives_simple(request: HttpRequest, data: QueryDict, user_is_authenticated: bool) -> HttpResponse:

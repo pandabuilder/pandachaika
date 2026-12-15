@@ -87,6 +87,21 @@ You can create a self-signed certificate using:
 openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout ./certs/nginx.key -out ./certs/nginx.crt
 ```
 
+### Custom favicon and other static files
+
+To replace a bundled static file, such as the favicon, without building your own image, put your file in `/config/static_overrides/` (`./config/static_overrides/` with the provided compose file) at the same path it has under `/static/`. It's copied over the bundled one when the container starts (`collectstatic`), so restart the `pandachaika` service after adding, changing or removing a file. Removing a file brings the bundled one back.
+
+The favicon is `favicon.ico` plus PNG sizes `favicon-{16,32,57,64,70,72,76,96,114,120,144,150,152,160,196,310}.png`. `favicon-32.png` is also the logo in the navigation bar. Replace only the files you want to: the others keep the bundled icon.
+
+```bash
+mkdir -p ./config/static_overrides
+cp my-favicon.ico ./config/static_overrides/favicon.ico
+cp my-favicon-32.png ./config/static_overrides/favicon-32.png
+docker compose restart pandachaika
+```
+
+To use another folder, set `locations.static_overrides_dir` in `settings.yaml` or the `STATIC_OVERRIDES_DIR` environment variable. Browsers cache favicons aggressively (and the provided nginx config caches `/static/` for a year), so a hard refresh may be needed to see the change.
+
 ### Run the stack (using published image)
 ```bash
 docker compose up -d

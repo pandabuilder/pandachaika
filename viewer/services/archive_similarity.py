@@ -10,12 +10,11 @@ import typing
 from collections import Counter
 
 from django.conf import settings
-from django.contrib.contenttypes.models import ContentType
 from django.db.models import QuerySet
 
 from core.base.tag_logic import ArchiveTagsComparer
 from core.base.utilities import hamming_distance
-from viewer.models.common import IMAGE_PHASH_BLACK, IMAGE_PHASH_WHITE, ItemProperties
+from viewer.models.common import IMAGE_PHASH_BLACK, IMAGE_PHASH_WHITE
 from viewer.services.archive_marks import ArchiveMarkService
 from viewer.services.mark_kinds import (  # noqa: F401  (the priorities were defined here)
     MAX_PRIORITY_GALLERY_PHASH,
@@ -134,57 +133,36 @@ class ArchiveSimilarityService:
         """
         from viewer.models import Archive, Image
 
-        images_from_archive = archive.image_set.all()
-
-        image_type = ContentType.objects.get_for_model(Image)
-
-        images_phashes = ItemProperties.objects.filter(
-            content_type=image_type, object_id__in=images_from_archive, tag="hash-compare", name=PHASH_ALGORITHM
-        )
-
+        images_from_archive = archive.image_set.filter(phash__isnull=False)
         phash_lines: list[Line] = []
         tag_lines: list[Line] = []
 
-        own_phashes = list(images_phashes.values_list("pk", "value"))
+        images_phashes_values = [p for p in images_from_archive.values_list("phash", flat=True) if p]
 
-        if own_phashes:
-            images_phashes_values = [value for _, value in own_phashes]
+        if images_phashes_values:
+            similar_images = Image.objects.filter(phash__in=set(images_phashes_values)).exclude(archive_id=archive.pk)
+            if not use_recycled_archives:
+                similar_images = similar_images.exclude(archive__binned=True)
+            if excluded_archives:
+                similar_images = similar_images.exclude(archive_id__in=excluded_archives)
 
-            # Literal lists, not subqueries: with "NOT IN (subquery)" the planner counts the subquery's cost on each
-            # probe of itemprop_hash_value_idx and falls back to scanning every ItemProperties row.
-            similar_images = (
-                ItemProperties.objects.filter(
-                    tag="hash-compare",
-                    name=PHASH_ALGORITHM,
-                    content_type=image_type,
-                    value__in=set(images_phashes_values),
-                )
-                .exclude(pk__in=[pk for pk, _ in own_phashes])
-                .distinct()
-            )
-
-            if similar_images:
-                similar_images_pk = similar_images.values_list("object_id", flat=True)
-                archives_phash = Archive.objects.filter(image__in=similar_images_pk)
-                if not use_recycled_archives:
-                    archives_phash = archives_phash.exclude(binned=True)
-                archives_phash = archives_phash.distinct()
-                if excluded_archives:
-                    archives_phash = archives_phash.exclude(pk__in=excluded_archives)
+            other_archive_ids = list(similar_images.values_list("archive_id", flat=True).distinct())
+            if other_archive_ids:
+                archives_phash = Archive.objects.filter(pk__in=other_archive_ids)
                 current_tags = archive.tag_list() if match_similar_tags else []
 
                 for archive_phash in archives_phash:
-                    other_images_phash = ItemProperties.objects.filter(
-                        tag="hash-compare",
-                        name=PHASH_ALGORITHM,
-                        content_type=image_type,
-                        object_id__in=archive_phash.image_set.all(),
-                    ).values_list("value", flat=True)
+                    other_images_phash = [
+                        p
+                        for p in archive_phash.image_set.filter(phash__isnull=False).values_list("phash", flat=True)
+                        if p
+                    ]
                     found_phash = list((Counter(images_phashes_values) & Counter(other_images_phash)).elements())
 
                     # All black or all white matching pages say nothing about the content.
-                    if all(x == IMAGE_PHASH_BLACK for x in found_phash) or all(
-                        x == IMAGE_PHASH_WHITE for x in found_phash
+                    if not found_phash or (
+                        all(x == IMAGE_PHASH_BLACK for x in found_phash)
+                        or all(x == IMAGE_PHASH_WHITE for x in found_phash)
                     ):
                         continue
 
@@ -228,35 +206,14 @@ class ArchiveSimilarityService:
     @classmethod
     def create_phash_gallery_similarity_mark(cls, archive: "Archive") -> None:
         """Mark the archive when its thumbnail's pHash differs from its gallery's thumbnail pHash."""
-        from viewer.models import Archive, Gallery
-
         lines: list[Line] = []
         gallery = archive.gallery
-        if gallery:
-            archive_type = ContentType.objects.get_for_model(Archive)
-            gallery_type = ContentType.objects.get_for_model(Gallery)
-
-            gallery_hash_object = ItemProperties.objects.filter(
-                content_type=gallery_type,
-                object_id=gallery.pk,
-                tag="hash-compare",
-                name=PHASH_ALGORITHM,
-            ).first()
-
-            archive_hash_object = ItemProperties.objects.filter(
-                content_type=archive_type,
-                object_id=archive.pk,
-                tag="hash-compare",
-                name=PHASH_ALGORITHM,
-            ).first()
-
-            if gallery_hash_object and archive_hash_object:
-                hamming_value = hamming_distance(archive_hash_object.value, gallery_hash_object.value)
-
-                if hamming_value > 0:
-                    lines.append(
-                        Line(gallery.pk, {"hamming": hamming_value, "hash_length": len(archive_hash_object.value)})
-                    )
+        if gallery and gallery.thumbnail_phash and archive.thumbnail_phash:
+            hamming_value = hamming_distance(archive.thumbnail_phash, gallery.thumbnail_phash)
+            if hamming_value > 0:
+                lines.append(
+                    Line(gallery.pk, {"hamming": hamming_value, "hash_length": len(archive.thumbnail_phash)})
+                )
 
         ArchiveMarkService.set_generated_mark(archive, "gallery_phash_similarity", lines)
 

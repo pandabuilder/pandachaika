@@ -4,9 +4,6 @@
 
 {% block extra_head %}
 {% load static compress django_vite %}
-{% compress css %}
-  <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-{% endcompress %}
 {% vite_asset 'src/main.tsx' app="admin_widgets" %}
 <style>
   .aa-stat {
@@ -53,6 +50,9 @@
       </p>
     </div>
     <div class="d-flex flex-wrap gap-2">
+      <a href="{% url 'viewer:archive-recreations' %}" class="btn btn-outline-info btn-sm">
+        <i class="fas fa-recycle me-1"></i>Recreations
+      </a>
       <a href="{% url 'viewer:archive-file-check' %}" class="btn btn-outline-secondary btn-sm">
         <i class="fas fa-file-medical me-1"></i>File Check
       </a>
@@ -435,6 +435,12 @@
         let message = null;
         if (action === 'write_marks') {
           message = `Write/update system marks for ${target}?`;
+        } else if (action === 'recreate_replace') {
+          message = `Recreate ${target} and replace the originals? They go to the recycle bin once their new file passes the page by page check.`;
+        } else if (action === 'recreate_in_place') {
+          message = `Recreate ${target} and replace their files in place? Each archive stays, and its original file is deleted once the new one passes the page by page check.`;
+        } else if (action === 'recreate_review') {
+          message = `Recreate ${target} as new private archives for review? The originals stay until you accept them in Archive recreations.`;
         } else if (action === 'dismiss' && all) {
           message = `Dismiss ${target} from this analysis run?`;
         } else if (all) {

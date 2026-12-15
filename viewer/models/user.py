@@ -18,7 +18,7 @@ class UserArchivePrefs(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=["user", "archive"], name="unique_user_archive")]
 
-    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, db_index=False)
     archive = models.ForeignKey("viewer.Archive", on_delete=models.CASCADE)
     favorite_group = models.IntegerField("Favorite Group", default=1)
 
@@ -45,7 +45,7 @@ class ArchiveBookmark(models.Model):
 
     TITLE_MAX_LENGTH = 200
 
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="archive_bookmarks")
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="archive_bookmarks", db_index=False)
     archive = models.ForeignKey("viewer.Archive", on_delete=models.CASCADE, related_name="bookmarks")
     start_position = models.PositiveIntegerField()
     # Equal to start_position for a single page.
@@ -112,7 +112,6 @@ class UserLongLivedToken(models.Model):
         constraints = [models.UniqueConstraint(fields=["user", "name"], name="unique_user_token_name")]
         indexes = [
             models.Index(fields=["name"]),
-            models.Index(fields=["key"]),
         ]
 
     @staticmethod
@@ -126,7 +125,7 @@ class UserLongLivedToken(models.Model):
 
         return salted_key
 
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="long_lived_tokens")
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="long_lived_tokens", db_index=False)
     name = models.CharField(max_length=100)
     key = models.CharField(max_length=256, null=False, blank=False, unique=True)
     # NULL means the token never expires.

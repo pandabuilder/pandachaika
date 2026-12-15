@@ -1024,8 +1024,6 @@ class RegistryApiGalleryEndpointsTests(BaseRegistryApiMixin, TestCase):
             download_url="https://secret.example/download?token=xyz",
             request_options={"cookies": {"secret": "1"}},
             status=DownloadEvent.Status.FAILED,
-            failed=True,
-            completed=True,
             error_message="Timeout",
         )
         active_event = DownloadEvent.objects.create(
@@ -1133,8 +1131,6 @@ class RegistryApiGalleryEndpointsTests(BaseRegistryApiMixin, TestCase):
             agent="http",
             download_id="f1",
             status=DownloadEvent.Status.FAILED,
-            failed=True,
-            completed=True,
             error_message="403 Forbidden",
         )
         DownloadEvent.objects.create(
@@ -1145,7 +1141,6 @@ class RegistryApiGalleryEndpointsTests(BaseRegistryApiMixin, TestCase):
             agent="qbit",
             download_id="d1",
             status=DownloadEvent.Status.COMPLETED,
-            completed=True,
             progress=100.0,
             completed_date=timezone.now(),
         )
@@ -1663,9 +1658,10 @@ class RegistryApiArchiveGroupEndpointsTests(BaseRegistryApiMixin, TestCase):
         self.assertEqual(response.status_code, 403)
 
     def test_delete_archive_group_entry_success(self):
+        temp_archive = Archive.objects.create(title="Temp Archive", zipped="temp.zip", public=True, user=None)
         entry_to_del = ArchiveGroupEntry.objects.create(
             archive_group=self.group_pub,
-            archive=self.archive1,
+            archive=temp_archive,
             title="Temp Entry",
             position=99,
         )

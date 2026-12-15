@@ -60,7 +60,9 @@ def gallery_data(gallery: "Gallery", crawler_settings: "Settings") -> dict[str, 
 
 
 def archive_data(archive: "Archive", crawler_settings: "Settings") -> dict[str, typing.Any]:
-    statistics = archive.archivestatistics_set.first()
+    from viewer.models import ArchiveStatistics
+
+    statistics = ArchiveStatistics.objects.filter(archive=archive).first()
     marks = archive.manage_entries.order_by("-mark_priority", "-mark_date")
     return {
         "id": archive.pk,

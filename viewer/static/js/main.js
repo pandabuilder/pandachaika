@@ -10,16 +10,29 @@ document.querySelectorAll(".collapse-icon").forEach(element => {
 });
 
 
-const popoverTriggerList = document.querySelectorAll('.img-preview')
-const popoverList = [...popoverTriggerList].map(popoverTriggerEl => new bootstrap.Popover(popoverTriggerEl, {
-    trigger : 'hover',
-    html : true,
-    content : function(){
-        return popoverTriggerEl.dataset['height'] ?
-        '<img alt="" height="' + popoverTriggerEl.dataset['height'] + '" width="' + popoverTriggerEl.dataset['width'] + '" src="'+popoverTriggerEl.dataset['imageUrl']+'">' :
-            '<img alt="" src="'+popoverTriggerEl.dataset['imageUrl']+'">';
-    }
-}))
+// Hover preview of the image in data-image-url, on every .img-preview element. Global so pages can call it again
+// for rows they add later (DM.initPopovers in js/dm-pages.js is the same function).
+function initImagePopovers(scope) {
+    if (typeof bootstrap === 'undefined' || !bootstrap.Popover) return;
+    (scope || document).querySelectorAll('.img-preview').forEach(el => {
+        if (bootstrap.Popover.getInstance(el)) return;
+        new bootstrap.Popover(el, {
+            trigger: 'hover',
+            html: true,
+            placement: 'auto',
+            // Sized by .popover-body img in main.css.
+            content: () => {
+                if (!el.dataset.imageUrl) return '';
+                const img = document.createElement('img');
+                img.alt = '';
+                img.src = el.dataset.imageUrl;
+                return img;
+            },
+        });
+    });
+}
+
+initImagePopovers(document);
 
 document.addEventListener('DOMContentLoaded', () => {
     const toggleButtons = document.querySelectorAll('.js-instant-toggle');

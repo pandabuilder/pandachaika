@@ -12,6 +12,7 @@ import typing
 import zipfile
 import zlib
 import fnmatch
+import contextlib
 from datetime import timedelta, datetime, timezone
 from difflib import SequenceMatcher
 from functools import wraps
@@ -208,11 +209,25 @@ def zfill_repl(match_obj: typing.Match):
 
 
 def zfill_to_four(namefile: str) -> str:
+    """Legacy page sort key: the file name without extension, lowercased, with its numbers padded to four digits.
+    It ignores folders, so pages from different folders sharing a name get interleaved. Archives ingested before
+    the folder aware order (``natural_path_key``) were numbered with it."""
     filename = os.path.splitext(os.path.basename(namefile))[0]
 
     filename = re.sub(r"\d+", zfill_repl, filename)
 
     return filename.lower()
+
+
+def natural_path_key(namefile: str) -> tuple[str, ...]:
+    """Page sort key that orders folder by folder, then by file name, padding the numbers of every part to four
+    digits. For a name without folders it orders exactly like ``zfill_to_four``."""
+    parts = [part for part in namefile.replace("\\", "/").split("/") if part]
+    if not parts:
+        return ("",)
+    keys = [re.sub(r"\d+", zfill_repl, folder).lower() for folder in parts[:-1]]
+    keys.append(zfill_to_four(parts[-1]))
+    return tuple(keys)
 
 
 def accept_images_only(name: str) -> str | None:
@@ -258,10 +273,31 @@ def split_crawler_options(items: Iterable[str]) -> tuple[list[str], list[str]]:
     return links, rejected
 
 
-def get_images_from_zip(current_zip: zipfile.ZipFile) -> list[tuple[str, str | None, str]]:
-    filtered_files = list(filter(discard_zipfile_extra_files, sorted(current_zip.namelist(), key=zfill_to_four)))
+# (member name, containing nested zip or None, display name). The display name of a nested page adds the nested zip.
+ZipImageEntry = tuple[str, str | None, str]
 
-    nested_files: list[tuple[str, str | None, str]] = []
+
+def zip_has_nested_containers(current_zip: zipfile.ZipFile) -> bool:
+    """Whether the zip has entries named like zip containers (.zip, .cbz), outside __MACOSX."""
+    return any(
+        ZIP_CONTAINER_REGEX.search(name) and discard_zipfile_extra_files(name) for name in current_zip.namelist()
+    )
+
+
+def get_images_from_zip(current_zip: zipfile.ZipFile, legacy_order: bool = False) -> list[ZipImageEntry]:
+    """The archive's pages in reading order, nested zips (1 level) expanded where they sort.
+
+    Pages are ordered folder by folder (``natural_path_key``). ``legacy_order`` sorts by file name only, ignoring
+    folders (``zfill_to_four``), as every archive ingested before the folder aware order was. Archives that still
+    have nested zips always use the legacy order: their nested pages can't be stored on ``Image.zip_member``, so they
+    are found by their position in this listing, which must not change.
+    """
+    if not legacy_order and zip_has_nested_containers(current_zip):
+        legacy_order = True
+    sort_key: typing.Callable[[str], typing.Any] = zfill_to_four if legacy_order else natural_path_key
+    filtered_files = list(filter(discard_zipfile_extra_files, sorted(current_zip.namelist(), key=sort_key)))
+
+    nested_files: list[ZipImageEntry] = []
 
     for current_file in filtered_files:
         if IMAGES_REGEX.search(current_file):
@@ -274,7 +310,7 @@ def get_images_from_zip(current_zip: zipfile.ZipFile) -> list[tuple[str, str | N
                     except (zipfile.BadZipFile, NotImplementedError):
                         continue
                     nested_filtered_files = list(
-                        filter(accept_images_only, sorted(nested_zip.namelist(), key=zfill_to_four))
+                        filter(accept_images_only, sorted(nested_zip.namelist(), key=sort_key))
                     )
                     found_files = [
                         (x, current_file, "{}_{}".format(os.path.splitext(current_file)[0], x))
@@ -286,6 +322,60 @@ def get_images_from_zip(current_zip: zipfile.ZipFile) -> list[tuple[str, str | N
                 continue
 
     return nested_files
+
+
+@contextlib.contextmanager
+def open_zip_image(current_zip: zipfile.ZipFile, entry: ZipImageEntry) -> Iterator[typing.IO[bytes]]:
+    """Open a page listed by ``get_images_from_zip``, inside its nested zip if it has one."""
+    member, nested, _ = entry
+    if nested is None:
+        with current_zip.open(member) as image_file:
+            yield image_file
+    else:
+        with current_zip.open(nested) as nested_file, zipfile.ZipFile(nested_file) as nested_zip:
+            with nested_zip.open(member) as image_file:
+                yield image_file
+
+
+class ZipImageLocator:
+    """Finds the zip entries of an archive's Image rows.
+
+    A row stores its entry in ``zip_member``. Rows without one (archives ingested before it existed and not
+    backfilled yet, and pages inside nested zips) are found by ``archive_position`` in the legacy listing order,
+    the order those archives were numbered with. A ``zip_member`` that isn't in the zip finds nothing: the file
+    was replaced, and a position would be a guess.
+    """
+
+    def __init__(self, current_zip: zipfile.ZipFile) -> None:
+        self.zip = current_zip
+        self._names: set[str] | None = None
+        self._legacy_entries: list[ZipImageEntry] | None = None
+
+    def legacy_entries(self) -> list[ZipImageEntry]:
+        if self._legacy_entries is None:
+            self._legacy_entries = get_images_from_zip(self.zip, legacy_order=True)
+        return self._legacy_entries
+
+    def entry_for(self, image: Any) -> ZipImageEntry | None:
+        member = getattr(image, "zip_member", None)
+        if member:
+            if self._names is None:
+                self._names = set(self.zip.namelist())
+            return (member, None, member) if member in self._names else None
+        position = getattr(image, "archive_position", None)
+        entries = self.legacy_entries()
+        if position and 1 <= position <= len(entries):
+            return entries[position - 1]
+        return None
+
+    def entries_for(self, images: Iterable[Any]) -> list[tuple[Any, ZipImageEntry]]:
+        """(image, entry) for every image that has an entry, in the given order."""
+        located = []
+        for image in images:
+            entry = self.entry_for(image)
+            if entry is not None:
+                located.append((image, entry))
+        return located
 
 
 def filecount_in_zip(filepath: str) -> int:
@@ -635,8 +725,7 @@ def _is_filename_reserved_in_db(candidate_full: str) -> bool:
     try:
         from viewer.models import DownloadEvent
         return DownloadEvent.objects.filter(
-            completed=False,
-            failed=False,
+            status__in=DownloadEvent.ACTIVE_STATUSES,
             download_id=candidate_full,
         ).exists()
     except Exception:
@@ -798,7 +887,7 @@ def artist_from_title(title: str) -> str:
     return artist
 
 
-def str_to_int(number: str | None) -> str | int:
+def str_to_int(number: str | float | int | None) -> str | float | int:
     return number or 0
 
 

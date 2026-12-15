@@ -5,9 +5,6 @@
 
 {% block extra_head %}
   {% load compress %}
-  {% compress css %}
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-  {% endcompress %}
   <style>
     .ml-url { font-size: 0.85rem; }
     .ml-split { display: flex; height: 8px; min-width: 6rem; border-radius: 4px; overflow: hidden; background: var(--pg-bg-darkest); }

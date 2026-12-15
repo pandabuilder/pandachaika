@@ -4,17 +4,30 @@ import re
 import time
 from typing import Any
 
-from django.contrib.contenttypes.models import ContentType
+from django.db.models import F
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
 
-from viewer.models import Image, ItemProperties, UserLongLivedToken
+from viewer.models import Image, UserLongLivedToken
+from viewer.models.common import phash_within_distance
 from viewer.services import CompareObjectsService
 from viewer.utils.requests import double_check_auth
 
 logger = logging.getLogger(__name__)
 
 HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
+MAX_PHASH_SEARCH_DISTANCE = 16
+MAX_FUZZY_RESULTS = 200
+
+
+def _parse_max_distance(raw_value: str | None) -> int:
+    if not raw_value:
+        return 0
+    try:
+        val = int(raw_value)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(MAX_PHASH_SEARCH_DISTANCE, val))
 
 
 def _compute_file_sha1(uploaded_file: Any) -> str:
@@ -32,32 +45,27 @@ def _lookup_matches(
     target_phash: str | None,
     target_sha1: str | None,
     authenticated: bool,
+    max_distance: int = 0,
 ) -> list[dict[str, Any]]:
     matches_by_img_pk: dict[int, dict[str, Any]] = {}
 
     if target_phash:
-        image_ct = ContentType.objects.get_for_model(Image)
-        img_ids = list(
-            ItemProperties.objects.filter(
-                tag="hash-compare",
-                name="phash",
-                value=target_phash,
-                content_type=image_ct,
-            ).values_list("object_id", flat=True)
-        )
-        if img_ids:
-            qs = Image.objects.select_related("archive").filter(pk__in=img_ids)
-            if not authenticated:
-                qs = qs.filter(archive__public=True)
-            for img in qs:
-                matches_by_img_pk[img.pk] = {
-                    "archive": img.archive,
-                    "image": img,
-                    "match_types": ["phash"],
-                }
+        qs = Image.objects.select_related("archive")
+        if not authenticated:
+            qs = qs.filter(archive__public=True)
+        qs = phash_within_distance(qs, "phash", target_phash.lower(), max_distance=max_distance)
+        if max_distance > 0:
+            qs = qs.order_by(F("phash_distance"), "-archive_id", "position")[:MAX_FUZZY_RESULTS]
+        for img in qs:
+            matches_by_img_pk[img.pk] = {
+                "archive": img.archive,
+                "image": img,
+                "match_types": ["phash"],
+                "phash_distance": getattr(img, "phash_distance", 0),
+            }
 
     if target_sha1:
-        qs = Image.objects.select_related("archive").filter(sha1__iexact=target_sha1)
+        qs = Image.objects.select_related("archive").filter(sha1=target_sha1.lower())
         if not authenticated:
             qs = qs.filter(archive__public=True)
         for img in qs:
@@ -69,15 +77,26 @@ def _lookup_matches(
                     "archive": img.archive,
                     "image": img,
                     "match_types": ["sha1"],
+                    "phash_distance": None,
                 }
 
     results = list(matches_by_img_pk.values())
-    results.sort(key=lambda r: (-len(r["match_types"]), -r["archive"].pk, r["image"].position))
+    results.sort(
+        key=lambda r: (
+            0 if "sha1" in r["match_types"] else 1,
+            r["phash_distance"] if r["phash_distance"] is not None else 999,
+            -len(r["match_types"]),
+            -r["archive"].pk,
+            r["image"].position,
+        )
+    )
     return results
 
 
 def image_search(request: HttpRequest) -> HttpResponse:
     authenticated, _actual_user = double_check_auth(request, UserLongLivedToken.SCOPE_READ)
+
+    max_distance = _parse_max_distance(request.POST.get("max_distance") or request.GET.get("max_distance"))
 
     context: dict[str, Any] = {
         "searched": False,
@@ -85,6 +104,7 @@ def image_search(request: HttpRequest) -> HttpResponse:
         "target_phash": "",
         "target_sha1": "",
         "uploaded_name": "",
+        "max_distance": max_distance,
     }
     started = time.monotonic()
 
@@ -107,8 +127,8 @@ def image_search(request: HttpRequest) -> HttpResponse:
                     target_sha1 = _compute_file_sha1(uploaded_file)
                     if hasattr(uploaded_file, "seek"):
                         uploaded_file.seek(0)
-                    target_phash_obj = CompareObjectsService.hash_thumbnail(uploaded_file, "phash")
-                    target_phash_str = str(target_phash_obj) if target_phash_obj and target_phash_obj != "null" else ""
+                    target_phash_obj = CompareObjectsService.hash_thumbnail(uploaded_file)
+                    target_phash_str = str(target_phash_obj) if target_phash_obj else ""
 
                     context["target_phash"] = target_phash_str
                     context["target_sha1"] = target_sha1
@@ -116,6 +136,7 @@ def image_search(request: HttpRequest) -> HttpResponse:
                         target_phash=target_phash_str or None,
                         target_sha1=target_sha1 or None,
                         authenticated=authenticated,
+                        max_distance=max_distance,
                     )
                 except Exception as e:
                     logger.error("Error in image search: %s", e)
@@ -136,6 +157,7 @@ def image_search(request: HttpRequest) -> HttpResponse:
                     target_phash=None,
                     target_sha1=cleaned,
                     authenticated=authenticated,
+                    max_distance=max_distance,
                 )
             else:
                 context["target_phash"] = cleaned
@@ -143,6 +165,7 @@ def image_search(request: HttpRequest) -> HttpResponse:
                     target_phash=cleaned,
                     target_sha1=None,
                     authenticated=authenticated,
+                    max_distance=max_distance,
                 )
         else:
             context["searched"] = True
@@ -164,6 +187,7 @@ def image_search(request: HttpRequest) -> HttpResponse:
                 target_phash=None,
                 target_sha1=cleaned,
                 authenticated=authenticated,
+                max_distance=max_distance,
             )
         else:
             context["target_phash"] = cleaned
@@ -171,6 +195,7 @@ def image_search(request: HttpRequest) -> HttpResponse:
                 target_phash=cleaned,
                 target_sha1=None,
                 authenticated=authenticated,
+                max_distance=max_distance,
             )
         context["elapsed_ms"] = round((time.monotonic() - started) * 1000.0, 1)
 

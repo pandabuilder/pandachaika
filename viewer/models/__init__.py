@@ -5,8 +5,13 @@ from viewer.models.common import (
     IMAGE_PHASH_WHITE,
     ItemProperties,
     OriginalFilenameFileSystemStorage,
+    PHashDistance,
+    PHashField,
+    SHA1Field,
     SpacedSearch,
     fs,
+    phash_bit_distance,
+    phash_within_distance,
 )
 from viewer.models.tag import (
     SortedTagList,
@@ -23,7 +28,6 @@ from viewer.models.gallery import (
     FetchTypes,
     Gallery,
     GalleryManager,
-    GalleryProviderData,
     GalleryQuerySet,
     GallerySubmitEntry,
     GallerySubmitEntryManager,
@@ -31,7 +35,6 @@ from viewer.models.gallery import (
     Mention,
     ProcessedLinks,
     Provider,
-    TweetPost,
     gallery_thumb_path_handler,
     thumbnail_post_delete_handler,
     upload_mention_handler,
@@ -48,7 +51,6 @@ from viewer.models.archive import (
     ArchiveManageEntry,
     ArchiveMarkReference,
     ArchiveManager,
-    ArchiveOption,
     ArchiveQuerySet,
     ArchiveRecycleEntry,
     ArchiveStatistics,
@@ -102,7 +104,7 @@ from viewer.models.events import (
     MonitoredLinkRun,
 )
 
-from viewer.models.archive_analysis import ArchiveAnalysisResult, ArchiveAnalysisRun
+from viewer.models.archive_analysis import ArchiveAnalysisResult, ArchiveAnalysisRun, ArchiveRecreation
 from viewer.models.file_check import ArchiveFileCheck, ArchiveFileCheckIssue
 from viewer.models.filter_preset import SavedFilterPreset
 from viewer.models.release_series import ReleaseSeries, ReleaseSeriesDismissal
@@ -112,6 +114,7 @@ from viewer.models.auto_updater import AutoUpdaterSchedule
 __all__ = [
     "ArchiveAnalysisResult",
     "ArchiveAnalysisRun",
+    "ArchiveRecreation",
     "ArchiveFileCheck",
     "AutoWantedSource",
     "AutoUpdaterSchedule",
@@ -124,8 +127,13 @@ __all__ = [
     "IMAGE_PHASH_BLACK",
     "IMAGE_PHASH_WHITE",
     "OriginalFilenameFileSystemStorage",
+    "PHashDistance",
+    "PHashField",
+    "SHA1Field",
     "SpacedSearch",
     "fs",
+    "phash_bit_distance",
+    "phash_within_distance",
     # Tag
     "SortedTagList",
     "Tag",
@@ -140,7 +148,6 @@ __all__ = [
     "FetchTypes",
     "Gallery",
     "GalleryManager",
-    "GalleryProviderData",
     "GalleryQuerySet",
     "GallerySubmitEntry",
     "GallerySubmitEntryManager",
@@ -148,7 +155,6 @@ __all__ = [
     "Mention",
     "ProcessedLinks",
     "Provider",
-    "TweetPost",
     "gallery_thumb_path_handler",
     "upload_mention_handler",
     "upload_mention_thumb_handler",
@@ -162,7 +168,6 @@ __all__ = [
     "ArchiveManageEntry",
     "ArchiveMarkReference",
     "ArchiveManager",
-    "ArchiveOption",
     "ArchivePageStat",
     "ArchiveQuerySet",
     "ArchiveReadSession",

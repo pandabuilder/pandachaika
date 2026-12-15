@@ -27,7 +27,6 @@ from viewer.models import (
     Archive,
     Gallery,
     GalleryMatchGroup,
-    GalleryProviderData,
     GalleryQuerySet,
 )
 from viewer.utils.actions import event_log
@@ -153,7 +152,8 @@ def process_gallery_page(request: HttpRequest, gallery: Gallery, tool: str | Non
 
     tag_lists = sort_tags(gallery.tags.all())
 
-    gallery_provider_data = GalleryProviderData.objects.filter(gallery=gallery)
+    extra_data = gallery.extra_provider_data or {}
+    gallery_provider_data = [{"name": k, "value": v} for k, v in extra_data.items()]
 
     d: dict[str, Any] = {
         "gallery": gallery,
@@ -583,6 +583,7 @@ filter_galleries_defer = (
     "expunged",
     "comment",
     "provider_metadata",
+    "extra_provider_data",
     "gallery_container",
     "magazine",
     "uploader",

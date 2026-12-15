@@ -156,13 +156,15 @@ general:
   # Default: false
   mark_similar_new_archives: false
 
-  # Compute image SHA1 and CRC32 checksums for every page when adding new archives.
+  # Let logged-in users read archives that aren't extracted in the image viewer (/new-image-viewer/): each page is
+  # read from the zip when it's requested. The image viewer and the API it uses need a login.
   # Default: false
-  auto_hash_images: false
+  viewer_read_from_zip: false
 
-  # Compute perceptual hashes (pHash) on pages when adding new archives to support visual matching.
-  # Default: false
-  auto_phash_images: false
+  # Replace the zip/cbz files nested inside newly added archives with folders, so their pages can be read
+  # directly. The file is only rewritten when every page comes out identical and in the same order.
+  # Default: true
+  flatten_nested_zips: true
 
   # Number of worker processes in the process pool for CPU-bound tasks
   # (pHash calculation, image resizing, zip CRC recalculation).
@@ -327,6 +329,11 @@ archive_analysis:
   # Default: ''
   default_tool: ''
 
+  # Archives an analysis run checks at the same time, each with its own analyzer process
+  # (the bundled analyzer uses one core and a few hundred MB each).
+  # Default: 4
+  parallel_archives: 4
+
   # Named external analysis tools. Example:
   # tools:
   #   bloat_analyzer:
@@ -341,6 +348,93 @@ archive_analysis:
   #     clear_mark_on_pass: false
   # Default: {}
   tools: {}
+
+# ------------------------------------------------------------------------------
+# External Archive Recreation / Optimization Tools
+# Rewrite archives flagged by archive_analysis (e.g. RGB PNG on grayscale pages ->
+# 8-bit grayscale PNG, over-saved JPEG -> JPEG Q90), from /archive-analysis/ results,
+# the archive manager, or automatically when new archives are ingested.
+# Every new file is checked page by page against the original before it's used.
+# ------------------------------------------------------------------------------
+archive_recreation:
+  # Enable archive recreation from /archive-analysis/ results and the archive manager.
+  # Default: false
+  enable: false
+
+  # Key of the default recreation tool (must match a key under 'tools').
+  # Default: ''
+  default_tool: ''
+
+  # Named external recreation tools. Example:
+  # tools:
+  #   recreator:
+  #     enable: true
+  #     name: 'Archive Recreator'
+  #     description: 'Bundled Pillow based recreator (PNG-L, WebP, JPEG, downscale).'
+  #     executable_path: 'python3 scripts/archive_recreator.py {input_archive} {output_archive} --analysis {analysis_json} --action {action}'
+  #     extra_arguments: []
+  #     timeout: 1800
+  #     actions: []
+  # Default: {}
+  tools: {}
+
+  # Largest pHash distance accepted between an original page and its re-encoded page.
+  # Default: 6
+  max_phash_distance: 6
+
+  # A re-encoded page whose pHash distance is larger still passes with at least this PSNR (dB)
+  # against the original. pHash is unstable on pages with little structure (gradients, noise).
+  # Default: 30.0
+  min_psnr: 30.0
+
+  # Discard the new file unless it is at least this much smaller (percent of the original file).
+  # Default: 5.0
+  min_savings_pct: 5.0
+
+  # Recreated archives start as a private copy for review (the original stays) instead of
+  # replacing the original right away.
+  # Default: true
+  review_by_default: true
+
+  # Analyze new archives when they are ingested (uploads, finished downloads, folder crawls) and
+  # optimize their file in place: same archive, the original file is deleted. Runs in the
+  # background workers after the download checks (size, SHA1) are done.
+  ingest:
+    # Default: false
+    enable: false
+
+    # archive_analysis tool to run (defaults to archive_analysis.default_tool).
+    # Default: ''
+    analysis_tool: ''
+
+    # archive_recreation tool to run (defaults to archive_recreation.default_tool).
+    # Default: ''
+    recreation_tool: ''
+
+    # recommended_action tokens applied automatically. Other findings are only recorded.
+    # Default: ['convert_png_l', 'optimize_png']
+    actions:
+      - convert_png_l
+      - optimize_png
+
+    # Accept a new file whose pages aren't pixel identical to the original's.
+    # Default: false
+    allow_lossy: false
+
+    # Where the new archives come from: upload, download, folder.
+    # Default: ['upload', 'download', 'folder']
+    sources:
+      - upload
+      - download
+      - folder
+
+    # Seconds to wait before optimizing a new archive.
+    # Default: 60
+    delay_seconds: 60
+
+    # Write a system mark for flagged archives that weren't optimized.
+    # Default: false
+    write_marks: false
 
 # ------------------------------------------------------------------------------
 # Matchers & Downloaders Priorities
@@ -670,6 +764,11 @@ locations:
   # If left empty, Django automatically defaults to '<BASE_DIR>/static/'.
   # Default: ''
   static_root: ''
+
+  # Folder with static files that replace the bundled ones at the same path (favicon.ico, favicon-32.png,
+  # css/...), picked up by collectstatic. If left empty, '<config_dir>/static_overrides/' is used when it exists.
+  # Default: ''
+  static_overrides_dir: ''
 
   # Relative subdirectory under media_root where direct archive HTTP downloads are stored.
   # Default: galleries/archive_dls

@@ -36,6 +36,8 @@ server; GitLab shows it with Swagger UI when you open the file. Regenerate it af
 | `GET /r-api/archives_simple/?q=` | `GET /api/v1/?archives-simple&q=` |
 | `GET /r-api/me/` | `GET /api/v1/?me` (`401` for anonymous callers; `/r-api/me/` keeps returning empty fields) |
 
+Like their successors, `/r-api/archive/<id>/`, `/r-api/archive/<id>/image_list/`, `/r-api/archive/` and `/r-api/archives/` return `401` to anonymous callers.
+
 > [!NOTE]
 > **Trailing Slashes**: canonical routes use trailing slashes (`/api/v1/`, `/api/`, `/jsearch/`). `/api` and
 > `/jsearch` without the trailing slash are supported for backwards compatibility.
@@ -185,7 +187,7 @@ Authentication is optional for read requests, but mandatory for non-public recor
 ### 1. Unauthenticated Requests
 - Can read any entity marked as **public** (`public=true`).
 - Requests for non-public entities return `404 Not Found` (`not_found`).
-- Commands that need a user (write commands, `task`, `tasks`, `me`) return `401 Unauthorized` (`not_authenticated`).
+- Commands that need a user (write commands, `task`, `tasks`, `me`, and the image viewer's `archive-reader`, `archive-images`, `archives-browse` and `archives-quick`) return `401 Unauthorized` (`not_authenticated`).
 - In search/list endpoints, non-public items are excluded from the result set.
 
 ### 2. Authenticated Requests
@@ -305,10 +307,10 @@ Below is the complete list of available commands on `/api/v1/` (and the legacy `
 | `tasks` | Task | `?tasks=<id>,<id>...` | Batch background task status *(auth required)* |
 | `me` | User | `?me` | The authenticated user *(auth required)* |
 | `bookmarks` | ArchiveBookmark | `?bookmarks[&archive=<id>&q=<text>&page=&limit=]` | Your bookmarked pages and page ranges *(auth required)* |
-| `archive-reader` | Archive | `?archive-reader=<id>[&position=N]` | Archive details for the image viewer, with one image |
-| `archive-images` | Archive | `?archive-images=<id>&i=<pos>&i=<pos>...` | Extracted image URLs and sizes, in the requested order |
-| `archives-browse` | Archive | `?archives-browse[&...filters&page=&limit=]` | Paginated archive list, filtered like the search page |
-| `archives-quick` | Archive | `?archives-quick[&title=&q=&order=&page=&limit=...]` | Paginated quick archive search |
+| `archive-reader` | Archive | `?archive-reader=<id>[&position=N]` | Archive details for the image viewer, with one image *(auth required)* |
+| `archive-images` | Archive | `?archive-images=<id>&i=<pos>&i=<pos>...` | Image URLs and sizes, in the requested order: extracted, or read from the zip (`viewer_read_from_zip`) *(auth required)* |
+| `archives-browse` | Archive | `?archives-browse[&...filters&page=&limit=]` | Paginated archive list, filtered like the search page *(auth required)* |
+| `archives-quick` | Archive | `?archives-quick[&title=&q=&order=&page=&limit=...]` | Paginated quick archive search *(auth required)* |
 | `archives-simple` | Archive | `?archives-simple&q=<query>` | Archive IDs and titles matching a title or tags |
 | `archive` | Archive | `?archive=<id>` | Single archive details and relative download path |
 | `archives` | Archive | `?archives=<id>&archives=<id>...` | Multiple archives by ID |

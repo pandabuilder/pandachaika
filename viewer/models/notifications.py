@@ -70,11 +70,11 @@ class NotificationDelivery(models.Model):
             models.Index(fields=["status", "next_attempt_at"], name="notification_delivery_due"),
         ]
 
-    channel = models.ForeignKey(NotificationChannel, on_delete=models.CASCADE, related_name="deliveries")
+    channel = models.ForeignKey(NotificationChannel, on_delete=models.CASCADE, related_name="deliveries", db_index=False)
     event_type = models.CharField(max_length=64)
     # Identifies the event, so a channel never gets the same notification twice (e.g. one per archive).
     dedup_key = models.CharField(max_length=200)
-    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING, db_index=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     context = models.JSONField(default=dict, blank=True)
     # The archive the notification is about: a waiting notification is sent once its download finishes.
     archive = models.ForeignKey(

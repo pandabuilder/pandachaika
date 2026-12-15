@@ -464,6 +464,64 @@ def manage_archives(request: HttpRequest) -> HttpResponse:
                 if not json_request:
                     messages.success(request, message)
         elif (
+            ("flatten_nested" in p or "fix_page_order" in p)
+            and actual_user.is_authenticated
+            and actual_user.has_perm("viewer.modify_archive_tools")
+        ):
+            # Archives without nested zips, or whose pages are in order, are skipped by the worker.
+            if "flatten_nested" in p:
+                task_type, event_action, verb = "flatten_nested_worker", "FLATTEN_ARCHIVE", "flattening nested zips"
+            else:
+                task_type, event_action, verb = "fix_page_order_worker", "FIX_PAGE_ORDER", "fixing the page order"
+            eligible_pks = list(archives.exclude(zipped="").values_list("pk", flat=True))
+            if eligible_pks:
+                task = client.enqueue(
+                    args=eligible_pks,
+                    task_type=task_type,
+                    user=actual_user,
+                    reason=user_reason,
+                    event_action=event_action,
+                )
+                queued_task_ids.append(task.pk)
+                message = "Queued {} for {} archive(s)".format(verb, len(eligible_pks))
+                if user_reason:
+                    message += ", reason: {}".format(user_reason)
+                logger.info("User {}: {}".format(actual_user.username, message))
+                if not json_request:
+                    messages.success(request, message)
+        elif (
+            "recreate_archives" in p
+            and actual_user.is_authenticated
+            and actual_user.has_perm("viewer.modify_archive_tools")
+        ):
+            # Each archive uses its latest archive analysis result, or is analyzed when it has none.
+            from viewer.services.archive_recreation import MANUAL_MODES, enqueue_recreation
+
+            eligible_pks = list(archives.exclude(zipped="").filter(binned=False).values_list("pk", flat=True))
+            recreate_mode = p.get("recreate_mode", "")
+            recreate_task = None
+            try:
+                if eligible_pks:
+                    recreate_task = enqueue_recreation(
+                        eligible_pks,
+                        mode=recreate_mode if recreate_mode in MANUAL_MODES else None,
+                        action=(p.get("recreate_action", "") or "").strip()[:60],
+                        user=actual_user,
+                        reason=user_reason,
+                    )
+            except ValueError as e:
+                if json_request:
+                    return HttpResponse(str(e), status=400)
+                messages.error(request, str(e), extra_tags="danger")
+            if recreate_task is not None:
+                queued_task_ids.append(recreate_task.pk)
+                message = "Queued recreating {} archive(s)".format(len(eligible_pks))
+                if user_reason:
+                    message += ", reason: {}".format(user_reason)
+                logger.info("User {}: {}".format(actual_user.username, message))
+                if not json_request:
+                    messages.success(request, message)
+        elif (
             "extract_contextual_info" in p
             and actual_user.is_authenticated
             and (actual_user.is_staff or actual_user.has_perm("viewer.extract_contextual_info"))

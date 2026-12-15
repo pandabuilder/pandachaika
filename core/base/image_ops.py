@@ -3,10 +3,25 @@ from collections.abc import Callable
 from PIL import ExifTags, Image, ImageOps
 
 
-def img_to_thumbnail(im: Image.Image, width: float = 250, height: float = 362.5) -> Image.Image:
+THUMBNAIL_WIDTH = 250
+THUMBNAIL_HEIGHT = 362.5
+# Archive covers wider than tall span two columns in the /search/ cover view, at the height of a vertical cover, so
+# they get twice the width to keep the same pixel density.
+WIDE_COVER_THUMBNAIL_WIDTH = 2 * THUMBNAIL_WIDTH
+
+
+def img_to_thumbnail(
+    im: Image.Image,
+    width: float = THUMBNAIL_WIDTH,
+    height: float = THUMBNAIL_HEIGHT,
+    wide_width: float | None = None,
+) -> Image.Image:
+    """Downscale an image to fit in width x height. Images wider than tall use wide_width instead, when given."""
     if im.mode != "RGB":
         im = wide_grayscale_to_l(im).convert("RGB")
     im = ImageOps.exif_transpose(im)
+    if wide_width is not None and im.width > im.height:
+        width = wide_width
     im.thumbnail((width, height), Image.Resampling.LANCZOS)
 
     return im

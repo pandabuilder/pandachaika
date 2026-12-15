@@ -4,7 +4,6 @@ import tempfile
 import zipfile
 from unittest.mock import patch, MagicMock
 
-from django.conf import settings
 from django.core.files import File
 from django.test import TestCase, override_settings
 from django.contrib.auth.models import User
@@ -102,29 +101,24 @@ class DomainServicesTestCase(TestCase):
                 archive.zipped.save("ingest_test.zip", File(f), save=False)
 
             mock_es = MagicMock()
-            prev_auto_hash = settings.CRAWLER_SETTINGS.auto_hash_images
-            settings.CRAWLER_SETTINGS.auto_hash_images = True
-            try:
-                with override_settings(ES_CLIENT=mock_es, ES_AUTOREFRESH=True, ES_ONLY_INDEX_PUBLIC=False):
-                    with patch.object(
-                        ArchiveHashingService,
-                        "calculate_sha1_and_data_for_images",
-                        wraps=ArchiveHashingService.calculate_sha1_and_data_for_images,
-                    ) as mock_hash_service:
-                        with self.captureOnCommitCallbacks(execute=True):
-                            result = ArchiveIngestionService.ingest(archive)
+            with override_settings(ES_CLIENT=mock_es, ES_AUTOREFRESH=True, ES_ONLY_INDEX_PUBLIC=False):
+                with patch.object(
+                    ArchiveHashingService,
+                    "calculate_sha1_and_data_for_images",
+                    wraps=ArchiveHashingService.calculate_sha1_and_data_for_images,
+                ) as mock_hash_service:
+                    with self.captureOnCommitCallbacks(execute=True):
+                        result = ArchiveIngestionService.ingest(archive)
 
-                        self.assertTrue(result)
-                        mock_hash_service.assert_called_once_with(
-                            archive,
-                            process_image_data=True,
-                            process_other_data=False,
-                            process_archive_statistics=True,
-                            skip_zip_check=True,
-                        )
-                        self.assertEqual(mock_es.update.call_count, 1)
-            finally:
-                settings.CRAWLER_SETTINGS.auto_hash_images = prev_auto_hash
+                    self.assertTrue(result)
+                    mock_hash_service.assert_called_once_with(
+                        archive,
+                        process_image_data=True,
+                        process_other_data=False,
+                        process_archive_statistics=True,
+                        skip_zip_check=True,
+                    )
+                    self.assertEqual(mock_es.update.call_count, 1)
 
             archive.refresh_from_db()
             self.assertNotEqual(archive.crc32, "")
@@ -133,6 +127,7 @@ class DomainServicesTestCase(TestCase):
             self.assertTrue(ArchiveStatistics.objects.filter(archive=archive).exists())
             for img_obj in archive.image_set.all():
                 self.assertTrue(bool(img_obj.sha1))
+                self.assertTrue(bool(img_obj.phash))
         finally:
             if os.path.exists(temp_zip.name):
                 os.unlink(temp_zip.name)
@@ -346,16 +341,11 @@ class DomainServicesTestCase(TestCase):
             with open(temp_zip.name, "rb") as f:
                 archive.zipped.save("single_testzip.zip", File(f), save=False)
 
-            prev_auto_hash = settings.CRAWLER_SETTINGS.auto_hash_images
-            settings.CRAWLER_SETTINGS.auto_hash_images = True
-            try:
-                with patch("zipfile.ZipFile.testzip", autospec=True, return_value=None) as mock_testzip:
-                    res = ArchiveIngestionService.ingest(archive)
-                    self.assertTrue(res)
-                    # testzip must be called exactly once during ingestion
-                    self.assertEqual(mock_testzip.call_count, 1)
-            finally:
-                settings.CRAWLER_SETTINGS.auto_hash_images = prev_auto_hash
+            with patch("zipfile.ZipFile.testzip", autospec=True, return_value=None) as mock_testzip:
+                res = ArchiveIngestionService.ingest(archive)
+                self.assertTrue(res)
+                # testzip must be called exactly once during ingestion
+                self.assertEqual(mock_testzip.call_count, 1)
         finally:
             if os.path.exists(temp_zip.name):
                 os.unlink(temp_zip.name)
@@ -379,16 +369,11 @@ class DomainServicesTestCase(TestCase):
             with open(temp_zip.name, "rb") as f:
                 archive.zipped.save("skip_testzip.zip", File(f), save=False)
 
-            prev_auto_hash = settings.CRAWLER_SETTINGS.auto_hash_images
-            settings.CRAWLER_SETTINGS.auto_hash_images = True
-            try:
-                with patch("zipfile.ZipFile.testzip", autospec=True, return_value=None) as mock_testzip:
-                    res = ArchiveIngestionService.ingest(archive, skip_zip_check=True)
-                    self.assertTrue(res)
-                    # When skip_zip_check=True, testzip must not be called at all
-                    mock_testzip.assert_not_called()
-            finally:
-                settings.CRAWLER_SETTINGS.auto_hash_images = prev_auto_hash
+            with patch("zipfile.ZipFile.testzip", autospec=True, return_value=None) as mock_testzip:
+                res = ArchiveIngestionService.ingest(archive, skip_zip_check=True)
+                self.assertTrue(res)
+                # When skip_zip_check=True, testzip must not be called at all
+                mock_testzip.assert_not_called()
         finally:
             if os.path.exists(temp_zip.name):
                 os.unlink(temp_zip.name)

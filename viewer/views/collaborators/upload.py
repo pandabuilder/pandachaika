@@ -12,6 +12,7 @@ from viewer.utils.general import PAGE_SIZE_OPTIONS, page_size
 from viewer.utils.actions import event_log
 from viewer.models.change_log import batched_changes
 from workers import client
+from viewer.services.archive_recreation import schedule_ingest_optimization
 from viewer.forms import (
     GallerySearchForm,
     ArchiveCreateForm,
@@ -386,6 +387,7 @@ def upload_archive(request: HttpRequest) -> HttpResponse:
                 new_archive.user = request.user
             new_archive.origin = Archive.ORIGIN_UPLOAD_ARCHIVE
             new_archive = edit_form.save()
+            schedule_ingest_optimization(new_archive, "upload")
             if crawler_settings.mark_similar_new_archives:
                 client.enqueue(
                     args=[new_archive.pk],

@@ -159,27 +159,20 @@ class DatabaseRetentionServiceTests(TestCase):
 
         d_completed_old = DownloadEvent.objects.create(
             name="old_completed",
-            completed=True,
-            failed=False,
             status=DownloadEvent.Status.COMPLETED,
             completed_date=old_time,
         )
         d_failed_old = DownloadEvent.objects.create(
             name="old_failed",
-            completed=False,
-            failed=True,
             status=DownloadEvent.Status.FAILED,
             completed_date=old_time,
         )
         d_inprogress_old = DownloadEvent.objects.create(
             name="old_inprogress",
-            completed=False,
-            failed=False,
             status=DownloadEvent.Status.IN_PROGRESS,
         )
         d_completed_recent = DownloadEvent.objects.create(
             name="recent_completed",
-            completed=True,
             status=DownloadEvent.Status.COMPLETED,
             completed_date=recent_time,
         )

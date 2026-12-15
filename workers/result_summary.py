@@ -168,6 +168,15 @@ def _archive_analysis(result: dict[str, Any]) -> ResultSummary:
     return ResultSummary(text, PARTIAL if findings else OK)
 
 
+def _archive_ingest_optimize(result: dict[str, Any]) -> ResultSummary:
+    text = _counts(
+        result,
+        [("optimized", "optimized"), ("clean", "clean"), ("skipped", "not optimized"), ("failed", "failed")],
+        always="optimized",
+    )
+    return ResultSummary(text, PARTIAL if _int(result.get("failed")) else OK)
+
+
 def _batch(result: dict[str, Any]) -> ResultSummary:
     text = _counts(result, [("processed", "processed"), ("skipped", "skipped")], always="processed")
     operation = str(result.get("operation") or "").replace("_", " ")
@@ -185,6 +194,30 @@ def _reconcile_downloads(result: dict[str, Any]) -> ResultSummary:
         always="total_checked",
     )
     return ResultSummary(text)
+
+
+def _zip_members_backfill(result: dict[str, Any]) -> ResultSummary:
+    text = _plural(_int(result.get("archives")), "archive")
+    detail = _counts(
+        result,
+        [
+            ("filled", "pages filled"),
+            ("interleaved", "with interleaved folders"),
+            ("unreadable", "unreadable"),
+            ("remaining", "with pages left"),
+        ],
+    )
+    if detail:
+        text += f": {detail}"
+    return ResultSummary(text, PARTIAL if _int(result.get("unreadable")) else OK)
+
+
+def _image_sizes_backfill(result: dict[str, Any]) -> ResultSummary:
+    text = _plural(_int(result.get("filled")), "image size") + " stored"
+    detail = _counts(result, [("missing", "missing"), ("unreadable", "unreadable")])
+    if detail:
+        text += f" ({detail})"
+    return ResultSummary(text, PARTIAL if _int(result.get("unreadable")) else OK)
 
 
 def _media_cleanup(result: dict[str, Any]) -> ResultSummary:
@@ -337,6 +370,8 @@ FORMATTERS: dict[str, Callable[[dict[str, Any]], ResultSummary]] = {
     "extract_worker": _per_item("extracted", "extracted"),
     "reduce_worker": _per_item("reduced", "reduced"),
     "convert_archive_worker": _per_item("converted", "converted"),
+    "flatten_nested_worker": _per_item("flattened", "flattened"),
+    "fix_page_order_worker": _per_item("fixed", "reordered"),
     "publish_worker": _per_item("published", "published", extra=[("already_public", "already public")]),
     "contextual_extractor_worker": _per_item("extracted", "extracted", extra=[("unchanged", "unchanged")]),
     "clone_archive_worker": _single_archive("cloned"),
@@ -349,10 +384,14 @@ FORMATTERS: dict[str, Callable[[dict[str, Any]], ResultSummary]] = {
     "auto_wanted_worker": _auto_wanted,
     "archive_file_check": _archive_file_check,
     "archive_analysis": _archive_analysis,
+    "recreate_archive_worker": _per_item("recreated", "recreated"),
+    "archive_ingest_optimize": _archive_ingest_optimize,
     "archive_batch_worker": _batch,
     "gallery_batch_worker": _batch,
     "reconcile_downloads_worker": _reconcile_downloads,
     "media_cleanup_worker": _media_cleanup,
+    "zip_members_backfill_worker": _zip_members_backfill,
+    "image_sizes_backfill_worker": _image_sizes_backfill,
     "elasticsearch_maintenance": _elasticsearch,
     "update_provider_wanted_worker": _provider_wanted,
     "send_email_worker": _send_email,

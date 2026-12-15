@@ -3,6 +3,7 @@ import json
 import typing
 
 from django.db import models
+from django.db.models import Max
 from django.urls import reverse
 from django.utils.text import slugify
 
@@ -17,12 +18,11 @@ class ArchiveGroup(models.Model):
 
     title = models.CharField(max_length=500, blank=False, null=False)
     title_slug = models.SlugField(unique=True)
-    details = models.TextField(blank=True, null=True, default="")
+    details = models.TextField(blank=True, default="")
     group_type = models.CharField(
         max_length=16,
         choices=GroupType.choices,
         default=GroupType.STATIC,
-        db_index=True,
         help_text="Static groups hold manually added archives; dynamic groups evaluate a filter rule or Smart View.",
     )
     filter_params = models.JSONField(
@@ -47,7 +47,6 @@ class ArchiveGroup(models.Model):
         "viewer.Archive",
         related_name="archive_groups",
         blank=True,
-        default="",
         through="ArchiveGroupEntry",
         through_fields=("archive_group", "archive"),
     )
@@ -59,6 +58,9 @@ class ArchiveGroup(models.Model):
     class Meta:
         verbose_name_plural = "Archive groups"
         ordering = ["position"]
+        indexes = [
+            models.Index(fields=["group_type"], name="archivegroup_group_type_idx"),
+        ]
 
     def __str__(self) -> str:
         return self.title
@@ -147,7 +149,7 @@ class ArchiveGroupEntryManager(models.Manager["ArchiveGroupEntry"]):
 
 
 class ArchiveGroupEntry(models.Model):
-    archive_group = models.ForeignKey(ArchiveGroup, on_delete=models.CASCADE)
+    archive_group = models.ForeignKey(ArchiveGroup, on_delete=models.CASCADE, db_index=False)
     archive = models.ForeignKey("viewer.Archive", on_delete=models.CASCADE)
     title = models.CharField(max_length=500, blank=True, default="")
     position = models.PositiveIntegerField(blank=True, null=True)
@@ -157,45 +159,51 @@ class ArchiveGroupEntry(models.Model):
     class Meta:
         verbose_name_plural = "Archive group entries"
         ordering = ["position"]
+        constraints = [
+            models.UniqueConstraint(fields=["archive_group", "archive"], name="archivegroupentry_group_archive_uniq"),
+        ]
+        indexes = [
+            models.Index(fields=["archive_group", "position"], name="age_group_pos_idx"),
+        ]
 
     def save(self, *args: typing.Any, **kwargs: typing.Any) -> None:
         if not self.position:
-            last_position = (
+            max_position = (
                 ArchiveGroupEntry.objects.filter(archive_group=self.archive_group)
-                .exclude(position__isnull=True)
-                .order_by("-position")
-                .first()
+                .aggregate(m=Max("position"))["m"]
             )
+            self.position = 1 if max_position is None else max_position + 1
 
-            if last_position is None or last_position.position is None:
-                position_candidate = 1
-            else:
-                position_candidate = last_position.position + 1
-
-            self.position = position_candidate
-
-        self.title = self.title or self.archive.title or self.archive.title or ""
+        if not self.title:
+            self.title = self.archive.title or ""
 
         super().save(*args, **kwargs)
 
 
 
 class ArchiveMatches(models.Model):
-    archive = models.ForeignKey("viewer.Archive", on_delete=models.CASCADE)
+    archive = models.ForeignKey("viewer.Archive", on_delete=models.CASCADE, db_index=False)
     gallery = models.ForeignKey("viewer.Gallery", on_delete=models.CASCADE)
-    match_type = models.CharField("Match type", max_length=40, blank=True, null=True, default="")
+    match_type = models.CharField("Match type", max_length=40, blank=True, default="")
     match_accuracy = models.FloatField("Match accuracy", blank=True, null=True, default=0.0)
 
     class Meta:
         verbose_name_plural = "Archive matches"
         ordering = ["-match_accuracy"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["archive", "gallery", "match_type"], name="archivematches_arch_gal_type_uniq"
+            ),
+        ]
 
 
 
 class GalleryMatchGroup(models.Model):
     title = models.CharField(max_length=500, blank=True, null=False, default="")
     galleries: models.ManyToManyField = models.ManyToManyField(
-        "viewer.Gallery", related_name="gallery_group", blank=True, default="",
+        "viewer.Gallery",
+        related_name="gallery_group",
+        blank=True,
         through="GalleryMatchGroupEntry",
         through_fields=("gallery_match_group", "gallery"),
     )
@@ -204,7 +212,6 @@ class GalleryMatchGroup(models.Model):
         "viewer.Gallery",
         related_name="possible_match_group_matches",
         blank=True,
-        default="",
         through="GalleryGroupPossibleMatches",
         through_fields=("gallery_match_group", "gallery"),
     )
@@ -245,16 +252,20 @@ class GalleryMatchGroup(models.Model):
                         archive.save()
 
     def add_gallery(self, gallery: "Gallery") -> None:
-        positions = GalleryMatchGroupEntry.objects.filter(gallery_match_group=self).values_list("gallery_position", flat=True)
-        highest_position = max(positions)
-        match_entry = GalleryMatchGroupEntry(gallery_match_group=self, gallery=gallery, gallery_position=highest_position + 1)
+        highest_position = (
+            GalleryMatchGroupEntry.objects.filter(gallery_match_group=self).aggregate(m=Max("gallery_position"))["m"]
+            or 0
+        )
+        match_entry = GalleryMatchGroupEntry(
+            gallery_match_group=self, gallery=gallery, gallery_position=highest_position + 1
+        )
         match_entry.save()
 
 
 
 
 class GalleryMatchGroupEntry(models.Model):
-    gallery_match_group = models.ForeignKey(GalleryMatchGroup, on_delete=models.CASCADE)
+    gallery_match_group = models.ForeignKey(GalleryMatchGroup, on_delete=models.CASCADE, db_index=False)
     gallery = models.OneToOneField("viewer.Gallery", on_delete=models.CASCADE)
     gallery_position = models.PositiveIntegerField(default=1)
     create_date = models.DateTimeField(auto_now_add=True)
@@ -278,12 +289,17 @@ class GalleryMatchGroupEntry(models.Model):
 
 
 class GalleryGroupPossibleMatches(models.Model):
-    gallery_match_group = models.ForeignKey(GalleryMatchGroup, on_delete=models.CASCADE)
+    gallery_match_group = models.ForeignKey(GalleryMatchGroup, on_delete=models.CASCADE, db_index=False)
     gallery = models.ForeignKey("viewer.Gallery", on_delete=models.CASCADE)
-    match_type = models.CharField("Match type", max_length=40, blank=True, null=True, default="")
+    match_type = models.CharField("Match type", max_length=40, blank=True, default="")
     match_accuracy = models.FloatField("Match accuracy", blank=True, null=True, default=0.0)
 
     class Meta:
         verbose_name_plural = "Gallery group possible matches"
         ordering = ["-match_accuracy"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["gallery_match_group", "gallery", "match_type"], name="ggpm_group_gal_type_uniq"
+            ),
+        ]
 

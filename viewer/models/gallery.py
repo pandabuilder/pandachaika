@@ -12,12 +12,12 @@ from PIL import Image as PImage
 from PIL import ImageFile
 import requests
 from django.conf import settings
-from django.contrib.contenttypes.models import ContentType
+from django.contrib.contenttypes.fields import GenericRelation
 from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import ValidationError
 from django.core.files import File
 from django.db import models, transaction
-from django.db.models import Count, F, Q, QuerySet
+from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet
 from django.db.models.functions import Length
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
@@ -31,7 +31,7 @@ from core.base.image_ops import img_to_thumbnail
 from core.base.types import DataDict, GalleryData
 from core.base.utilities import get_dict_allowed_fields, request_with_retries
 from viewer.models.change_log import GALLERY_TRACKED_FIELDS, TrackedChangesMixin, batched_changes
-from viewer.models.common import EMPTY_TITLE, ItemProperties
+from viewer.models.common import EMPTY_TITLE, ImageField, PHashField
 from viewer.models.tag import Tag
 from viewer.services import CompareObjectsService, ElasticsearchIndexMixin
 from viewer.services.media_cleanup import delete_file_and_empty_dirs
@@ -84,38 +84,57 @@ class GalleryQuerySet(models.QuerySet["Gallery"]):
         )
 
     def different_filesize_archive(self, **kwargs: typing.Any) -> typing.Self:
+        from viewer.models.archive_analysis import ArchiveRecreation
+
+        # Optimized archives (see viewer.services.archive_recreation) are expected to have another size.
+        optimized = ArchiveRecreation.objects.filter(
+            archive=OuterRef("archive__pk"), status__in=ArchiveRecreation.APPLIED_STATUSES
+        )
         return (
             self.filter(
                 ~Q(filesize=F("archive__filesize")),
                 ~Q(filesize=0),
                 Q(archive__isnull=False),
+                ~Exists(optimized),
                 **kwargs,
             )
             .prefetch_related("archive_set")
             .order_by("provider", "-create_date")
         )
 
+    @staticmethod
+    def _used_archive_subqueries() -> tuple[Exists, Exists, Exists, Exists]:
+        from viewer.models.archive import Archive
+
+        direct_archive = Exists(Archive.objects.filter(gallery_id=OuterRef("pk")))
+        container_archive = Exists(Archive.objects.filter(gallery_id=OuterRef("gallery_container_id")))
+        magazine_archive = Exists(Archive.objects.filter(gallery_id=OuterRef("magazine_id")))
+        alt_source_archive = Exists(Archive.alternative_sources.through.objects.filter(gallery_id=OuterRef("pk")))
+        return direct_archive, container_archive, magazine_archive, alt_source_archive
+
     def non_used_galleries(self, **kwargs: typing.Any) -> typing.Self:
+        direct_archive, container_archive, magazine_archive, alt_source_archive = self._used_archive_subqueries()
         return self.filter(
             Q(status=Gallery.StatusChoices.NORMAL),
             ~Q(dl_type__contains="skipped"),
-            Q(archive__isnull=True),
-            Q(gallery_container__archive__isnull=True),
-            Q(magazine__archive__isnull=True),
-            Q(alternative_sources__isnull=True),
+            ~direct_archive,
+            ~container_archive,
+            ~magazine_archive,
+            ~alt_source_archive,
             **kwargs,
         ).order_by("-create_date")
 
     def not_used_including_groups(self, **kwargs: typing.Any) -> typing.Self:
+        direct_archive, container_archive, magazine_archive, alt_source_archive = self._used_archive_subqueries()
         return (
             self.filter(
                 Q(
                     Q(status=Gallery.StatusChoices.NORMAL),
                     ~Q(dl_type__contains="skipped"),
-                    Q(archive__isnull=True),
-                    Q(gallery_container__archive__isnull=True),
-                    Q(magazine__archive__isnull=True),
-                    Q(alternative_sources__isnull=True),
+                    ~direct_archive,
+                    ~container_archive,
+                    ~magazine_archive,
+                    ~alt_source_archive,
                 ),
                 **kwargs,
             )
@@ -143,18 +162,15 @@ class GalleryQuerySet(models.QuerySet["Gallery"]):
         )
 
     def only_used_galleries(self, **kwargs: typing.Any) -> typing.Self:
+        direct_archive, container_archive, magazine_archive, alt_source_archive = self._used_archive_subqueries()
         return self.filter(
             Q(status=Gallery.StatusChoices.NORMAL),
-            Q(
-                Q(archive__isnull=False)
-                | Q(gallery_container__archive__isnull=False)
-                | Q(magazine__archive__isnull=False)
-                | Q(alternative_sources__isnull=False)
-            ),
+            Q(direct_archive | container_archive | magazine_archive | alt_source_archive),
             **kwargs,
         ).order_by("-create_date")
 
     def report_as_missing_galleries(self, **kwargs: typing.Any) -> typing.Self:
+        direct_archive, container_archive, magazine_archive, alt_source_archive = self._used_archive_subqueries()
         unreliable_filesize_providers = settings.PROVIDER_CONTEXT.unreliable_filesize_providers()
         filesize_mismatch_q = ~Q(filesize=F("archive__filesize"))
         if unreliable_filesize_providers:
@@ -166,16 +182,16 @@ class GalleryQuerySet(models.QuerySet["Gallery"]):
                     Q(status=Gallery.StatusChoices.NORMAL),
                     ~Q(dl_type__contains="skipped"),
                     Q(number_of_archives=0),
-                    Q(gallery_container__archive__isnull=True),
-                    Q(magazine__archive__isnull=True),
-                    Q(alternative_sources__isnull=True),
+                    ~container_archive,
+                    ~magazine_archive,
+                    ~alt_source_archive,
                 )
                 | Q(
                     Q(status=Gallery.StatusChoices.NORMAL),
                     filesize_mismatch_q,
                     Q(number_of_archives=1),
                     ~Q(filesize=0),
-                    Q(archive__isnull=False),
+                    direct_archive,
                 ),
                 **kwargs,
             )
@@ -183,12 +199,13 @@ class GalleryQuerySet(models.QuerySet["Gallery"]):
         )
 
     def submitted_galleries(self, *args: typing.Any, **kwargs: typing.Any) -> typing.Self:
+        direct_archive, container_archive, magazine_archive, _ = self._used_archive_subqueries()
         return self.filter(
             Q(origin=Gallery.OriginChoices.ORIGIN_SUBMITTED),
             ~Q(status=Gallery.StatusChoices.DELETED),
-            Q(archive__isnull=True),
-            Q(gallery_container__archive__isnull=True),
-            Q(magazine__archive__isnull=True),
+            ~direct_archive,
+            ~container_archive,
+            ~magazine_archive,
             *args,
             **kwargs,
         ).order_by("-create_date")
@@ -198,9 +215,7 @@ class GalleryQuerySet(models.QuerySet["Gallery"]):
 
     def missing_thumbnail_file(self) -> typing.Self:
         """Galleries with a thumbnail URL whose thumbnail was never downloaded."""
-        return self.exclude(Q(thumbnail_url__isnull=True) | Q(thumbnail_url="")).filter(
-            Q(thumbnail="") | Q(thumbnail__isnull=True)
-        )
+        return self.exclude(thumbnail_url="").filter(Q(thumbnail="") | Q(thumbnail__isnull=True))
 
 
 class GalleryManager(models.Manager["Gallery"]):
@@ -220,7 +235,7 @@ class GalleryManager(models.Manager["Gallery"]):
         return self.get_queryset().order_by(*field_names)
 
     def exists_by_gid_provider(self, gid: str, provider: str) -> bool:
-        return bool(self.filter(gid=gid, provider=provider))
+        return self.filter(gid=gid, provider=provider).exists()
 
     def filter_order_created(self, **kwargs: typing.Any) -> QuerySet:
         return self.filter(**kwargs).order_by("-create_date")
@@ -269,24 +284,61 @@ class GalleryManager(models.Manager["Gallery"]):
     def filter_first(self, **kwargs: typing.Any) -> "Gallery | None":
         return self.filter(**kwargs).first()
 
+    @staticmethod
+    def _resolve_tags(raw_tags: typing.Iterable[str]) -> list[Tag]:
+        pairs: list[tuple[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for tag in raw_tags:
+            if not tag:
+                continue
+            scope_name = tag.split(":", maxsplit=1)
+            pair = (scope_name[0], scope_name[1]) if len(scope_name) > 1 else ("", tag)
+            if pair not in seen:
+                seen.add(pair)
+                pairs.append(pair)
+        if not pairs:
+            return []
+
+        tag_q = Q()
+        for scope, name in pairs:
+            tag_q |= Q(scope=scope, name=name)
+        existing = {(t.scope, t.name): t for t in Tag.objects.filter(tag_q)}
+        missing = [Tag(scope=scope, name=name) for scope, name in pairs if (scope, name) not in existing]
+        if missing:
+            Tag.objects.bulk_create(missing, ignore_conflicts=True)
+            missing_q = Q()
+            for t in missing:
+                missing_q |= Q(scope=t.scope, name=t.name)
+            for t in Tag.objects.filter(missing_q):
+                existing[(t.scope, t.name)] = t
+        return [existing[pair] for pair in pairs if pair in existing]
+
+    @staticmethod
+    def _save_extra_provider_data(
+        gallery: "Gallery", extra_provider_data: typing.Iterable[tuple[str, str, typing.Any]]
+    ) -> None:
+        current = dict(gallery.extra_provider_data) if isinstance(gallery.extra_provider_data, dict) else {}
+        changed = False
+        for data_name, _data_type, data_value in extra_provider_data:
+            if isinstance(data_value, datetime):
+                serialized: typing.Any = data_value.isoformat()
+            elif isinstance(data_value, timedelta):
+                serialized = str(data_value)
+            else:
+                serialized = data_value
+            if current.get(data_name) != serialized:
+                current[data_name] = serialized
+                changed = True
+        if changed:
+            gallery.extra_provider_data = current
+            gallery.save(update_fields=["extra_provider_data"])
+
     def update_by_gid_provider(self, gallery_data: GalleryData) -> bool:
         gallery = self.filter(gid=gallery_data.gid, provider=gallery_data.provider).first()
         if gallery:
             with transaction.atomic(), batched_changes():
                 if gallery_data.tags is not None:
-                    new_tags = []
-                    for tag in gallery_data.tags:
-                        if tag == "":
-                            continue
-                        scope_name = tag.split(":", maxsplit=1)
-                        if len(scope_name) > 1:
-                            tag_object, _ = Tag.objects.get_or_create(scope=scope_name[0], name=scope_name[1])
-                        else:
-                            scope = ""
-                            tag_object, _ = Tag.objects.get_or_create(name=tag, scope=scope)
-
-                        new_tags.append(tag_object)
-                    gallery.tags.set(new_tags)
+                    gallery.tags.set(self._resolve_tags(gallery_data.tags))
                 values = get_dict_allowed_fields(gallery_data)
                 if "gallery_container_gid" in values:
                     gallery_container = Gallery.objects.filter(
@@ -319,14 +371,7 @@ class GalleryManager(models.Manager["Gallery"]):
                 gallery.save()
 
                 if gallery_data.extra_provider_data:
-                    for gallery_provider_data in gallery_data.extra_provider_data:
-                        data_name, data_type, data_value = gallery_provider_data
-                        obj, _ = GalleryProviderData.objects.update_or_create(
-                            gallery=gallery, name=data_name, defaults={"data_type": data_type}
-                        )
-                        obj.data_type = data_type
-                        obj.value = data_value
-                        obj.save()
+                    self._save_extra_provider_data(gallery, gallery_data.extra_provider_data)
 
                 if gallery_data.magazine_chapters_gids:
                     chapters = Gallery.objects.filter(
@@ -395,14 +440,7 @@ class GalleryManager(models.Manager["Gallery"]):
             GalleryManager.link_updates_to_parent(gallery)
 
             if gallery_data.extra_provider_data:
-                for gallery_provider_data in gallery_data.extra_provider_data:
-                    data_name, data_type, data_value = gallery_provider_data
-                    obj, _ = GalleryProviderData.objects.update_or_create(
-                        gallery=gallery, name=data_name, defaults={"data_type": data_type}
-                    )
-                    obj.data_type = data_type
-                    obj.value = data_value
-                    obj.save()
+                GalleryManager._save_extra_provider_data(gallery, gallery_data.extra_provider_data)
 
             if gallery_data.magazine_chapters_gids:
                 chapters = Gallery.objects.filter(
@@ -417,20 +455,7 @@ class GalleryManager(models.Manager["Gallery"]):
                 contained.update(gallery_container=gallery.pk)
 
             if tags:
-                new_tags = []
-                for tag in tags:
-                    if tag == "":
-                        continue
-                    scope_name = tag.split(":", maxsplit=1)
-                    if len(scope_name) > 1:
-                        tag_object, _ = Tag.objects.get_or_create(scope=scope_name[0], name=scope_name[1])
-                    else:
-                        scope = ""
-                        tag_object, _ = Tag.objects.get_or_create(name=tag, scope=scope)
-
-                    new_tags.append(tag_object)
-
-                gallery.tags.set(new_tags)
+                gallery.tags.set(GalleryManager._resolve_tags(tags))
 
             gallery.schedule_thumbnail_fetch()
 
@@ -471,14 +496,7 @@ class GalleryManager(models.Manager["Gallery"]):
             GalleryManager.link_updates_to_parent(gallery)
 
             if gallery_data.extra_provider_data:
-                for gallery_provider_data in gallery_data.extra_provider_data:
-                    data_name, data_type, data_value = gallery_provider_data
-                    obj, _ = GalleryProviderData.objects.update_or_create(
-                        gallery=gallery, name=data_name, defaults={"data_type": data_type}
-                    )
-                    obj.data_type = data_type
-                    obj.value = data_value
-                    obj.save()
+                self._save_extra_provider_data(gallery, gallery_data.extra_provider_data)
 
             if gallery_data.magazine_chapters_gids:
                 chapters = Gallery.objects.filter(
@@ -493,21 +511,7 @@ class GalleryManager(models.Manager["Gallery"]):
                 contained.update(gallery_container=gallery.pk)
 
             if tags:
-                new_tags = []
-
-                for tag in tags:
-                    if tag == "":
-                        continue
-                    scope_name = tag.split(":", maxsplit=1)
-                    if len(scope_name) > 1:
-                        tag_object, _ = Tag.objects.get_or_create(scope=scope_name[0], name=scope_name[1])
-                    else:
-                        scope = ""
-                        tag_object, _ = Tag.objects.get_or_create(name=tag, scope=scope)
-
-                    new_tags.append(tag_object)
-
-                gallery.tags.set(new_tags)
+                gallery.tags.set(self._resolve_tags(tags))
 
             gallery.schedule_thumbnail_fetch()
 
@@ -550,9 +554,9 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
 
     gid = models.CharField(max_length=200)
     token = models.CharField(max_length=50, blank=True, null=True)
-    title = models.CharField(max_length=500, blank=True, null=True, default="")
-    title_jpn = models.CharField(max_length=500, blank=True, null=True, default="")
-    tags: 'models.ManyToManyField[Tag, models.Model]' = models.ManyToManyField('viewer.Tag', blank=True, default="")
+    title = models.CharField(max_length=500, blank=True, default="")
+    title_jpn = models.CharField(max_length=500, blank=True, default="")
+    tags: 'models.ManyToManyField[Tag, models.Model]' = models.ManyToManyField("viewer.Tag", blank=True)
     gallery_container = models.ForeignKey(
         "self", blank=True, null=True, on_delete=models.SET_NULL, related_name="gallery_contains"
     )
@@ -571,15 +575,15 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
     # The provider's id for the parent gallery (the version this one updates), kept so the parent can be linked when
     # it's added after this gallery. Galleries saved before it existed only have it when the parent wasn't linked.
     parent_gallery_gid = models.CharField(max_length=200, blank=True, null=True)
-    category = models.CharField(max_length=20, blank=True, null=True, default="")
-    uploader = models.CharField(max_length=50, blank=True, null=True, default="")
+    category = models.CharField(max_length=20, blank=True, default="")
+    uploader = models.CharField(max_length=50, blank=True, default="")
     comment = models.TextField(blank=True, default="")
     posted = models.DateTimeField("Date posted", blank=True, null=True)
     filecount = models.IntegerField("File count", blank=True, null=True, default=0)
     filesize = models.BigIntegerField("Size", blank=True, null=True, default=0)
     expunged = models.BooleanField(default=False)
     disowned = models.BooleanField(default=False)
-    rating = models.CharField(max_length=10, blank=True, null=True, default="")
+    rating = models.FloatField(blank=True, null=True)
     hidden = models.BooleanField(default=False)
     fjord = models.BooleanField(default=False)
     public = models.BooleanField(default=False)
@@ -588,10 +592,10 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
     reason = models.CharField(max_length=200, blank=True, null=True, default="backup")
     create_date = models.DateTimeField(auto_now_add=True)
     last_modified = models.DateTimeField(auto_now=True, blank=True, null=True)
-    thumbnail_url = models.URLField(max_length=2000, blank=True, null=True, default="")
+    thumbnail_url = models.URLField(max_length=2000, blank=True, default="")
     thumbnail_height = models.PositiveIntegerField(blank=True, null=True)
     thumbnail_width = models.PositiveIntegerField(blank=True, null=True)
-    thumbnail = models.ImageField(
+    thumbnail = ImageField(
         blank=True,
         upload_to=gallery_thumb_path_handler,
         default="",
@@ -599,9 +603,12 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         height_field="thumbnail_height",
         width_field="thumbnail_width",
     )
-    status = models.SmallIntegerField(choices=StatusChoices, db_index=True, default=StatusChoices.NORMAL)
-    origin = models.SmallIntegerField(choices=OriginChoices, db_index=True, default=OriginChoices.ORIGIN_NORMAL)
+    thumbnail_phash = PHashField(blank=True, null=True)
+    status = models.SmallIntegerField(choices=StatusChoices, default=StatusChoices.NORMAL)
+    origin = models.SmallIntegerField(choices=OriginChoices, default=OriginChoices.ORIGIN_NORMAL)
     provider_metadata = models.TextField(blank=True, default="")
+    extra_provider_data = models.JSONField(default=dict, blank=True)
+    item_properties = GenericRelation("viewer.ItemProperties")
 
     # Change log (GalleryChange): see viewer.models.change_log
     tracked_fields = GALLERY_TRACKED_FIELDS
@@ -676,7 +683,7 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             ("read_gallery_change_log", "Can read the Gallery change log"),
             ("manage_gallery", "Can manage available galleries"),
         )
-        constraints = [models.UniqueConstraint(fields=["gid", "provider"], name="unique_gallery")]
+        constraints = [models.UniqueConstraint(fields=["provider", "gid"], name="unique_gallery")]
 
         indexes = [
             models.Index(
@@ -690,6 +697,16 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
                 "public",
                 F("create_date").desc(nulls_last=True),
                 name="gallery_stat_pub_create_idx",
+            ),
+            models.Index(
+                fields=["origin"],
+                condition=Q(origin=2),
+                name="gallery_origin_submitted_idx",
+            ),
+            models.Index(
+                fields=["thumbnail_phash"],
+                condition=Q(thumbnail_phash__isnull=False),
+                name="gallery_thumb_phash_idx",
             ),
             GinIndex(
                 fields=["title"],
@@ -705,13 +722,13 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             models.Index(
                 fields=["first_gallery_gid"],
                 name="gallery_first_gid_idx",
-                condition=Q(first_gallery_gid__isnull=False),
+                condition=Q(first_gallery_gid__isnull=False) & ~Q(first_gallery_gid=""),
             ),
             # Only galleries that update another one have a value.
             models.Index(
                 fields=["parent_gallery_gid"],
                 name="gallery_parent_gid_idx",
-                condition=Q(parent_gallery_gid__isnull=False),
+                condition=Q(parent_gallery_gid__isnull=False) & ~Q(parent_gallery_gid=""),
             ),
             # Size matching (LocalSizeMatcher, gallery match groups).
             models.Index(fields=["filesize"], name="gallery_filesize_idx"),
@@ -845,13 +862,12 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             return True
         return False
 
-    # Kinda not optimal
     def is_submitted(self) -> bool:
         return (
             self.origin == self.OriginChoices.ORIGIN_SUBMITTED
             and self.status != self.StatusChoices.DENIED
             and self.status != self.StatusChoices.DELETED
-            and not self.archive_set.all()
+            and not self.archive_set.exists()
         )
 
     def get_link(self) -> str:
@@ -901,9 +917,13 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
 
     # Should be used by small changes.
     def simple_save(self, *args: typing.Any, **kwargs: typing.Any) -> None:
+        if typing.cast(typing.Any, self.rating) == "":
+            self.rating = None
         super(Gallery, self).save(*args, **kwargs)
 
     def save(self, *args: typing.Any, **kwargs: typing.Any) -> None:
+        if typing.cast(typing.Any, self.rating) == "":
+            self.rating = None
         super(Gallery, self).save(*args, **kwargs)
         self.schedule_index_update()
 
@@ -921,19 +941,13 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             self, force_redownload=force_redownload, force_provider=force_provider
         )
 
-    def create_or_update_thumbnail_hash(self, algorithm: str) -> str | None:
+    def create_or_update_thumbnail_hash(self, save: bool = True) -> str | None:
         if self.thumbnail and os.path.isfile(self.thumbnail.path):
-            gallery_type = ContentType.objects.get_for_model(Gallery)
-
-            hash_result = CompareObjectsService.hash_thumbnail(self.thumbnail.path, algorithm)
+            hash_result = CompareObjectsService.hash_thumbnail(self.thumbnail.path)
             if hash_result:
-                ItemProperties.objects.update_or_create(
-                    content_type=gallery_type,
-                    object_id=self.pk,
-                    tag="hash-compare",
-                    name=algorithm,
-                    defaults={"value": hash_result},
-                )
+                self.thumbnail_phash = hash_result
+                if save and self.pk is not None:
+                    super(Gallery, self).save(update_fields=["thumbnail_phash"])
                 return hash_result
         return None
 
@@ -948,17 +962,8 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
     def remove_wanted_relations(self) -> None:
         from viewer.models.wanted import FoundGallery, GalleryMatch
 
-        for wanted_gallery in self.found_galleries.all():
-            fg = FoundGallery.objects.filter(wanted_gallery=wanted_gallery, gallery=self)
-            if fg:
-                fg.delete()
-            wanted_gallery.save()
-        for wanted_gallery in self.gallery_matches.all():
-            gm = GalleryMatch.objects.filter(wanted_gallery=wanted_gallery, gallery=self)
-            if gm:
-                gm.delete()
-            wanted_gallery.save()
-        self.found_galleries.clear()
+        FoundGallery.objects.filter(gallery=self).delete()
+        GalleryMatch.objects.filter(gallery=self).delete()
         self.possible_matches.clear()
 
     def mark_as_deleted(self) -> None:
@@ -985,81 +990,6 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         return WantedMatchingService.wanted_matching_gallery(
             self, wanted_filters=wanted_filters, skip_already_found=skip_already_found
         )
-
-
-class GalleryProviderData(models.Model):
-    ORIGIN_NATIVE = 1
-    ORIGIN_PROCESSED = 2
-    ORIGIN_OTHER = 3
-
-    ORIGIN_CHOICES = (
-        (ORIGIN_NATIVE, "Native"),
-        (ORIGIN_PROCESSED, "Processed"),
-        (ORIGIN_OTHER, "Other"),
-    )
-
-    TYPE_TEXT = "text"
-    TYPE_FLOAT = "float"
-    TYPE_INT = "int"
-    TYPE_DATE = "date"
-    TYPE_DURATION = "duration"
-    TYPE_BOOLEAN = "bool"
-
-    DATA_TYPES_CHOICES = (
-        (TYPE_TEXT, _("Text")),
-        (TYPE_FLOAT, _("Float")),
-        (TYPE_INT, _("Integer")),
-        (TYPE_DATE, _("Date")),
-        (TYPE_DURATION, _("Duration")),
-        (TYPE_BOOLEAN, _("Boolean")),
-    )
-
-    DATA_TYPES = (
-        TYPE_TEXT,
-        TYPE_FLOAT,
-        TYPE_INT,
-        TYPE_DATE,
-        TYPE_DURATION,
-        TYPE_BOOLEAN,
-    )
-
-    class Meta:
-        unique_together = ("gallery", "name")
-        verbose_name_plural = "Gallery provider datas"
-
-    name = models.CharField(max_length=100)
-    origin = models.SmallIntegerField(choices=ORIGIN_CHOICES, default=ORIGIN_OTHER, db_index=True, blank=True)
-
-    data_type = models.CharField(max_length=10, choices=DATA_TYPES_CHOICES)
-    value_text = models.TextField(blank=True, null=True)
-    value_float = models.FloatField(blank=True, null=True)
-    value_int = models.IntegerField(blank=True, null=True)
-    value_date = models.DateTimeField(blank=True, null=True)
-    value_duration = models.DurationField(blank=True, null=True)
-    value_bool = models.BooleanField(blank=True, null=True)
-
-    gallery = models.ForeignKey(Gallery, blank=True, null=True, on_delete=models.CASCADE)
-
-    def _get_value(self) -> FetchTypes:
-        return getattr(self, "value_%s" % self.data_type)
-
-    def _set_value(self, new_value: FetchTypes) -> None:
-        setattr(self, "value_%s" % self.data_type, new_value)
-
-    def clean(self) -> None:
-        # Only allowed types
-        if self.data_type not in self.DATA_TYPES:
-            raise ValidationError("{} must be one of: {}".format(self.data_type, self.DATA_TYPES))
-        # Don't allow empty string for all but text.
-        if self.value == "" and self.data_type is not self.TYPE_TEXT:
-            raise ValidationError("value_{0} cannot be blank when data type is {0}".format(self.data_type))
-
-    def save(self, *args: typing.Any, **kwargs: typing.Any) -> None:
-        self.full_clean()
-        super(GalleryProviderData, self).save(*args, **kwargs)
-
-    value = property(_get_value, _set_value)
-
 
 
 class GallerySubmitEntryQuerySet(models.QuerySet):
@@ -1094,10 +1024,10 @@ class GallerySubmitEntry(models.Model):
         verbose_name_plural = "Gallery submit entries"
 
     gallery = models.ForeignKey(Gallery, blank=True, null=True, on_delete=models.SET_NULL)
-    submit_url = models.TextField(blank=True, null=True, default="")
-    submit_reason = models.TextField(blank=True, null=True, default="")
-    submit_extra = models.TextField(blank=True, null=True, default="")
-    submit_result = models.CharField(blank=True, null=True, default="", max_length=200)
+    submit_url = models.TextField(blank=True, default="")
+    submit_reason = models.TextField(blank=True, default="")
+    submit_extra = models.TextField(blank=True, default="")
+    submit_result = models.CharField(blank=True, default="", max_length=200)
     submit_date = models.DateTimeField(blank=True, default=django_tz.now)
     submit_group = models.UUIDField(blank=True, null=True)
     create_date = models.DateTimeField(auto_now_add=True)
@@ -1106,9 +1036,9 @@ class GallerySubmitEntry(models.Model):
         choices=RESOLVED_STATUS_CHOICES, db_index=True, default=RESOLVED_SUBMITTED
     )
     resolved_reason = models.CharField("Reason", max_length=200, blank=True, null=True, default="backup")
-    resolved_comment = models.TextField(blank=True, null=True, default="")
+    resolved_comment = models.TextField(blank=True, default="")
     # Related name set to + to avoid clutter on Gallery model
-    similar_galleries = models.ManyToManyField(Gallery, related_name="+", blank=True, default="")
+    similar_galleries = models.ManyToManyField(Gallery, related_name="+", blank=True)
 
     def mark_as_denied(self, reason="", comment="") -> None:
         self.resolved_status = self.RESOLVED_DENIED
@@ -1166,10 +1096,10 @@ def upload_mention_thumb_handler(instance: "Mention", filename: str) -> str:
 class Mention(models.Model):
     mention_date = models.DateTimeField("Mention date", blank=True, null=True)
     release_date = models.DateTimeField("Release date", blank=True, null=True)
-    type = models.CharField(max_length=50, blank=True, null=True, default="")
-    source = models.CharField(max_length=50, blank=True, null=True, default="")
-    comment = models.CharField(max_length=100, blank=True, null=True, default="")
-    image = models.ImageField(
+    type = models.CharField(max_length=50, blank=True, default="")
+    source = models.CharField(max_length=50, blank=True, default="")
+    comment = models.CharField(max_length=100, blank=True, default="")
+    image = ImageField(
         upload_to=upload_mention_handler,
         blank=True,
         null=True,
@@ -1181,7 +1111,7 @@ class Mention(models.Model):
     image_width = models.PositiveIntegerField(blank=True, null=True)
     thumbnail_height = models.PositiveIntegerField(blank=True, null=True)
     thumbnail_width = models.PositiveIntegerField(blank=True, null=True)
-    thumbnail = models.ImageField(
+    thumbnail = ImageField(
         upload_to=upload_mention_thumb_handler,
         blank=True,
         null=True,
@@ -1246,9 +1176,9 @@ class Mention(models.Model):
 
 
 class Artist(models.Model):
-    name = models.CharField(max_length=50, blank=True, null=True, default="")
-    name_jpn = models.CharField(max_length=50, blank=True, null=True, default="")
-    twitter_handle = models.CharField(max_length=50, blank=True, null=True, default="")
+    name = models.CharField(max_length=50, blank=True, default="")
+    name_jpn = models.CharField(max_length=50, blank=True, default="")
+    twitter_handle = models.CharField(max_length=50, blank=True, default="")
 
     def __str__(self) -> str:
         return self.name or self.name_jpn or self.twitter_handle or ""
@@ -1264,14 +1194,21 @@ class ProcessedLinks(models.Model):
         FAILED = "failed", "Failed"
 
     # Rows created before link capture and processing were separable were always processed in the same run.
-    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PROCESSED, db_index=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PROCESSED)
     process_attempts = models.PositiveSmallIntegerField(default=0)
     processed_date = models.DateTimeField("Processed date", blank=True, null=True)
-    provider = models.ForeignKey("viewer.Provider", on_delete=models.SET_NULL, null=True, blank=True)
-    monitored_link = models.ForeignKey("viewer.MonitoredLink", on_delete=models.CASCADE, null=True, blank=True, related_name="processed_links")
-    source_id = models.CharField("Source Id", max_length=200, db_index=True)
+    provider = models.ForeignKey("viewer.Provider", on_delete=models.SET_NULL, null=True, blank=True, db_index=False)
+    monitored_link = models.ForeignKey(
+        "viewer.MonitoredLink",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="processed_links",
+        db_index=False,
+    )
+    source_id = models.CharField("Source Id", max_length=200)
     url = models.URLField(max_length=2000)
-    title = models.CharField(max_length=500, blank=True, null=True, default="")
+    title = models.CharField(max_length=500, blank=True, default="")
     link_date = models.DateTimeField("Link date", blank=True, null=True)
     content = models.TextField(blank=True, default="")
     create_date = models.DateTimeField(auto_now_add=True)
@@ -1291,16 +1228,14 @@ class ProcessedLinks(models.Model):
         ]
         indexes = [
             models.Index(fields=["monitored_link", "status"], name="processedlinks_ml_status_idx"),
+            models.Index(
+                fields=["status"],
+                condition=Q(status__in=["pending", "failed"]),
+                name="processedlinks_nonproc_idx",
+            ),
+            models.Index(fields=["source_id"], name="processedlinks_source_id_idx"),
+            models.Index(fields=["create_date"], name="processedlinks_created_idx"),
         ]
-
-
-
-class TweetPost(models.Model):
-    tweet_id = models.BigIntegerField(blank=True, null=True)
-    text = models.CharField(max_length=200, blank=True, null=True, default="")
-    user = models.CharField(max_length=200, blank=True, null=True, default="")
-    posted_date = models.DateTimeField("Posted date", blank=True, null=True, default=django_tz.now)
-    media_url = models.CharField(max_length=200, blank=True, null=True, default="")
 
 
 class Provider(models.Model):
@@ -1366,7 +1301,9 @@ class Attribute(models.Model):
     objects = AttributeManager()
 
     class Meta:
-        unique_together = ("name", "provider")
+        constraints = [
+            models.UniqueConstraint(fields=["name", "provider"], name="attribute_name_provider_uniq"),
+        ]
         verbose_name_plural = "Provider attributes"
 
     TYPE_TEXT = "text"

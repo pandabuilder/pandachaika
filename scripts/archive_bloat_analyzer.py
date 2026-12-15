@@ -265,6 +265,7 @@ def analyze_page(
 
         useless_alpha = False
         effectively_gray = False
+        exactly_gray = False
         if mode in ("RGBA", "LA"):
             alpha = np.array(im.getchannel("A"))
             if int(alpha.min()) == 255:
@@ -275,8 +276,10 @@ def analyze_page(
             sub_rgb = rgb[::2, ::2]
             rg = np.abs(sub_rgb[:, :, 0].astype(np.int16) - sub_rgb[:, :, 1].astype(np.int16))
             gb = np.abs(sub_rgb[:, :, 1].astype(np.int16) - sub_rgb[:, :, 2].astype(np.int16))
-            if float(np.percentile(np.maximum(rg, gb), 99.0)) <= 4.0:
+            channel_diff = np.maximum(rg, gb)
+            if float(np.percentile(channel_diff, 99.0)) <= 4.0:
                 effectively_gray = True
+                exactly_gray = int(channel_diff.max()) == 0
             gray = np.array(im.convert("L"), dtype=np.float32)
         else:
             effectively_gray = True
@@ -290,6 +293,19 @@ def analyze_page(
             buf_png = io.BytesIO()
             im.convert("L").save(buf_png, format="PNG", compress_level=6)
             png_l_savings = 1.0 - (len(buf_png.getvalue()) / max(orig_size, 1))
+
+        # 1b. Lossless recompression savings (optimize_png): the same pixels, as L when exactly gray and without an
+        # opaque alpha, compressed again. 16-bit RGB(A) is skipped: Pillow decodes it as 8-bit.
+        png_opt_savings: float | None = None
+        if fmt == "PNG" and ((png_bit_depth or 8) <= 8 or mode.startswith("I")):
+            lossless_im: Image.Image = im
+            if mode == "RGBA" and useless_alpha:
+                lossless_im = im.convert("RGB")
+            if exactly_gray and lossless_im.mode == "RGB":
+                lossless_im = lossless_im.convert("L")
+            buf_opt = io.BytesIO()
+            lossless_im.save(buf_opt, format="PNG", compress_level=9)
+            png_opt_savings = 1.0 - (len(buf_opt.getvalue()) / max(orig_size, 1))
 
         # 2. Lossy JPEG Q88 savings + SSIM on central <=2400x2400 crop
         buf_jpg = io.BytesIO()
@@ -339,6 +355,7 @@ def analyze_page(
         "jpeg_q": jpeg_q,
         "blockiness": blockiness,
         "png_l_savings": png_l_savings,
+        "png_opt_savings": png_opt_savings,
         "jpg88_savings": jpg88_savings,
         "jpg88_ssim": jpg88_ssim,
         "webp85_savings": webp85_savings,
@@ -373,6 +390,7 @@ def analyze_archive(
     min_savings_mb: float = 5.0,
     extreme_mp: float = 45.0,
     use_resdet: bool = True,
+    min_lossless_pct: float = 15.0,
 ) -> dict[str, typing.Any]:
     disk_size = os.path.getsize(archive_path)
     resdet_bin = shutil.which("resdet") if use_resdet else None
@@ -428,6 +446,9 @@ def analyze_archive(
 
     png_l_vals = [p["png_l_savings"] for p in pages if p["png_l_savings"] is not None]
     med_png_l_sav = round(100.0 * statistics.median(png_l_vals), 1) if png_l_vals else None
+
+    png_opt_vals = [p["png_opt_savings"] for p in pages if p["png_opt_savings"] is not None]
+    med_png_opt_sav = round(100.0 * statistics.median(png_opt_vals), 1) if png_opt_vals else None
 
     iso_hits = [p["resdet_iso"] for p in pages if p["resdet_iso"] is not None]
     resdet_scale = round(statistics.median(h["scale"] for h in iso_hits), 2) if iso_hits else None
@@ -563,6 +584,24 @@ def analyze_archive(
             f"Extreme resolution {med_w}x{med_h} ({med_mp:.1f} MP/page, {med_mb} MB/p, {total_pages}p)."
         )
 
+    # 7. Poorly compressed PNG: compressing the same pixels again saves enough (PNGs saved without or with fast
+    #    compression). A lower bar than the lossy fixes, as nothing is lost.
+    elif (
+        fmt_mode == "PNG"
+        and med_png_opt_sav is not None
+        and med_png_opt_sav >= min_lossless_pct
+        and (disk_mb * med_png_opt_sav / 100.0) >= min_savings_mb
+    ):
+        flagged = True
+        category = "container_bloat"
+        recommended_action = "optimize_png"
+        est_savings_pct = med_png_opt_sav
+        tags.append("png_poor_compression")
+        reasons.append(
+            f"Poorly compressed {color_mode} PNG ({med_w}x{med_h}, {med_mb} MB/p, BPP {med_bpp}). "
+            f"Lossless recompression saves ~{med_png_opt_sav:.0f}% (more with a PNG optimizer like oxipng)."
+        )
+
     est_savings_bytes = max(0, int(round(disk_size * (est_savings_pct / 100.0)))) if flagged else 0
     est_new_size = max(0, disk_size - est_savings_bytes) if flagged else disk_size
     est_savings_mb = est_savings_bytes / (1024 * 1024)
@@ -602,6 +641,7 @@ def analyze_archive(
             "jpeg_blockiness": med_blk,
             "rt50_psnr": med_rt50,
             "png_l_savings_pct": med_png_l_sav,
+            "png_recompress_savings_pct": med_png_opt_sav,
             "jpg88_savings_pct": med_jpg88_sav,
             "jpg88_ssim": med_jpg88_ssim,
             "webp85_savings_pct": med_webp85_sav,
@@ -637,6 +677,12 @@ def main(argv: list[str] | None = None) -> int:
         default=45.0,
         help="Median megapixels per page above which to flag extreme_resolution (default: 45.0).",
     )
+    parser.add_argument(
+        "--min-lossless-pct",
+        type=float,
+        default=15.0,
+        help="Minimum lossless PNG recompression savings percentage to recommend optimize_png (default: 15.0).",
+    )
     parser.add_argument("--no-resdet", action="store_true", help="Disable resdet classical upscaling check.")
     parser.add_argument("--pretty", action="store_true", help="Pretty-print JSON output.")
     args = parser.parse_args(argv)
@@ -653,6 +699,7 @@ def main(argv: list[str] | None = None) -> int:
             min_savings_mb=args.min_savings_mb,
             extreme_mp=args.extreme_mp,
             use_resdet=not args.no_resdet,
+            min_lossless_pct=args.min_lossless_pct,
         )
     except Exception as e:
         print(f"Analysis failed: {e}", file=sys.stderr)

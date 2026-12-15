@@ -11,6 +11,7 @@ from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from PIL import Image
 
+from core.base.cancellation import TaskCancelledError
 from core.base.config_models import ArchiveAnalysisSettings, ArchiveAnalysisToolConfig
 from core.base.setup import Settings
 from viewer.models import (
@@ -299,6 +300,70 @@ else:
         self.assertEqual(res.category, ArchiveAnalysisResult.Category.ERROR)
         self.assertIn("boom error", res.summary)
 
+    def test_archives_are_analyzed_in_parallel(self) -> None:
+        running_dir = os.path.join(self.media_root, "running")
+        os.makedirs(running_dir)
+        # Each analyzer reports how many analyzers were running while it was.
+        script = f"""
+import json, os, sys, time
+marker = os.path.join({running_dir!r}, str(os.getpid()))
+open(marker, 'w').close()
+time.sleep(0.5)
+running = len(os.listdir({running_dir!r}))
+os.remove(marker)
+print(json.dumps({{'flagged': True, 'category': 'other', 'summary': str(running)}}))
+"""
+        archives = [self.clean_archive, self.bloated_archive]
+        for index in range(4):
+            archive: Archive = ArchiveFactory(  # type: ignore[assignment]
+                title=f"Parallel {index}", zipped=f"galleries/parallel_{index}.zip", filesize=1000, filecount=1
+            )
+            _write_archive_zip(self.media_root, f"galleries/parallel_{index}.zip", _sample_zip(pages=1))
+            archives.append(archive)
+        cfg = _make_tool_settings(script, self.media_root)
+        cfg.parallel_archives = 3
+        run = create_analysis_run(
+            tool_key="mock",
+            scope=ArchiveAnalysisRun.Scope.ARCHIVES,
+            archive_ids=[archive.pk for archive in archives + [self.missing_archive]],
+            user=self.staff,
+            settings_override=cfg,
+        )
+        run_analysis(run.pk, settings_override=cfg)
+
+        run.refresh_from_db()
+        self.assertEqual(run.status, ArchiveAnalysisRun.Status.COMPLETED)
+        self.assertEqual((run.total, run.checked, run.flagged_count, run.skipped_count), (7, 7, 6, 1))
+        self.assertEqual(
+            set(run.results.values_list("archive_id", flat=True)), {archive.pk for archive in archives}
+        )
+        concurrency = [int(summary) for summary in run.results.values_list("summary", flat=True)]
+        self.assertGreater(max(concurrency), 1)
+        self.assertLessEqual(max(concurrency), 3)
+
+    def test_cancelling_a_parallel_run(self) -> None:
+        cfg = _make_tool_settings(self.mock_script, self.media_root)
+        cfg.parallel_archives = 2
+        run = create_analysis_run(
+            tool_key="mock",
+            scope=ArchiveAnalysisRun.Scope.ARCHIVES,
+            archive_ids=[self.clean_archive.pk, self.bloated_archive.pk],
+            user=self.staff,
+            settings_override=cfg,
+        )
+        checks: list[int] = []
+
+        def is_cancelled() -> bool:
+            # Cancelled once both analyzers are running.
+            checks.append(1)
+            return len(checks) > 2
+
+        with self.assertRaises(TaskCancelledError):
+            run_analysis(run.pk, is_cancelled=is_cancelled, settings_override=cfg)
+        run.refresh_from_db()
+        self.assertEqual(run.status, ArchiveAnalysisRun.Status.CANCELLED)
+        self.assertFalse(run.results.exists())
+
 
 class ArchiveAnalysisViewTests(TempMediaMixin, TestCase):
     def setUp(self) -> None:
@@ -480,3 +545,36 @@ class StandaloneBloatAnalyzerScriptTests(TempMediaMixin, SimpleTestCase):
         self.assertGreater(verdict["estimated_savings_bytes"], 0)
         self.assertIn("gray_in_rgb", verdict["mark_extra"])
         self.assertIn("useless_alpha", verdict["mark_extra"])
+
+    def test_bloat_analyzer_recommends_optimize_png_for_poorly_compressed_pngs(self) -> None:
+        import importlib.util
+
+        import numpy as np
+
+        script_path = os.path.join(settings.BASE_DIR, "scripts", "archive_bloat_analyzer.py")
+        spec = importlib.util.spec_from_file_location("archive_bloat_analyzer", script_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        # Black and white dithering already in L, stored without compression: nothing to gain from a mode change,
+        # JPEG blurs it, but deflate shrinks it a lot.
+        rng = np.random.default_rng(7)
+        zip_path = os.path.join(self.media_root, "uncompressed_l.zip")
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            for i in range(4):
+                pixels = (rng.random((800, 600)) > 0.5).astype(np.uint8) * 255
+                buf = io.BytesIO()
+                Image.fromarray(pixels, mode="L").save(buf, format="PNG", compress_level=0)
+                zf.writestr(f"{i:03d}.png", buf.getvalue())
+
+        verdict = mod.analyze_archive(zip_path, samples=3, min_savings_mb=0.5, use_resdet=False)
+        self.assertTrue(verdict["flagged"], verdict["summary"])
+        self.assertEqual(verdict["category"], "container_bloat")
+        self.assertEqual(verdict["recommended_action"], "optimize_png")
+        self.assertIn("png_poor_compression", verdict["mark_extra"])
+        self.assertGreater(verdict["details"]["png_recompress_savings_pct"], 50)
+
+        # Under the threshold it's clean.
+        verdict = mod.analyze_archive(zip_path, samples=3, min_savings_mb=0.5, use_resdet=False, min_lossless_pct=99)
+        self.assertFalse(verdict["flagged"])

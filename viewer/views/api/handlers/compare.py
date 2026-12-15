@@ -14,7 +14,6 @@ from django.urls import reverse
 from viewer.models import Archive, Image
 from viewer.services import CompareObjectsService
 from viewer.utils.functions import archive_search_result_to_json
-from viewer.views.api.auth import get_api_context
 from viewer.views.api.errors import ApiError, json_response
 
 # Comparing is quadratic in the number of images, and live hashing reads every archive file.
@@ -47,7 +46,6 @@ def _image_to_json(request: HttpRequest, archive: Archive, image: Image, live_im
 
 
 def handle_get_compare_archives(request: HttpRequest, data: QueryDict, user_is_authenticated: bool) -> HttpResponse:
-    user = get_api_context(request).user
     pks = list(dict.fromkeys(data.getlist("pk")))
     try:
         archive_ids = [int(x) for x in pks]
@@ -58,9 +56,7 @@ def handle_get_compare_archives(request: HttpRequest, data: QueryDict, user_is_a
             f"Too many archives: {len(archive_ids)} (at most {MAX_COMPARED_ARCHIVES} per request)."
         )
 
-    # Hashing from the archive file is reserved to users who can download them.
-    live_hashes = user is not None and user.has_perm("viewer.download_gallery")
-    algorithms = CompareObjectsService.usable_algorithms(data.getlist("algos"), live_hashes)
+    algorithms = CompareObjectsService.usable_algorithms(data.getlist("algos"))
 
     archives_qs = Archive.objects.filter(pk__in=archive_ids).select_related("gallery").prefetch_related("tags")
     if not user_is_authenticated:
@@ -78,7 +74,7 @@ def handle_get_compare_archives(request: HttpRequest, data: QueryDict, user_is_a
             _image_to_json(request, archive, image, user_is_authenticated) for image in images_by_archive[archive]
         ]
 
-    hashes = CompareObjectsService.hash_archive_images(images_by_archive, algorithms, live_hashes)
+    hashes = CompareObjectsService.hash_archive_images(images_by_archive, algorithms)
     return json_response(
         {
             "archives": archives_json,

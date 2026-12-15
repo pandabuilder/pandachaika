@@ -766,12 +766,12 @@ class ReleaseSeriesArchiveGroupTests(TestCase):
         self.assertEqual(list(positions.values_list("position", flat=True)), [1, 2, 3])
 
     def test_replace(self):
-        group = self.group_with(self.other, self.a3, self.a2, self.a2)
+        group = self.group_with(self.other, self.a3, self.a2)
         data = self.client.post(
             self.url, {"action": "update", "group": group.pk, "mode": "replace", "archive": [self.a2.pk, self.a1.pk]}
         ).json()
-        # other and the unchecked a3 removed, and a2's second entry.
-        self.assertEqual((data["added"], data["removed"], data["total"]), (1, 3, 2))
+        # other and the unchecked a3 removed.
+        self.assertEqual((data["added"], data["removed"], data["total"]), (1, 2, 2))
         self.assertEqual(self.order(group), [self.a1.pk, self.a2.pk])
         response = self.client.post(self.url, {"action": "update", "group": group.pk, "mode": "replace"})
         self.assertEqual(response.status_code, 400)

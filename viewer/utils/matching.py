@@ -4,7 +4,6 @@ from typing import Any
 from collections.abc import Iterable
 
 from django.conf import settings
-from django.contrib.contenttypes.models import ContentType
 from django.db.models import QuerySet
 
 from core.base.comparison import get_list_closer_text_from_list
@@ -17,9 +16,8 @@ from viewer.models import (
     Archive,
     Gallery,
     FoundGallery,
-    ItemProperties,
     GalleryMatchGroup,
-    GalleryGroupPossibleMatches
+    GalleryGroupPossibleMatches,
 )
 
 crawler_settings = settings.CRAWLER_SETTINGS
@@ -220,8 +218,6 @@ def match_gallery_group_internal(
                     (replace_illegal_name(gallery.comment), str(gallery.pk), "comment")
                 )
 
-    gallery_type = ContentType.objects.get_for_model(Gallery)
-
     for i, gallery_match_group in enumerate(gallery_match_groups, start=1):
         first_gallery: Gallery | None = gallery_match_group.galleries.first()
         if not first_gallery:
@@ -245,7 +241,9 @@ def match_gallery_group_internal(
                             gallery = Gallery.objects.get(pk=similar[1])
 
                             GalleryGroupPossibleMatches.objects.update_or_create(
-                                gallery_match_group=gallery_match_group, gallery=gallery, match_type=attribute_match, match_accuracy=similar[2]
+                                gallery_match_group=gallery_match_group,
+                                gallery=gallery,
+                                defaults={"match_type": attribute_match, "match_accuracy": similar[2]},
                             )
 
                         logger.info(
@@ -277,39 +275,29 @@ def match_gallery_group_internal(
                     GalleryGroupPossibleMatches.objects.update_or_create(
                         gallery_match_group=gallery_match_group,
                         gallery=gallery,
-                        match_type="size",
-                        match_accuracy=1,
+                        defaults={"match_type": "size", "match_accuracy": 1},
                     )
 
-        if match_by_thumbnail and first_gallery.thumbnail:
-            current_gallery_hashes = ItemProperties.objects.filter(
-                content_type=gallery_type, object_id=first_gallery.pk, tag="hash-compare"
-            )
+        if match_by_thumbnail and first_gallery.thumbnail and first_gallery.thumbnail_phash:
+            galleries_same_phash = Gallery.objects.filter(
+                thumbnail_phash=first_gallery.thumbnail_phash
+            ).exclude(pk=first_gallery.pk)
+            if provider_list:
+                galleries_same_phash = galleries_same_phash.filter(provider__in=provider_list)
 
-            for hash_result in current_gallery_hashes:
-                galleries_hashes = ItemProperties.objects.filter(
-                    content_type=gallery_type, tag="hash-compare", name=hash_result.name, value=hash_result.value
-                ).exclude(content_type=gallery_type, object_id=first_gallery.pk)
-
-                if galleries_hashes.exists():
-                    logger.info(
-                        "{} of {}: Found {} matches from thumbnail hashes from algorithm: {} for gallery: {}".format(
-                            i, str(gallery_match_groups.count()), str(galleries_hashes.count()), hash_result.name, first_gallery.title
-                        )
+            if galleries_same_phash.exists():
+                logger.info(
+                    "{} of {}: Found {} matches from thumbnail pHash for gallery: {}".format(
+                        i, str(gallery_match_groups.count()), str(galleries_same_phash.count()), first_gallery.title
                     )
-                    for similar_item in galleries_hashes:
-                        gallery_object = similar_item.content_object
-
-                        if not gallery_object:
-                            continue
-
-                        if provider_list and gallery_object and gallery_object.provider not in provider_list:
-                            continue
-
-                        GalleryGroupPossibleMatches.objects.update_or_create(
-                            gallery_match_group=gallery_match_group,
-                            gallery=gallery_object,
-                            match_type="hash_thumbnail_{}".format(hash_result.name),
-                            match_accuracy=1,
-                        )
+                )
+                for gallery_object in galleries_same_phash:
+                    GalleryGroupPossibleMatches.objects.update_or_create(
+                        gallery_match_group=gallery_match_group,
+                        gallery=gallery_object,
+                        defaults={
+                            "match_type": "hash_thumbnail_phash",
+                            "match_accuracy": 1,
+                        },
+                    )
 

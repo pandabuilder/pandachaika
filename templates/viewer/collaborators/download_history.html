@@ -5,9 +5,6 @@
 
 {% block extra_head %}
   {% load compress %}
-  {% compress css %}
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-  {% endcompress %}
   <style>
     .dl-progress { height: 1rem; background: var(--pg-bg-darkest); border: 1px solid var(--pg-border-subtle); min-width: 8rem; }
     .dl-progress .progress-bar { font-size: 0.72rem; }

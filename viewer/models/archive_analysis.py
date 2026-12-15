@@ -28,7 +28,7 @@ class ArchiveAnalysisRun(models.Model):
 
     FINISHED_STATUSES = (Status.COMPLETED, Status.FAILED, Status.CANCELLED)
 
-    tool_key = models.CharField(max_length=100, db_index=True)
+    tool_key = models.CharField(max_length=100)
     tool_name = models.CharField(max_length=200, blank=True, default="")
 
     scope = models.CharField(max_length=20, choices=Scope.choices, default=Scope.ALL)
@@ -56,7 +56,7 @@ class ArchiveAnalysisRun(models.Model):
         help_text="When enabled, write system marks (ArchiveManageEntry) for flagged archives during the run.",
     )
 
-    status = models.CharField(max_length=20, choices=Status.choices, default=Status.QUEUED, db_index=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.QUEUED)
     task = models.ForeignKey(
         "workers.TaskQueue", null=True, blank=True, on_delete=models.SET_NULL, related_name="archive_analysis_runs"
     )
@@ -83,6 +83,10 @@ class ArchiveAnalysisRun(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["tool_key"], name="aarun_tool_key_idx"),
+            models.Index(fields=["status"], name="aarun_status_idx"),
+        ]
 
     def __str__(self) -> str:
         return f"ArchiveAnalysisRun #{self.pk} ({self.tool_key}, {self.scope}) - {self.status}"
@@ -201,14 +205,13 @@ class ArchiveAnalysisResult(models.Model):
         OTHER = "other", "Other"
         ERROR = "error", "Analysis error"
 
-    run = models.ForeignKey(ArchiveAnalysisRun, on_delete=models.CASCADE, related_name="results")
+    run = models.ForeignKey(ArchiveAnalysisRun, on_delete=models.CASCADE, related_name="results", db_index=False)
     archive = models.ForeignKey("viewer.Archive", on_delete=models.CASCADE, related_name="analysis_results")
-    category = models.CharField(max_length=40, choices=Category.choices, default=Category.OTHER, db_index=True)
+    category = models.CharField(max_length=40, choices=Category.choices, default=Category.OTHER)
     recommended_action = models.CharField(
         max_length=60,
         blank=True,
         default="",
-        db_index=True,
         help_text="Machine-readable recommendation token (e.g. convert_png_l, convert_webp, reencode_jpg, downscale).",
     )
     severity = models.FloatField(default=2.0, db_index=True)
@@ -228,6 +231,117 @@ class ArchiveAnalysisResult(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["run", "archive"], name="unique_analysis_result_per_archive"),
         ]
+        indexes = [
+            models.Index(fields=["category"], name="aaresult_category_idx"),
+            models.Index(
+                fields=["recommended_action"],
+                condition=~models.Q(recommended_action=""),
+                name="aaresult_rec_action_idx",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"{self.get_category_display()}: archive {self.archive_id} (run #{self.run_id})"
+
+
+class ArchiveRecreation(models.Model):
+    """One recreation of an archive's file by an external recreation tool (``archive_recreation.tools``).
+
+    - ``ingest``: the file of a new archive was optimized in place: ``archive`` and ``original_archive`` are the same
+      archive, and the original file is gone.
+    - ``review``: a new private archive (``archive``) was created next to the original, which stays until the new one
+      is accepted (the original goes to the recycle bin) or rejected (the new one is deleted).
+    - ``replace``: a new archive replaced the original right away, like accepting a review.
+
+    Skipped and failed attempts are recorded too, with why in ``message``.
+    """
+
+    class Mode(models.TextChoices):
+        INGEST = "ingest", "In place, at ingestion"
+        REVIEW = "review", "New archive, for review"
+        REPLACE = "replace", "New archive, replacing the original"
+        IN_PLACE = "in_place", "In place, replacing the file"
+
+    class Status(models.TextChoices):
+        DONE = "done", "Done"
+        REVIEW = "review", "Waiting for review"
+        ACCEPTED = "accepted", "Accepted"
+        REJECTED = "rejected", "Rejected"
+        SKIPPED = "skipped", "Skipped"
+        FAILED = "failed", "Failed"
+
+    # The archive has the recreated file.
+    APPLIED_STATUSES = (Status.DONE, Status.REVIEW, Status.ACCEPTED)
+
+    original_archive = models.ForeignKey(
+        "viewer.Archive", null=True, blank=True, on_delete=models.SET_NULL, related_name="recreations_as_original"
+    )
+    archive = models.ForeignKey(
+        "viewer.Archive",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="recreations",
+        help_text="The archive with the recreated file (the same archive for in place recreations).",
+    )
+    analysis_result = models.ForeignKey(
+        ArchiveAnalysisResult, null=True, blank=True, on_delete=models.SET_NULL, related_name="recreations"
+    )
+    mode = models.CharField(max_length=20, choices=Mode.choices, default=Mode.REVIEW)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.DONE)
+    source = models.CharField(
+        max_length=20, blank=True, default="", help_text="For ingestion: upload, download or folder."
+    )
+    tool_key = models.CharField(max_length=100, blank=True, default="")
+    analysis_tool_key = models.CharField(max_length=100, blank=True, default="")
+    action = models.CharField(max_length=60, blank=True, default="")
+    category = models.CharField(max_length=40, blank=True, default="")
+    analysis = models.JSONField(default=dict, blank=True, help_text="The analysis verdict given to the tool.")
+    lossy = models.BooleanField(default=False, help_text="Some pages aren't pixel identical to the original's.")
+    resized = models.BooleanField(default=False)
+    before_size = models.BigIntegerField(null=True, blank=True, help_text="Size of the original zip file, in bytes.")
+    after_size = models.BigIntegerField(null=True, blank=True, help_text="Size of the recreated zip file, in bytes.")
+    before_filesize = models.BigIntegerField(
+        null=True, blank=True, help_text="Archive.filesize (total size of the pages) before, to compare with galleries."
+    )
+    before_crc32 = models.CharField(max_length=10, blank=True, default="")
+    after_crc32 = models.CharField(max_length=10, blank=True, default="")
+    page_check = models.JSONField(default=dict, blank=True, help_text="Page by page comparison counts.")
+    message = models.TextField(blank=True, default="")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    task = models.ForeignKey(
+        "workers.TaskQueue", null=True, blank=True, on_delete=models.SET_NULL, related_name="archive_recreations"
+    )
+    created_at = models.DateTimeField(default=django_tz.now, db_index=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["status"], name="arecreation_status_idx"),
+            models.Index(
+                fields=["action"],
+                condition=~models.Q(action=""),
+                name="arecreation_action_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"ArchiveRecreation #{self.pk} ({self.mode}, {self.status}): {self.original_archive_id} -> {self.archive_id}"
+
+    @property
+    def saved_bytes(self) -> int | None:
+        if self.before_size is None or self.after_size is None:
+            return None
+        return self.before_size - self.after_size
+
+    @property
+    def saved_pct(self) -> float | None:
+        saved = self.saved_bytes
+        if saved is None or not self.before_size:
+            return None
+        return round(100.0 * saved / self.before_size, 1)
+
+    @property
+    def is_applied(self) -> bool:
+        return self.status in self.APPLIED_STATUSES

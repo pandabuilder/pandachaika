@@ -320,20 +320,30 @@ class ReaderCommandTests(ApiV1TestBase):
         for position in (1, 2):
             Image.objects.create(archive=cls.public_archive, position=position, extracted=True, sha1=f"{position}" * 40)
 
-    def test_archive_reader_public_and_private(self):
+    def test_image_viewer_commands_need_a_login(self):
+        # The image viewer is for logged-in users only, public archives included.
+        for params in (
+            {"archive-reader": self.public_archive.pk},
+            {"archive-images": self.public_archive.pk, "i": 1},
+            {"archives-browse": ""},
+            {"archives-quick": ""},
+        ):
+            with self.subTest(params=params):
+                self.assertEqual(Client().get(V1, params).status_code, 401)
+
+    def test_archive_reader(self):
+        client = self.client_for(self.owner)
         with patch.object(Image, "dump_image", return_value={"position": 2}):
-            response = Client().get(V1, {"archive-reader": self.public_archive.pk, "position": 2})
+            response = client.get(V1, {"archive-reader": self.public_archive.pk, "position": 2})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["startImage"], {"position": 2})
-        response = Client().get(V1, {"archive-reader": self.private_archive.pk})
-        self.assertEqual(response.status_code, 404)
-        response = self.client_for(self.owner).get(V1, {"archive-reader": self.private_archive.pk})
+        response = client.get(V1, {"archive-reader": self.private_archive.pk})
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.json()["startImage"])
 
     def test_archive_images_keep_requested_order(self):
         with patch("django.db.models.fields.files.FieldFile.url", "/media/img.jpg"):
-            response = Client().get(f"{V1}?archive-images={self.public_archive.pk}&i=2&i=1")
+            response = self.client_for(self.owner).get(f"{V1}?archive-images={self.public_archive.pk}&i=2&i=1")
         self.assertEqual([image["position"] for image in response.json()], [2, 1])
 
     def test_archives_simple_is_not_taken_by_the_q_command(self):
@@ -375,11 +385,14 @@ class LegacyRoutesTests(ApiV1TestBase):
 
     def test_r_api_is_deprecated_with_successor_link(self):
         response = Client().get(f"/r-api/archive/{self.archive.pk}/")
-        self.assertEqual(response.status_code, 404)  # not extracted: hidden from anonymous readers
+        self.assertEqual(response.status_code, 401)  # the image viewer's routes need a login
         self.assertEqual(response["Deprecation"], "true")
         self.assertEqual(response["Link"], f'</api/v1/?archive-reader={self.archive.pk}>; rel="successor-version"')
         self.assertEqual(response.json()["result"], "error")
-        self.assertEqual(response.json()["message"], "Archive does not exist.")
+        self.assertEqual(response.json()["message"], "Authentication required.")
+        for path in (f"/r-api/archive/{self.archive.pk}/image_list/", "/r-api/archive/", "/r-api/archives/"):
+            with self.subTest(path=path):
+                self.assertEqual(Client().get(path).status_code, 401)
 
         response = self.client_for(self.owner).get(f"/r-api/archive/{self.archive.pk}/")
         self.assertEqual(response.status_code, 200)
@@ -559,10 +572,11 @@ class ApiTagFilterAndTimeoutTests(TestCase):
     archive_only_title: Archive
     archive_tagged: Archive
     wanted_tagged: WantedGallery
+    owner: User
 
     @classmethod
     def setUpTestData(cls) -> None:
-        owner = User.objects.create_user(username="tag_filter_owner")
+        owner = cls.owner = User.objects.create_user(username="tag_filter_owner")
         cls.tags = [Tag.objects.create(scope="artist", name=f"a{i}") for i in range(60)]
         cls.g_first = Gallery.objects.create(gid="t1", provider="panda", title="First", public=True)
         cls.g_first.tags.add(cls.tags[0])
@@ -632,7 +646,10 @@ class ApiTagFilterAndTimeoutTests(TestCase):
             {"archives-browse": "", "tags": too_many_csv},
             {"archives-simple": too_many_csv},
         ):
-            response = Client().get(V1, params)
+            client = Client()
+            if "archives-quick" in params or "archives-browse" in params:
+                client.force_login(self.owner)  # image viewer commands need a login
+            response = client.get(V1, params)
             self.assertEqual(response.status_code, 400, f"Expected 400 for {params.keys()}")
             self.assertEqual(response.json()["error"]["code"], "too_many_tags")
 
@@ -658,9 +675,11 @@ class ApiTagFilterAndTimeoutTests(TestCase):
             self.assertNotIn('INNER JOIN "viewer_tag"', q["sql"])
             self.assertNotIn("SELECT DISTINCT", q["sql"])
 
-        # archives-quick space-separated tags
+        # archives-quick space-separated tags (an image viewer command: needs a login)
+        logged_in = Client()
+        logged_in.force_login(self.owner)
         with CaptureQueriesContext(connection) as ctx:
-            resp_quick = Client().get(V1, {"archives-quick": "", "q": "^artist:a0 ^artist:a49"})
+            resp_quick = logged_in.get(V1, {"archives-quick": "", "q": "^artist:a0 ^artist:a49"})
         self.assertEqual(resp_quick.status_code, 200)
         self.assertEqual([a["id"] for a in resp_quick.json()["objects"]], [self.archive_tagged.pk])
         for q in ctx.captured_queries:

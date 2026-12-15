@@ -139,11 +139,7 @@ class ArchiveDownloadQueue(BaseScheduler):
         try:
             # Fast non-locking check so idle ticks avoid opening a transaction or scanning IN_PROGRESS rows.
             has_queued = (
-                DownloadEvent.objects.filter(
-                    status=DownloadEvent.Status.QUEUED,
-                    completed=False,
-                    failed=False,
-                )
+                DownloadEvent.objects.filter(status=DownloadEvent.Status.QUEUED)
                 .exclude(download_url="")
                 .exists()
             )
@@ -154,7 +150,6 @@ class ArchiveDownloadQueue(BaseScheduler):
                 in_progress_counts = dict(
                     DownloadEvent.objects.filter(
                         status=DownloadEvent.Status.IN_PROGRESS,
-                        completed=False,
                     )
                     .exclude(download_url="")
                     .values("provider")
@@ -170,8 +165,6 @@ class ArchiveDownloadQueue(BaseScheduler):
 
                 qs = DownloadEvent.objects.filter(
                     status=DownloadEvent.Status.QUEUED,
-                    completed=False,
-                    failed=False,
                 ).exclude(download_url="")
 
                 if blocked_providers:
@@ -287,7 +280,6 @@ class ArchiveDownloadQueue(BaseScheduler):
             qs = (
                 DownloadEvent.objects.filter(
                     status=DownloadEvent.Status.IN_PROGRESS,
-                    completed=False,
                 )
                 .exclude(download_url="")
                 .filter(Q(worker_pid=pid) | Q(worker_pid__isnull=True))
@@ -758,7 +750,7 @@ class ArchiveDownloadQueue(BaseScheduler):
     def _is_current_claim(event_id: int, claim_started: Any) -> bool:
         """Whether the event is still in progress under the claim identified by ``claim_started``."""
         return DownloadEvent.objects.filter(
-            pk=event_id, status=DownloadEvent.Status.IN_PROGRESS, started_date=claim_started, completed=False
+            pk=event_id, status=DownloadEvent.Status.IN_PROGRESS, started_date=claim_started
         ).exists()
 
     def _record_download_failure(self, event: DownloadEvent, event_id: int, error: Exception) -> None:
@@ -951,7 +943,6 @@ class ArchiveDownloadQueue(BaseScheduler):
 
                 DownloadEvent.objects.filter(
                     status=DownloadEvent.Status.IN_PROGRESS,
-                    completed=False,
                 ).exclude(download_url="").filter(filter_q).update(
                     status=DownloadEvent.Status.QUEUED,
                     worker_pid=None,

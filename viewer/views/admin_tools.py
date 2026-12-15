@@ -238,6 +238,56 @@ def _handle_cleanup_media_dirs(request: HttpRequest) -> ToolResult:
     )
 
 
+def _handle_backfill_zip_members(request: HttpRequest) -> ToolResult:
+    active_task = client.get_active_task_by_type("zip_members_backfill_worker")
+    if active_task is not None:
+        return ToolResult(
+            task=active_task,
+            error="Storing the zip entry of pages is already running.",
+            level=messages.ERROR,
+            is_task_action=True,
+        )
+    task = client.enqueue(
+        args=[],
+        task_type="zip_members_backfill_worker",
+        override_options=crawler_settings,
+        user=request.user,
+        event_action="BACKFILL_ZIP_MEMBERS",
+    )
+    return ToolResult(
+        task=task,
+        message="Queued storing the zip entry of pages.",
+        api_message="Storing the zip entry of pages started in background.",
+        extra_json={"task_id": task.pk},
+        is_task_action=True,
+    )
+
+
+def _handle_backfill_image_sizes(request: HttpRequest) -> ToolResult:
+    active_task = client.get_active_task_by_type("image_sizes_backfill_worker")
+    if active_task is not None:
+        return ToolResult(
+            task=active_task,
+            error="Storing missing image sizes is already running.",
+            level=messages.ERROR,
+            is_task_action=True,
+        )
+    task = client.enqueue(
+        args=[],
+        task_type="image_sizes_backfill_worker",
+        override_options=crawler_settings,
+        user=request.user,
+        event_action="BACKFILL_IMAGE_SIZES",
+    )
+    return ToolResult(
+        task=task,
+        message="Queued storing missing image sizes.",
+        api_message="Storing missing image sizes started in background.",
+        extra_json={"task_id": task.pk},
+        is_task_action=True,
+    )
+
+
 def _handle_retry_failed(request: HttpRequest) -> ToolResult:
     task = client.enqueue_web_crawler(WebCrawlRequest(retry_failed=True), user=request.user)
     return ToolResult(
@@ -410,6 +460,33 @@ def _handle_set_all_hidden_as_public(request: HttpRequest) -> ToolResult:
     return ToolResult(
         task=task,
         message=f"Publish worker started in background for {len(archive_pks)} archives.",
+        is_task_action=True,
+    )
+
+
+def _handle_regenerate_wide_thumbs(request: HttpRequest) -> ToolResult:
+    active_task = client.get_active_task_by_type("thumbnails_worker")
+    if active_task is not None:
+        return ToolResult(
+            task=active_task,
+            error="Thumbnails worker is already running.",
+            level=messages.ERROR,
+            is_task_action=True,
+        )
+    archive_pks = list(Archive.objects.filter_by_small_wide_thumbnails().values_list("pk", flat=True))
+    if not archive_pks:
+        return ToolResult(
+            message="No archives with small wide thumbnails found.",
+            level=messages.INFO,
+            is_task_action=True,
+        )
+    logger.info("Regenerating the thumbnails of %d archives with small wide thumbnails", len(archive_pks))
+    task = _archive_worker().regenerate_all_thumbs(
+        archives=archive_pks, user=request.user, extra_options={"wide": True}
+    )
+    return ToolResult(
+        task=task,
+        message=f"Thumbnails worker started in background for {len(archive_pks)} archives.",
         is_task_action=True,
     )
 
@@ -681,6 +758,8 @@ ADMIN_TOOLS: dict[str, AdminTool] = {
     for tool in (
         AdminTool("reconcile_downloads", _handle_reconcile_downloads, _BOTH, _POST_ONLY),
         AdminTool("cleanup_media_dirs", _handle_cleanup_media_dirs, _BOTH, _POST_ONLY),
+        AdminTool("backfill_zip_members", _handle_backfill_zip_members, _BOTH, _POST_ONLY),
+        AdminTool("backfill_image_sizes", _handle_backfill_image_sizes, _BOTH, _POST_ONLY),
         AdminTool("retry_failed", _handle_retry_failed, _BOTH, _POST_ONLY),
         AdminTool("update_newer_than", _handle_update_newer_than, _BOTH, _POST_ONLY),
         AdminTool("update_missing_thumbnails", _handle_update_missing_thumbnails, _BOTH, _POST_ONLY),
@@ -689,6 +768,7 @@ ADMIN_TOOLS: dict[str, AdminTool] = {
         AdminTool("recalc_all_file_info", _handle_recalc_all_file_info, _BOTH, _POST_ONLY),
         AdminTool("set_all_hidden_as_public", _handle_set_all_hidden_as_public, _BOTH, _POST_ONLY),
         AdminTool("regenerate_all_thumbs", _handle_regenerate_all_thumbs, _BOTH, _POST_ONLY),
+        AdminTool("regenerate_wide_thumbs", _handle_regenerate_wide_thumbs, _BOTH, _POST_ONLY),
         AdminTool(
             "generate_possible_matches_internally",
             _handle_generate_possible_matches_internally,

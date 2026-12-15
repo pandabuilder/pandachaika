@@ -206,7 +206,7 @@ class PagesTest(TestCase):
     def test_downloads_stats_in_page_and_json(self):
         DownloadEvent.objects.create(name="q", method="torrent", status=DownloadEvent.Status.QUEUED)
         DownloadEvent.objects.create(name="d", method="torrent", status=DownloadEvent.Status.IN_PROGRESS)
-        DownloadEvent.objects.create(name="f", method="torrent", status=DownloadEvent.Status.FAILED, failed=True)
+        DownloadEvent.objects.create(name="f", method="torrent", status=DownloadEvent.Status.FAILED)
         response = self.client.get(reverse("viewer:downloads"))
         self.assertEqual(response.context["stats"]["queued"], 1)
         self.assertEqual(response.context["stats"]["downloading"], 1)

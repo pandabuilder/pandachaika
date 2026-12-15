@@ -18,6 +18,7 @@ from viewer.models import (
     Archive,
     ArchiveGroupEntry,
     ArchiveManageEntry,
+    ArchiveRecreation,
     ArchiveTag,
     Gallery,
     GallerySubmitEntry,
@@ -555,6 +556,8 @@ def filter_archives(
             .exclude(filesize=0)
             .filter(gallery__filesize__gt=0)
             .exclude(filesize=F("gallery__filesize"))
+            # Optimized archives are expected to differ.
+            .exclude(recreations__status__in=ArchiveRecreation.APPLIED_STATUSES)
         )
 
     if "gallery-other-archives" in params:

@@ -40,10 +40,10 @@ class WantedGalleryManager(models.Manager["WantedGallery"]):
 class WantedGallery(models.Model):
     objects = WantedGalleryManager()
 
-    title = models.CharField(max_length=500, blank=True, null=True, default="")
-    title_jpn = models.CharField(max_length=500, blank=True, null=True, default="")
-    book_type = models.CharField("Book type", max_length=20, blank=True, null=True, default="")
-    publisher = models.CharField("Publisher", max_length=20, blank=True, null=True, default="")
+    title = models.CharField(max_length=500, blank=True, default="")
+    title_jpn = models.CharField(max_length=500, blank=True, default="")
+    book_type = models.CharField("Book type", max_length=20, blank=True, default="")
+    publisher = models.CharField("Publisher", max_length=20, blank=True, default="")
     public = models.BooleanField(default=False)
     release_date = models.DateTimeField("Release date", blank=True, null=True, default=django_tz.now)
     mentions = models.ManyToManyField("viewer.Mention", blank=True)
@@ -71,7 +71,7 @@ class WantedGallery(models.Model):
     exclusive_scope_name = models.CharField(max_length=200, blank=True, default="")
     wanted_tags_accept_if_none_scope = models.CharField(max_length=200, blank=True, default="")
     unwanted_tags: models.ManyToManyField = models.ManyToManyField("viewer.Tag", blank=True, related_name="unwanted_tags")
-    category = models.CharField(max_length=20, blank=True, null=True, default="")
+    category = models.CharField(max_length=20, blank=True, default="")
     categories: models.ManyToManyField = models.ManyToManyField("viewer.Category", blank=True)
     wanted_providers: models.ManyToManyField = models.ManyToManyField("viewer.Provider", blank=True)
     unwanted_providers: models.ManyToManyField = models.ManyToManyField(
@@ -126,6 +126,12 @@ class WantedGallery(models.Model):
                 fields=["search_title"],
                 name="wanted_search_title_trgm_gin",
                 opclasses=["gin_trgm_ops"],
+            ),
+            models.Index(fields=["-release_date"], name="wanted_release_date_idx"),
+            models.Index(
+                fields=["release_date"],
+                condition=Q(should_search=True, restricted_to_links=False) & (Q(found=False) | Q(keep_searching=True)),
+                name="wanted_eligible_search_idx",
             ),
         ]
 
@@ -191,11 +197,12 @@ class WantedGallery(models.Model):
 
         matched_galleries = self.get_matching_galleries()
 
-        for matched_gallery in matched_galleries:
+        if matched_galleries:
             self.found = True
             self.date_found = django_tz.now()
             self.save()
-            FoundGallery.objects.get_or_create(wanted_gallery=self, gallery=matched_gallery)
+            for matched_gallery in matched_galleries:
+                FoundGallery.objects.get_or_create(wanted_gallery=self, gallery=matched_gallery)
 
     def get_matching_galleries(self, provider_filter: str = "") -> list["Gallery"]:
         from viewer.services.wanted_matching import WantedMatchingService
@@ -243,7 +250,7 @@ class WantedGallery(models.Model):
 
 
 class FoundGallery(models.Model):
-    wanted_gallery = models.ForeignKey(WantedGallery, on_delete=models.CASCADE)
+    wanted_gallery = models.ForeignKey(WantedGallery, on_delete=models.CASCADE, db_index=False)
     gallery = models.ForeignKey("viewer.Gallery", on_delete=models.CASCADE)
     match_accuracy = models.FloatField("Match accuracy", blank=True, null=True, default=0.0)
     source = models.CharField("Source", max_length=50, blank=True, null=True)
@@ -252,17 +259,23 @@ class FoundGallery(models.Model):
     class Meta:
         verbose_name_plural = "Found galleries"
         ordering = ["-create_date"]
+        constraints = [
+            models.UniqueConstraint(fields=["wanted_gallery", "gallery"], name="foundgallery_wanted_gallery_uniq"),
+        ]
 
 
 
 class GalleryMatch(models.Model):
-    wanted_gallery = models.ForeignKey(WantedGallery, on_delete=models.CASCADE)
+    wanted_gallery = models.ForeignKey(WantedGallery, on_delete=models.CASCADE, db_index=False)
     gallery = models.ForeignKey("viewer.Gallery", on_delete=models.CASCADE)
     match_accuracy = models.FloatField("Match accuracy", blank=True, null=True, default=0.0)
 
     class Meta:
         verbose_name_plural = "Gallery matches"
         ordering = ["-match_accuracy"]
+        constraints = [
+            models.UniqueConstraint(fields=["wanted_gallery", "gallery"], name="gallerymatch_wanted_gallery_uniq"),
+        ]
 
 
 # The WantedImage and FoundWantedImageOnArchive models were removed, but their historical migrations

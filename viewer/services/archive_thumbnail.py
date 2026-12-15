@@ -10,8 +10,8 @@ from PIL import Image as PImage
 from django.conf import settings
 from django.templatetags.static import static
 
-from core.base.image_ops import img_to_thumbnail
-from core.base.utilities import get_images_from_zip
+from core.base.image_ops import WIDE_COVER_THUMBNAIL_WIDTH, img_to_thumbnail
+from core.base.utilities import ZipImageLocator, get_images_from_zip
 
 if typing.TYPE_CHECKING:
     from viewer.models import Archive
@@ -44,7 +44,7 @@ class ArchiveThumbnailService:
         from viewer.models import thumb_path_handler
 
         raw_im = PImage.open(current_img)
-        thumb_im = img_to_thumbnail(raw_im)
+        thumb_im = img_to_thumbnail(raw_im, wide_width=WIDE_COVER_THUMBNAIL_WIDTH)
         thumb_name = thumb_path_handler(archive, "thumb2.jpg")
         os.makedirs(os.path.dirname(pjoin(settings.MEDIA_ROOT, thumb_name)), exist_ok=True)
         thumb_im.save(pjoin(settings.MEDIA_ROOT, thumb_name), "JPEG")
@@ -103,11 +103,10 @@ class ArchiveThumbnailService:
             mark_comment = "\n".join(mark_comment_list)
             ArchiveMarkService.set_system_mark(archive, "found_nested_files", mark_comment, 1.0)
 
-        images_from_archive = archive.image_set.all()
-        if images_from_archive:
-            first_file = filtered_files[images_from_archive[0].archive_position - 1]
-        else:
-            first_file = filtered_files[0]
+        first_file = filtered_files[0]
+        first_image = archive.image_set.first()
+        if first_image is not None:
+            first_file = ZipImageLocator(my_zip).entry_for(first_image) or first_file
 
         thumb_name = thumb_path_handler(archive, "thumb2.jpg")
         output_path = pjoin(settings.MEDIA_ROOT, thumb_name)
@@ -140,8 +139,7 @@ class ArchiveThumbnailService:
                         with my_nested_zip.open(first_file[0]) as current_img:
                             cls.create_thumbnail_from_io_image(archive, current_img)
 
-        if settings.CRAWLER_SETTINGS.auto_phash_images:
-            archive.create_or_update_thumbnail_hash("phash")
+        archive.create_or_update_thumbnail_hash(save=False)
 
         my_zip.close()
         archive.simple_save()
@@ -169,7 +167,10 @@ class ArchiveThumbnailService:
                 if images_from_archive:
                     if real_position >= len(images_from_archive):
                         return None
-                    first_file = filtered_files[images_from_archive[real_position].archive_position - 1]
+                    located = ZipImageLocator(my_zip).entry_for(images_from_archive[real_position])
+                    if located is None:
+                        return None
+                    first_file = located
                 else:
                     if real_position >= len(filtered_files):
                         return None

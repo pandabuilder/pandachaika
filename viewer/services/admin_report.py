@@ -272,8 +272,8 @@ def _downloads_section(options: ReportOptions, crawler_settings: Any) -> dict[st
 
     now = timezone.now()
     finished = DownloadEvent.objects.filter(_in_window("completed_date", options))
-    failed = finished.filter(failed=True)
-    completed = finished.filter(completed=True, failed=False)
+    failed = finished.filter(status__in=DownloadEvent.FAILED_STATUSES)
+    completed = finished.filter(status=DownloadEvent.Status.COMPLETED)
     completed_totals = completed.aggregate(count=Count("pk"), total_size=Sum("total_size"))
 
     recent_failures = failed.order_by("-completed_date")[: options.top_n]

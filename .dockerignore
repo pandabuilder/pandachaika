@@ -60,5 +60,4 @@ docker-compose.build.yml
 /docs
 .gitlab-ci.yml
 sample.env
-.stylelintrc
 renovate.json

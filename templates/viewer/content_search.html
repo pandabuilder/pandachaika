@@ -5,9 +5,6 @@
 
 {% block extra_head %}
   {% load compress %}
-  {% compress css %}
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-  {% endcompress %}
   <style>
     .cs-search .form-control-lg { font-size: 1.05rem; }
     .cs-filters { border-top: 1px solid var(--pg-border-subtle); }

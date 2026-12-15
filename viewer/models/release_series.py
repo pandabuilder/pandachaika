@@ -97,7 +97,7 @@ class ReleaseSeriesDismissal(models.Model):
         NOT_WANTED = "not_wanted", "Not wanted"
         OTHER = "other", "Other"
 
-    series = models.ForeignKey(ReleaseSeries, on_delete=models.CASCADE, related_name="dismissals")
+    series = models.ForeignKey(ReleaseSeries, on_delete=models.CASCADE, related_name="dismissals", db_index=False)
     key = models.CharField(max_length=50, help_text="Issue key, as shown on the page (2024-05, 2024 No.11, #109).")
     reason = models.CharField(max_length=20, choices=Reason.choices, default=Reason.NOT_RELEASED)
     comment = models.CharField(max_length=500, blank=True, default="")

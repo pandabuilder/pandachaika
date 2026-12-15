@@ -5,9 +5,6 @@
 
 {% block extra_head %}
   {% load compress %}
-  {% compress css %}
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-  {% endcompress %}
   <style>
     .ml-name { font-weight: 600; }
     .ml-desc { font-size: 0.78rem; color: var(--pg-text-secondary); }

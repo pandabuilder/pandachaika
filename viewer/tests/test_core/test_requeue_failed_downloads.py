@@ -443,7 +443,8 @@ class RequeueFailedDownloadTest(TestCase):
         settings.providers["panda"] = panda_settings
 
         mock_parser = MagicMock(spec=PandaParser)
-        mock_parser.get_sha1_hashes_from_panda.return_value = ["hash_match"]
+        matched_sha1 = "a" * 40
+        mock_parser.get_sha1_hashes_from_panda.return_value = [matched_sha1]
         self.addCleanup(setattr, settings.provider_context, "get_parsers", settings.provider_context.get_parsers)
         settings.provider_context.get_parsers = MagicMock(return_value=[mock_parser])
 
@@ -461,7 +462,7 @@ class RequeueFailedDownloadTest(TestCase):
             filesize=2000,
             user=None,
         )
-        Image.objects.create(archive=archive, position=1, archive_position=1, sha1="hash_match")
+        Image.objects.create(archive=archive, position=1, archive_position=1, sha1=matched_sha1)
 
         with patch("os.path.isfile", return_value=True), \
              patch.object(archive, "save"), \

@@ -65,7 +65,6 @@ class ArchiveDownloadQueueTests(TestCase):
             name="dl3",
             method="archive",
             status=DownloadEvent.Status.COMPLETED,
-            completed=True,
         )
 
         queued_ids = list(DownloadEvent.objects.queued().values_list("id", flat=True))
@@ -789,7 +788,6 @@ class ArchiveDownloadQueueTests(TestCase):
             download_url="http://example.com/pending.zip",
             archive=archive_pending,
             status=DownloadEvent.Status.QUEUED,
-            completed=False,
         )
 
         checker = DownloadProgressChecker(self.settings)
@@ -840,7 +838,6 @@ class ArchiveDownloadQueueTests(TestCase):
             name="https://example.com/3.zip",
             method="archive",
             status=DownloadEvent.Status.COMPLETED,
-            completed=True,
             progress=100.0,
             total_size=5242880,
         )

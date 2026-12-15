@@ -5,9 +5,6 @@
 
 {% block extra_head %}
   {% load compress %}
-  {% compress css %}
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-  {% endcompress %}
   <script src="{% static 'js/vendor/chart.umd.min.js' %}"></script>
   <style>
     .wf-funnel-row {

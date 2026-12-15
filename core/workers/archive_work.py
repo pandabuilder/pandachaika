@@ -177,7 +177,11 @@ class ArchiveWorker:
             return task
 
     def regenerate_all_thumbs(
-        self, archives: typing.Any = None, user: typing.Any = None, force_local: bool = False
+        self,
+        archives: typing.Any = None,
+        user: typing.Any = None,
+        force_local: bool = False,
+        extra_options: dict[str, typing.Any] | None = None,
     ) -> typing.Any:
         """Enqueue or run thumbnail regeneration for all or specific archives."""
         if force_local:
@@ -213,7 +217,7 @@ class ArchiveWorker:
                 args=archive_pks,
                 task_type="thumbnails_worker",
                 override_options=self.settings,
-                extra_options={"all": True} if archives is None else None,
+                extra_options={"all": True} if archives is None else extra_options,
                 user=user or (getattr(self.settings, "archive_user", None) if self.settings else None),
             )
             logger.info(
@@ -542,6 +546,123 @@ class ArchiveWorker:
             )
             logger.info("Enqueued fill_image_data_worker task to worker process (archive count: %d)", len(archive_pks))
             return task
+
+    def _run_per_archive(
+        self,
+        archives: typing.Any,
+        user: typing.Any,
+        event_action: str,
+        done_key: str,
+        operation: Callable[[typing.Any, typing.Any, str], tuple[str, str]],
+    ) -> dict[str, typing.Any]:
+        """Run ``operation(archive, user, reason)`` on each archive, logging an event per archive. The operation
+        returns ("done", data), ("skipped", why) or ("failed", why); exceptions count as failed."""
+        from viewer.models import Archive
+        from viewer.utils.actions import event_log
+
+        archive_qs: typing.Iterable[Archive]
+        if isinstance(archives, (list, tuple, set)) and all(isinstance(x, (int, str)) for x in archives):
+            archive_qs = Archive.objects.filter(pk__in=[int(x) for x in archives])
+        elif hasattr(archives, "filter"):
+            archive_qs = archives
+        else:
+            archive_qs = list(archives or [])
+
+        activity_cb = getattr(self.settings, "activity_callback", None) if self.settings else None
+        is_cancelled = getattr(self.settings, "is_cancelled", None) if self.settings else None
+        effective_user = user or (getattr(self.settings, "archive_user", None) if self.settings else None)
+        reason = (getattr(self.settings, "archive_reason", None) if self.settings else None) or ""
+        totals: dict[str, typing.Any] = {done_key: 0, "skipped": 0, "failed": 0, "errors": []}
+
+        for archive in archive_qs:
+            if callable(is_cancelled) and is_cancelled():
+                break
+            if activity_cb:
+                activity_cb()
+            try:
+                archive.refresh_from_db()
+                outcome, data = operation(archive, effective_user, reason)
+            except Exception:
+                outcome, data = "failed", "unexpected error, see the log"
+                logger.critical(
+                    "Error running %s on archive #%s:\n%s", event_action, archive.pk, traceback.format_exc()
+                )
+            totals[done_key if outcome == "done" else outcome] += 1
+            if outcome != "done":
+                totals["errors"].append(f"#{archive.pk}: {data}")
+            if effective_user:
+                event_log(
+                    effective_user,
+                    event_action,
+                    reason=reason,
+                    content_object=archive,
+                    result="success" if outcome == "done" else outcome,
+                    data=data,
+                )
+        totals["errors"] = totals["errors"][:20]
+        return totals
+
+    def _enqueue_per_archive(self, archives: typing.Any, user: typing.Any, task_type: str, event_action: str) -> typing.Any:
+        from workers.client import enqueue
+
+        archive_pks = [a.pk if hasattr(a, "pk") else int(a) for a in archives] if archives is not None else []
+        if not archive_pks:
+            return None
+        task = enqueue(
+            args=archive_pks,
+            task_type=task_type,
+            override_options=self.settings,
+            user=user or (getattr(self.settings, "archive_user", None) if self.settings else None),
+            reason=getattr(self.settings, "archive_reason", "") if self.settings else "",
+            event_action=event_action,
+        )
+        logger.info("Enqueued %s task to worker process (archive count: %d)", task_type, len(archive_pks))
+        return task
+
+    def flatten_nested_archives(
+        self,
+        archives: typing.Any = None,
+        user: typing.Any = None,
+        force_local: bool = False,
+    ) -> typing.Any:
+        """Enqueue or run "Flatten nested zips": replace each archive that has nested zips with a new archive where
+        they are folders (see viewer.services.archive_flatten)."""
+        if not force_local:
+            return self._enqueue_per_archive(archives, user, "flatten_nested_worker", "FLATTEN_ARCHIVE")
+
+        from viewer.services.archive_flatten import ArchiveFlattenService
+
+        new_archive_ids: list[int] = []
+
+        def flatten(archive: typing.Any, effective_user: typing.Any, reason: str) -> tuple[str, str]:
+            new_archive, error = ArchiveFlattenService.flatten_archive(archive, user=effective_user, reason=reason)
+            if new_archive is None:
+                return "skipped", error
+            new_archive_ids.append(new_archive.pk)
+            return "done", f"Replaced by archive #{new_archive.pk}"
+
+        totals = self._run_per_archive(archives, user, "FLATTEN_ARCHIVE", "flattened", flatten)
+        totals["new_archive_ids"] = new_archive_ids
+        return totals
+
+    def fix_page_order(
+        self,
+        archives: typing.Any = None,
+        user: typing.Any = None,
+        force_local: bool = False,
+    ) -> typing.Any:
+        """Enqueue or run "Fix page order": renumber the pages of each archive folder by folder (see
+        viewer.services.archive_page_order)."""
+        if not force_local:
+            return self._enqueue_per_archive(archives, user, "fix_page_order_worker", "FIX_PAGE_ORDER")
+
+        from viewer.services.archive_page_order import ArchivePageOrderService
+
+        def fix(archive: typing.Any, effective_user: typing.Any, reason: str) -> tuple[str, str]:
+            error = ArchivePageOrderService.fix_page_order(archive)
+            return ("skipped", error) if error else ("done", "")
+
+        return self._run_per_archive(archives, user, "FIX_PAGE_ORDER", "fixed", fix)
 
     def check_and_convert_filetype(
         self,

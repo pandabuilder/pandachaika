@@ -126,7 +126,7 @@ class WantedGalleryDryRunPreviewTests(TestCase):
             GalleryFactory(
                 gid="1004",
                 title="Alpha Dark Side",
-                title_jpn=None,
+                title_jpn="",
                 provider="panda",
                 category="Doujinshi",
                 filecount=40,

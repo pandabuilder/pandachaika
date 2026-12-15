@@ -16,6 +16,7 @@ import subprocess
 import time
 import typing
 from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 
 from django.conf import settings
 from django.db.models import Q, QuerySet
@@ -374,9 +375,11 @@ class _AnalysisRunner:
         tool: ArchiveAnalysisToolConfig,
         activity_cb: Callable[[], None] | None,
         is_cancelled: Callable[[], bool] | None,
+        parallel: int = 1,
     ) -> None:
         self.run = run
         self.tool = tool
+        self.parallel = max(1, int(parallel))
         self.activity_cb = activity_cb
         self.is_cancelled = is_cancelled
         self.counters: dict[str, int] = {
@@ -429,39 +432,35 @@ class _AnalysisRunner:
             },
         )
 
-    def analyze_archive(self, archive: Archive) -> None:
+    def _archive_file(self, archive: Archive) -> tuple[str, int] | None:
+        """(path, size) of the archive's file, or None when there's nothing to analyze (counted as skipped or as an
+        error)."""
         name = (archive.zipped.name if archive.zipped else "") or ""
         self.current_item = f"#{archive.pk}: {name or archive.title or '(no file)'}"
-        try:
-            self._analyze_archive(archive, name)
-        finally:
-            self.counters["checked"] += 1
-
-    def _analyze_archive(self, archive: Archive, name: str) -> None:
         if not name:
             self.counters["skipped_count"] += 1
-            return
+            return None
         try:
             path = archive.zipped.path
             file_stat = os.stat(path)
         except (FileNotFoundError, ValueError):
             self.counters["skipped_count"] += 1
-            return
+            return None
         except OSError as e:
             self._record_error(archive, f"Cannot access archive file: {e}")
-            return
+            return None
         if not stat.S_ISREG(file_stat.st_mode):
             self.counters["skipped_count"] += 1
-            return
+            return None
+        return path, int(file_stat.st_size)
 
-        disk_size = int(file_stat.st_size)
-        verdict, error_message = run_external_tool(
-            self.tool,
-            archive_path=path,
-            archive_id=archive.pk,
-            title=archive.title or "",
-            disk_size=disk_size,
-        )
+    def _record_verdict(
+        self,
+        archive: Archive,
+        disk_size: int,
+        verdict: ParsedAnalysisVerdict | None,
+        error_message: str,
+    ) -> None:
         if error_message or verdict is None:
             self._record_error(archive, error_message or "Unknown analyzer error.", current_size=disk_size)
             return
@@ -507,6 +506,40 @@ class _AnalysisRunner:
             },
         )
 
+    @staticmethod
+    def _archives(archives: QuerySet[Archive]) -> typing.Iterator[Archive]:
+        last_pk = 0
+        while True:
+            batch = list(
+                archives.filter(pk__gt=last_pk)
+                .order_by("pk")
+                .only("pk", "title", "zipped", "filesize")[:BATCH_SIZE]
+            )
+            if not batch:
+                return
+            yield from batch
+            last_pk = batch[-1].pk
+
+    def _collect(
+        self, pending: dict[Future[tuple[ParsedAnalysisVerdict | None, str]], tuple[Archive, int]]
+    ) -> None:
+        """Wait for at least one analyzer to finish, and save the results of the finished ones."""
+        done: set[Future[tuple[ParsedAnalysisVerdict | None, str]]] = set()
+        while not done:
+            self.ensure_active()
+            done, _ = wait(pending, timeout=1.0, return_when=FIRST_COMPLETED)
+        for future in done:
+            archive, disk_size = pending.pop(future)
+            try:
+                verdict, error_message = future.result()
+            except Exception as e:
+                verdict, error_message = None, f"Analyzer failed: {e}"
+            try:
+                self._record_verdict(archive, disk_size, verdict, error_message)
+            finally:
+                self.counters["checked"] += 1
+        self.flush()
+
     def execute(self) -> None:
         archives = archives_for_analysis(self.run)
         total = archives.count()
@@ -528,20 +561,34 @@ class _AnalysisRunner:
             self.run.write_marks,
         )
 
-        last_pk = 0
-        while True:
-            batch = list(
-                archives.filter(pk__gt=last_pk)
-                .order_by("pk")
-                .only("pk", "title", "zipped", "filesize")[:BATCH_SIZE]
-            )
-            if not batch:
-                break
-            for archive in batch:
+        # The analyzers run in threads (each waits on its own process); the results are saved from this thread.
+        pending: dict[Future[tuple[ParsedAnalysisVerdict | None, str]], tuple[Archive, int]] = {}
+        pool = ThreadPoolExecutor(max_workers=self.parallel, thread_name_prefix=f"archive-analysis-{self.run.pk}")
+        try:
+            for archive in self._archives(archives):
                 self.ensure_active()
-                self.analyze_archive(archive)
-                self.flush()
-            last_pk = batch[-1].pk
+                archive_file = self._archive_file(archive)
+                if archive_file is None:
+                    self.counters["checked"] += 1
+                    self.flush()
+                    continue
+                path, disk_size = archive_file
+                future = pool.submit(
+                    run_external_tool,
+                    self.tool,
+                    archive_path=path,
+                    archive_id=archive.pk,
+                    title=archive.title or "",
+                    disk_size=disk_size,
+                )
+                pending[future] = (archive, disk_size)
+                while len(pending) >= self.parallel:
+                    self._collect(pending)
+            while pending:
+                self._collect(pending)
+        finally:
+            # On a cancellation the analyzers already running finish (up to the tool's timeout), unsaved.
+            pool.shutdown(wait=True, cancel_futures=True)
 
         self.current_item = ""
         self.flush(force=True)
@@ -578,7 +625,7 @@ def run_analysis(
         run.refresh_from_db()
         raise ValueError(msg)
 
-    runner = _AnalysisRunner(run, tool, activity_cb, is_cancelled)
+    runner = _AnalysisRunner(run, tool, activity_cb, is_cancelled, parallel=analysis_cfg.parallel_archives)
     try:
         runner.execute()
     except TaskCancelledError:

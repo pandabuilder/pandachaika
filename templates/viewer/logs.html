@@ -5,9 +5,6 @@
 
 {% block extra_head %}
   {% load compress %}
-  {% compress css %}
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-  {% endcompress %}
   <style>
     .log-table { font-family: 'Consolas', 'Monaco', 'Menlo', monospace; font-size: 0.8rem; }
     .log-table td { vertical-align: top !important; }

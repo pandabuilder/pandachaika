@@ -132,6 +132,13 @@ class ImgToThumbnailTests(SimpleTestCase):
                 self.assertAlmostEqual(low, values.min() / 257, delta=2)
                 self.assertAlmostEqual(high, values.max() / 257, delta=2)
 
+    def test_wide_width_applies_only_to_images_wider_than_tall(self) -> None:
+        self.assertEqual(img_to_thumbnail(PImage.new("RGB", (1000, 700))).size, (250, 175))
+        self.assertEqual(img_to_thumbnail(PImage.new("RGB", (1000, 700)), wide_width=500).size, (500, 350))
+        self.assertEqual(img_to_thumbnail(PImage.new("RGB", (700, 1000)), wide_width=500).size, (250, 357))
+        # The height still limits wide images.
+        self.assertEqual(img_to_thumbnail(PImage.new("RGB", (1100, 1000)), wide_width=500).size, (398, 362))
+
     def test_float_grayscale_is_scaled_from_0_to_1(self) -> None:
         result = img_to_thumbnail(PImage.new("F", (300, 400), 0.5))
         for value in typing.cast(tuple[int, int], result.convert("L").getextrema()):

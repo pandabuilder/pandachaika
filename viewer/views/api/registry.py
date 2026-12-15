@@ -564,16 +564,26 @@ GET_COMMANDS: list[Command] = [
         TAG_READER,
         key_param=_id("archive-reader", "Archive"),
         params=(Param("position", "Position of the startImage to include (default 1).", "integer"),),
-        description="Anonymous callers only see public, extracted archives.",
+        auth_required=True,
+        description=(
+            "`readable` tells whether the viewer can show the archive: it's extracted, or the instance has "
+            "`viewer_read_from_zip` on and every page has its zip entry stored. `startImage` is null when it isn't "
+            "readable."
+        ),
     ),
     Command(
         "GET",
         "archive-images",
         handle_get_archive_images,
-        "Extracted images of an archive",
+        "Images of an archive, extracted or read from the zip",
         TAG_READER,
         key_param=_id("archive-images", "Archive"),
         params=(Param("i", "Image position (repeat the parameter); results keep this order.", "integer", True, True),),
+        auth_required=True,
+        description=(
+            "Extracted images link to their file. With `viewer_read_from_zip` on, the images that aren't extracted "
+            "are listed too, linking to the image view, which reads them from the zip."
+        ),
     ),
     Command(
         "GET",
@@ -582,6 +592,7 @@ GET_COMMANDS: list[Command] = [
         "Paginated archive list, filtered like the archive search page",
         TAG_READER,
         params=(*ARCHIVE_FILTERS, Param("page", type="integer"), Param("limit", "1-100, default 48.", "integer")),
+        auth_required=True,
     ),
     Command(
         "GET",
@@ -610,6 +621,7 @@ GET_COMMANDS: list[Command] = [
             Param("page", type="integer"),
             Param("limit", "1-100, default 48.", "integer"),
         ),
+        auth_required=True,
     ),
     Command(
         "GET",
@@ -621,14 +633,12 @@ GET_COMMANDS: list[Command] = [
             Param("pk", f"Archive ID (repeat the parameter), at most {MAX_COMPARED_ARCHIVES}.", "integer", True, True),
             Param(
                 "algos",
-                "Hash algorithm (repeat the parameter): sha1, phash, ahash, dhash, whash-haar, whash-db4 or colorhash.",
+                "Hash algorithm (repeat the parameter): sha1 or phash. Defaults to both.",
                 multi=True,
             ),
         ),
-        description="Images and hashes are keyed by image position. Hashes come from the stored ones; users with "
-        "viewer.download_gallery can use every algorithm, and archives without stored hashes are hashed from their "
-        "file (slow). Others only get sha1 and phash, and nothing for archives without stored hashes. Anonymous "
-        "callers only see public archives, and only get image URLs for extracted images.",
+        description="Images and hashes are keyed by image position. Hashes come from stored Image.sha1 and Image.phash "
+        "values. Anonymous callers only see public archives, and only get image URLs for extracted images.",
         response={
             "type": "object",
             "properties": {

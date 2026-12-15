@@ -274,18 +274,15 @@ def activity_event_log(request: HttpRequest) -> HttpResponse:
 def _download_stats() -> dict[str, int]:
     """Counts for the download monitor tiles: active downloads now, finished ones in the last 24 hours."""
     since = timezone.now() - datetime.timedelta(days=1)
-    active = DownloadEvent.objects.filter(completed=False, failed=False)
     return {
-        "queued": active.filter(status=DownloadEvent.Status.QUEUED).count(),
-        "downloading": active.filter(status=DownloadEvent.Status.IN_PROGRESS).count(),
+        "queued": DownloadEvent.objects.filter(status=DownloadEvent.Status.QUEUED).count(),
+        "downloading": DownloadEvent.objects.filter(status=DownloadEvent.Status.IN_PROGRESS).count(),
         "finished_day": DownloadEvent.objects.filter(
-            Q(completed=True) | Q(status=DownloadEvent.Status.COMPLETED), failed=False, create_date__gte=since
-        )
-        .exclude(status__in=[DownloadEvent.Status.FAILED, DownloadEvent.Status.CANCELLED])
-        .count(),
-        "failed_day": DownloadEvent.objects.filter(Q(failed=True) | Q(status=DownloadEvent.Status.FAILED), create_date__gte=since)
-        .exclude(status=DownloadEvent.Status.CANCELLED)
-        .count(),
+            status=DownloadEvent.Status.COMPLETED, create_date__gte=since
+        ).count(),
+        "failed_day": DownloadEvent.objects.filter(
+            status=DownloadEvent.Status.FAILED, create_date__gte=since
+        ).count(),
     }
 
 
@@ -349,9 +346,11 @@ def download_history(request: AuthenticatedHttpRequest) -> HttpResponse:
                 archive = ev.archive
                 if archive and not archive.crc32 and not archive.is_recycled():
                     has_other_active = (
-                        DownloadEvent.objects.filter(archive_id=archive.pk, completed=False)
+                        DownloadEvent.objects.filter(
+                            archive_id=archive.pk,
+                            status__in=DownloadEvent.ACTIVE_STATUSES,
+                        )
                         .exclude(pk=ev.pk)
-                        .exclude(status__in=[DownloadEvent.Status.COMPLETED, DownloadEvent.Status.FAILED, DownloadEvent.Status.CANCELLED])
                         .exists()
                     )
                     if not has_other_active:
@@ -409,27 +408,15 @@ def download_history(request: AuthenticatedHttpRequest) -> HttpResponse:
             status = "in_progress"
 
         if status == "in_progress":
-            download_events = download_events.filter(
-                completed=False
-            ).exclude(
-                status__in=[DownloadEvent.Status.COMPLETED, DownloadEvent.Status.FAILED, DownloadEvent.Status.CANCELLED]
-            )
+            download_events = download_events.filter(status__in=DownloadEvent.ACTIVE_STATUSES)
         elif status == "queued":
-            download_events = download_events.filter(
-                status=DownloadEvent.Status.QUEUED, completed=False, failed=False
-            )
+            download_events = download_events.filter(status=DownloadEvent.Status.QUEUED)
         elif status == "downloading":
-            download_events = download_events.filter(
-                status=DownloadEvent.Status.IN_PROGRESS, completed=False, failed=False
-            )
+            download_events = download_events.filter(status=DownloadEvent.Status.IN_PROGRESS)
         elif status == "finished":
-            download_events = download_events.filter(
-                Q(completed=True, failed=False) | Q(status=DownloadEvent.Status.COMPLETED)
-            ).exclude(failed=True).exclude(status__in=[DownloadEvent.Status.FAILED, DownloadEvent.Status.CANCELLED])
+            download_events = download_events.filter(status=DownloadEvent.Status.COMPLETED)
         elif status == "failed":
-            download_events = download_events.filter(
-                Q(failed=True) | Q(status=DownloadEvent.Status.FAILED)
-            ).exclude(status=DownloadEvent.Status.CANCELLED)
+            download_events = download_events.filter(status=DownloadEvent.Status.FAILED)
         elif status == "cancelled":
             download_events = download_events.filter(status=DownloadEvent.Status.CANCELLED)
         # "all" does no filtering
@@ -450,8 +437,7 @@ def download_history(request: AuthenticatedHttpRequest) -> HttpResponse:
     else:
         # Fallback default behavior
         download_events = (
-            download_events.filter(completed=False)
-            .exclude(status__in=[DownloadEvent.Status.COMPLETED, DownloadEvent.Status.FAILED, DownloadEvent.Status.CANCELLED])
+            download_events.filter(status__in=DownloadEvent.ACTIVE_STATUSES)
             .order_by("-create_date")
         )
 

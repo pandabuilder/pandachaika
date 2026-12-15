@@ -317,13 +317,9 @@ def urlize_all_rel(text, trim_url_limit=None, nofollow=True, autoescape=True):
 
 @register.filter
 def archive_title_class(archive: Archive) -> str:
-    if not archive.crc32:
-        title_class = "archive-incomplete"
-    elif archive.gallery and archive.gallery.filesize and archive.filesize != archive.gallery.filesize:
-        title_class = "archive-diff"
-    else:
-        title_class = ""
-    return title_class
+    # A file that differs from its gallery isn't flagged here: marks and the size notes on the
+    # archive page show it.
+    return "archive-incomplete" if not archive.crc32 else ""
 
 
 @register.filter

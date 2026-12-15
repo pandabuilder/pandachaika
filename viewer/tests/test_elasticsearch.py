@@ -14,7 +14,7 @@ from core.base.setup import Settings
 from core.base.types import GalleryData
 from core.providers.panda.parsers import Parser as PandaParser
 from core.web.gallery_updater import GalleryMetadataUpdater
-from viewer.models import Archive, ArchiveOption, Gallery, WantedGallery, Tag
+from viewer.models import Archive, Gallery, WantedGallery, Tag
 from viewer.services.elasticsearch_index import ElasticsearchIndexService
 from viewer.utils import elasticsearch as es_utils
 
@@ -474,7 +474,7 @@ class ElasticsearchIndexServiceTests(TestCase):
         g2 = Gallery.objects.create(gid="upd-2", token="t2", provider="panda", title="Old G2", public=True)
         a1 = Archive.objects.create(title="Old A1", gallery=g1, user=self.user, public=True)
         a2 = Archive.objects.create(title="Frozen A2", gallery=g1, user=self.user, public=True)
-        ArchiveOption.objects.create(archive=a2, freeze_titles=True)
+        a2.do_freeze_titles()
         a3 = Archive.objects.create(title="Old A3", gallery=g2, user=self.user, public=True)
 
         link1 = "https://e-hentai.org/g/upd-1/t1/"

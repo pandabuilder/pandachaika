@@ -1,0 +1,245 @@
+{% extends "viewer/base.html" %}
+{% block title %}Archive Recreations | {{ block.super }}{% endblock %}
+{% block sidebar %}{% endblock %}
+
+{% block extra_head %}
+{% load static compress %}
+<style>
+  .ar-archive-cell { max-width: 26rem; }
+  .ar-message { max-width: 30rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  {% include "viewer/include/dm_messages.html" %}
+
+  <div class="dm-page-header d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4 pb-2">
+    <div>
+      <h2 class="h3 text-light mb-1">
+        <i class="fas fa-recycle text-info me-2"></i>Archive Recreations
+      </h2>
+      <p class="text-muted mb-0 small">
+        Archives rewritten by the recreation tools: new archives waiting for review, replacements, and files
+        replaced in place, by hand or when they were ingested. Every new file was checked page by page against the original.
+      </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <a href="{% url 'viewer:archive-analysis' %}" class="btn btn-outline-info btn-sm">
+        <i class="fas fa-microscope me-1"></i>Archive Analysis
+      </a>
+      <a href="{% url 'viewer:stats-workers' %}" class="btn btn-outline-secondary btn-sm">
+        <i class="fas fa-tasks me-1"></i>Workers Dashboard
+      </a>
+    </div>
+  </div>
+
+  {% if not recreation_enabled %}
+    <div class="alert alert-info" role="alert">
+      <i class="fas fa-info-circle me-1"></i>
+      No recreation tool is enabled. Configure <code>archive_recreation.tools</code> in <code>settings.yaml</code>
+      (see <code>docs/ARCHIVE_ANALYSIS.md</code>).
+    </div>
+  {% endif %}
+
+  <div class="d-flex flex-wrap gap-3 mb-3 small text-muted">
+    <span>{{ total_count }} recreation(s)</span>
+    {% if saved_bytes %}<span class="text-info">{{ saved_bytes|filesizeformat }} saved by applied recreations</span>{% endif %}
+    <span>
+      At ingestion:
+      {% if ingest_enabled %}
+        <span class="text-success">on</span>, applying {% for a in ingest_actions %}<code>{{ a }}</code>{% if not forloop.last %}, {% endif %}{% endfor %}
+      {% else %}
+        <span>off</span>
+      {% endif %}
+    </span>
+  </div>
+
+  <div class="dm-card mb-3">
+    <div class="card-header d-flex flex-wrap align-items-center gap-2 py-2 px-3">
+      <div class="btn-group btn-group-sm" role="group" aria-label="Filter by status">
+        <a href="?{% if filters.mode %}mode={{ filters.mode }}{% endif %}" class="btn {% if not filters.status %}btn-info{% else %}btn-outline-info{% endif %}">All</a>
+        {% for value, label, count in status_choices %}
+          {% if count %}
+            <a href="?status={{ value }}{% if filters.mode %}&mode={{ filters.mode }}{% endif %}"
+               class="btn {% if filters.status == value %}btn-info{% else %}btn-outline-info{% endif %}">
+              {{ label }} <span class="badge bg-dark ms-1">{{ count }}</span>
+            </a>
+          {% endif %}
+        {% endfor %}
+      </div>
+      <div class="btn-group btn-group-sm" role="group" aria-label="Filter by mode">
+        <a href="?{% if filters.status %}status={{ filters.status }}{% endif %}" class="btn {% if not filters.mode %}btn-secondary{% else %}btn-outline-secondary{% endif %}">Any mode</a>
+        {% for value, label in mode_choices %}
+          <a href="?mode={{ value }}{% if filters.status %}&status={{ filters.status }}{% endif %}"
+             class="btn {% if filters.mode == value %}btn-secondary{% else %}btn-outline-secondary{% endif %}">{{ label }}</a>
+        {% endfor %}
+      </div>
+      {% if filters.action %}
+        <span class="badge bg-dark border border-secondary">action <code>{{ filters.action }}</code></span>
+        <a href="?{% if filters.status %}status={{ filters.status }}&{% endif %}{% if filters.mode %}mode={{ filters.mode }}{% endif %}" class="link-secondary small">Clear</a>
+      {% endif %}
+    </div>
+
+    {% if results.paginator.count %}
+      <form method="post" action="{% url 'viewer:archive-recreations' %}" id="recreations-form">
+        {% csrf_token %}
+        <input type="hidden" name="status" value="{{ filters.status|default:'' }}">
+        <input type="hidden" name="mode" value="{{ filters.mode|default:'' }}">
+        <input type="hidden" name="rec_action" value="{{ filters.action|default:'' }}">
+        <div class="d-flex flex-wrap align-items-center gap-2 px-3 py-2 border-bottom border-secondary">
+          <select name="recreation_action" class="form-select form-select-sm w-auto" required>
+            <option value="">Action for selected…</option>
+            <option value="accept">Accept: replace the originals with the recreated archives</option>
+            <option value="reject">Reject: delete the recreated archives</option>
+            {% if recreation_enabled %}
+              <option value="retry_review">Recreate skipped / failed: new archive for review</option>
+              <option value="retry_replace">Recreate skipped / failed: replace the originals</option>
+              <option value="retry_in_place">Recreate skipped / failed: replace the files, keep the archives</option>
+            {% endif %}
+            <option value="delete">Delete records (not the archives)</option>
+          </select>
+          {% if recreation_enabled %}
+            <select name="retry_action" class="form-select form-select-sm w-auto" title="Action used when recreating">
+              <option value="">Recommended action</option>
+              {% for value in recreation_actions %}<option value="{{ value }}">{{ value }}</option>{% endfor %}
+            </select>
+          {% endif %}
+          <div class="form-check form-check-inline mb-0 small">
+            <input class="form-check-input" type="checkbox" name="apply_to_all_filtered" value="1" id="apply-all-filtered">
+            <label class="form-check-label text-light" for="apply-all-filtered">
+              Apply to all {{ results.paginator.count }} in this filter
+            </label>
+          </div>
+          <button type="submit" class="btn btn-sm btn-warning"><i class="fas fa-play me-1"></i>Apply</button>
+        </div>
+
+        <div class="table-responsive">
+          <table class="table table-dm table-hover mb-0">
+            <thead>
+              <tr>
+                <th style="width: 2rem;"><input type="checkbox" class="form-check-input" id="toggle-all" title="Select all on this page"></th>
+                <th>Status</th>
+                <th>Original</th>
+                <th>Recreated</th>
+                <th>Action</th>
+                <th class="text-end">Size</th>
+                <th>Pages &amp; notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for recreation in results %}
+                <tr>
+                  <td><input type="checkbox" class="form-check-input recreation-checkbox" name="recreation" value="{{ recreation.pk }}"></td>
+                  <td class="small text-nowrap">
+                    {% include "viewer/include/archive_recreation_badge.html" %}
+                    <div class="text-muted">#{{ recreation.pk }} · {{ recreation.get_mode_display }}{% if recreation.source %} ({{ recreation.source }}){% endif %}</div>
+                    <div class="text-muted">{{ recreation.created_at|date:"Y-m-d H:i" }}{% if recreation.user %} · {{ recreation.user.username }}{% endif %}</div>
+                  </td>
+                  <td class="small ar-archive-cell">
+                    {% with archive=recreation.original_archive %}
+                      {% if archive %}
+                        <a href="{{ archive.get_absolute_url }}" class="text-info fw-semibold">#{{ archive.pk }}</a>
+                        <span class="text-light">{{ archive.title|default:"(no title)" }}</span>
+                        {% if archive.binned and recreation.archive_id != archive.pk %}<span class="badge bg-secondary ms-1">Binned</span>{% endif %}
+                      {% else %}
+                        <span class="text-muted">(deleted)</span>
+                      {% endif %}
+                    {% endwith %}
+                  </td>
+                  <td class="small">
+                    {% if recreation.archive %}
+                      {% if recreation.archive_id == recreation.original_archive_id %}
+                        <span class="text-muted">same archive</span>
+                      {% else %}
+                        <a href="{{ recreation.archive.get_absolute_url }}" class="text-info fw-semibold">#{{ recreation.archive_id }}</a>
+                        {% if not recreation.archive.public %}<span class="badge bg-dark border border-secondary ms-1">Private</span>{% endif %}
+                      {% endif %}
+                    {% else %}
+                      <span class="text-muted">-</span>
+                    {% endif %}
+                  </td>
+                  <td class="small">
+                    {% if recreation.action %}<a href="?rec_action={{ recreation.action }}" class="text-decoration-none"><code>{{ recreation.action }}</code></a>{% endif %}
+                    {% if recreation.category %}<div class="text-muted">{{ recreation.category }}</div>{% endif %}
+                    {% if recreation.tool_key %}<div class="text-muted">{{ recreation.tool_key }}</div>{% endif %}
+                  </td>
+                  <td class="text-end font-monospace small text-nowrap">
+                    {% if recreation.before_size %}{{ recreation.before_size|filesizeformat }}{% endif %}
+                    {% if recreation.after_size %}
+                      <div class="text-muted">→ {{ recreation.after_size|filesizeformat }}</div>
+                      {% if recreation.saved_pct is not None %}<div class="text-success">-{{ recreation.saved_pct|floatformat:1 }}%</div>{% endif %}
+                    {% endif %}
+                  </td>
+                  <td class="small ar-message">
+                    {% if recreation.page_check.pages %}
+                      <div class="text-muted">
+                        {{ recreation.page_check.pages }}p
+                        {% if recreation.page_check.identical %} · {{ recreation.page_check.identical }} identical{% endif %}
+                        {% if recreation.page_check.lossless %} · {{ recreation.page_check.lossless }} same pixels{% endif %}
+                        {% if recreation.page_check.lossy %} · {{ recreation.page_check.lossy }} re-encoded{% endif %}
+                        {% if recreation.page_check.resized %} · {{ recreation.page_check.resized }} resized{% endif %}
+                      </div>
+                    {% endif %}
+                    {% if recreation.message %}<div class="text-light text-break">{{ recreation.message|truncatechars:400 }}</div>{% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </form>
+
+      {% if results.paginator.num_pages > 1 %}
+        <nav aria-label="Pages" class="py-2">
+          <ul class="pagination pagination-sm justify-content-center my-0">
+            <li class="page-item{% if not results.has_previous %} disabled{% endif %}">
+              <a class="page-link" href="{% if results.has_previous %}?{{ page_query }}&page={{ results.previous_page_number }}{% else %}#{% endif %}">Previous</a>
+            </li>
+            <li class="page-item"><div class="mid-item">Page {{ results.number }} of {{ results.paginator.num_pages }}</div></li>
+            <li class="page-item{% if not results.has_next %} disabled{% endif %}">
+              <a class="page-link" href="{% if results.has_next %}?{{ page_query }}&page={{ results.next_page_number }}{% else %}#{% endif %}">Next</a>
+            </li>
+          </ul>
+        </nav>
+      {% endif %}
+    {% else %}
+      <div class="text-center text-muted py-4">No recreations{% if filters %} match this filter{% endif %}.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block afterJQ %}
+<script>
+(function () {
+  const toggle = document.getElementById('toggle-all');
+  if (toggle) {
+    toggle.addEventListener('change', () => {
+      document.querySelectorAll('.recreation-checkbox').forEach(cb => { cb.checked = toggle.checked; });
+    });
+  }
+  const form = document.getElementById('recreations-form');
+  if (!form) return;
+  form.addEventListener('submit', e => {
+    const action = form.querySelector('[name="recreation_action"]').value;
+    const all = form.querySelector('[name="apply_to_all_filtered"]').checked;
+    const selected = form.querySelectorAll('.recreation-checkbox:checked').length;
+    if (!all && selected === 0) {
+      e.preventDefault();
+      PG.alert('Select at least one recreation, or apply to all in this filter.', { title: 'Nothing selected' });
+      return;
+    }
+    const target = all ? 'ALL recreations in this filter' : `${selected} selected recreation(s)`;
+    const messages = {
+      accept: `Accept ${target}? The originals go to the recycle bin, and their groups, bookmarks and reading history move to the recreated archives.`,
+      reject: `Reject ${target}? The recreated archives and their files are deleted.`,
+      retry_replace: `Recreate ${target} and replace the originals?`,
+      retry_in_place: `Recreate ${target} and replace their files in place? The original files are deleted.`,
+      delete: `Delete the records of ${target}?`,
+    };
+    if (messages[action]) PG.confirmEvent(e, messages[action]);
+  });
+})();
+</script>
+{% endblock %}

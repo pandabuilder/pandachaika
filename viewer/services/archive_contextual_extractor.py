@@ -21,7 +21,7 @@ from core.base.config_models import (
     MangaExtractorStorageConfig,
 )
 from core.base.cancellation import ping_activity
-from core.base.utilities import get_images_from_zip
+from core.base.utilities import ZipImageLocator
 
 if typing.TYPE_CHECKING:
     from viewer.models import Archive, Image
@@ -383,8 +383,7 @@ class ArchiveContextualExtractorService:
         images_by_index: dict[int, "Image"] = {}
 
         try:
-            filtered_files = get_images_from_zip(my_zip)
-            for idx, (filename_tuple, image_obj) in enumerate(zip(filtered_files, images)):
+            for idx, (image_obj, filename_tuple) in enumerate(ZipImageLocator(my_zip).entries_for(images)):
                 _ping_activity()
                 if _check_cancelled():
                     logger.info("Contextual extraction cancelled while reading archive %s", archive.pk)

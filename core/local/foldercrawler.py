@@ -23,6 +23,7 @@ from core.matching.engine import MatchingEngine, MatchingOptions
 from core.matching.types import MatchingMode, MatchTarget
 
 from viewer.models import Archive
+from viewer.services.archive_recreation import schedule_ingest_optimization
 
 logger = logging.getLogger(__name__)
 
@@ -408,6 +409,7 @@ class FolderCrawler(object):
                             resulting_archive.fill_other_file_data(other_file_datas)
                             if current_settings.mark_similar_new_archives:
                                 resulting_archive.create_marks_for_similar_archives()
+                            schedule_ingest_optimization(resulting_archive, "folder")
                             summary["copied"] += 1
                             continue
                         else:
@@ -429,7 +431,10 @@ class FolderCrawler(object):
                 match_result = False
                 best = outcome.best
                 if best is not None:
-                    match_result = engine.link_file(filepath, crc32, best) is not None
+                    linked_archive = engine.link_file(filepath, crc32, best)
+                    match_result = linked_archive is not None
+                    if linked_archive is not None:
+                        schedule_ingest_optimization(linked_archive, "folder")
 
                 end_time = time.perf_counter()
 
@@ -465,6 +470,7 @@ class FolderCrawler(object):
                     archive.fill_other_file_data(other_file_datas)
                     if current_settings.mark_similar_new_archives:
                         archive.create_marks_for_similar_archives()
+                    schedule_ingest_optimization(archive, "folder")
 
                     if current_settings.internal_matches_for_non_matches:
                         logger.info("Generating possible internal matches.")

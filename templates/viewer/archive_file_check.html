@@ -4,9 +4,6 @@
 
 {% block extra_head %}
 {% load static compress django_vite %}
-{% compress css %}
-  <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-{% endcompress %}
 {% vite_asset 'src/main.tsx' app="admin_widgets" %}
 <style>
   .fc-stat {

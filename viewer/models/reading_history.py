@@ -27,7 +27,7 @@ class ArchiveReadSession(models.Model):
             models.Index(fields=["last_activity"], name="read_session_last_activity"),
         ]
 
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="reading_sessions")
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="reading_sessions", db_index=False)
     archive = models.ForeignKey("viewer.Archive", on_delete=models.CASCADE, related_name="reading_sessions")
     started = models.DateTimeField()
     last_activity = models.DateTimeField()
@@ -56,8 +56,8 @@ class ArchivePageStat(models.Model):
             models.Index(fields=["archive", "position"], name="archive_page_stat_page"),
         ]
 
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="page_stats")
-    archive = models.ForeignKey("viewer.Archive", on_delete=models.CASCADE, related_name="page_stats")
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="page_stats", db_index=False)
+    archive = models.ForeignKey("viewer.Archive", on_delete=models.CASCADE, related_name="page_stats", db_index=False)
     position = models.PositiveIntegerField()
     view_count = models.PositiveIntegerField(default=0)
     dwell_ms = models.PositiveBigIntegerField(default=0)

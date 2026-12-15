@@ -2,13 +2,6 @@
 {% load static viewer_extras %}
 {% block title %}{{ archive_group.title }} | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
-{% block extra_head %}
-  {% load compress %}
-  {% compress css %}
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-  {% endcompress %}
-{% endblock %}
-
 {% block content %}
 <div class="container py-4" style="max-width: 36rem;">
   {% include "viewer/include/dm_messages.html" %}

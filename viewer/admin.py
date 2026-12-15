@@ -21,7 +21,6 @@ from viewer.models import (
     Mention,
     Artist,
     GalleryMatch,
-    TweetPost,
     FoundGallery,
     ArchiveMatches,
     EventLog,
@@ -36,11 +35,9 @@ from viewer.models import (
     MonitoredLink,
     MonitoredLinkRun,
     TagQuerySet,
-    GalleryProviderData,
     ItemProperties,
     UserLongLivedToken,
     ProcessedLinks,
-    ArchiveOption,
     DownloadEvent,
     Category,
     SavedFilterPreset,
@@ -223,11 +220,6 @@ class TagAdmin(admin.ModelAdmin):
 
 
 
-class GalleryProviderDataInline(admin.TabularInline):
-    model = GalleryProviderData
-    extra = 1
-
-
 class GalleryAdmin(admin.ModelAdmin):
     search_fields = ["title", "title_jpn", "gid"]
     raw_id_fields = ("tags", "gallery_container", "magazine", "first_gallery", "parent_gallery")
@@ -261,7 +253,6 @@ class GalleryAdmin(admin.ModelAdmin):
     ]
     actions = ["make_hidden", "make_public", "make_private", "set_provider", "set_reason", "make_normal"]
     action_form = UpdateActionForm
-    inlines = (GalleryProviderDataInline,)
 
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
         # Field and tag edits from one form submission become a single change-log row.
@@ -819,12 +810,6 @@ class GalleryMatchAdmin(admin.ModelAdmin):
     # list_filter = ["source"]
 
 
-class TweetPostAdmin(admin.ModelAdmin):
-    search_fields = ["user", "text"]
-    list_display = ["id", "tweet_id", "user", "text", "posted_date", "media_url"]
-    list_filter = ["user"]
-
-
 class FoundGalleryAdmin(admin.ModelAdmin):
     # search_fields = ["name", "scope"]
     raw_id_fields = (
@@ -959,13 +944,6 @@ class ArchiveRecycleEntryAdmin(admin.ModelAdmin):
     search_fields = ["reason", "comment"]
 
 
-class ArchiveOptionAdmin(admin.ModelAdmin):
-
-    raw_id_fields = ["archive"]
-    list_filter = ["freeze_titles", "freeze_tags"]
-    list_display = ["archive", "freeze_titles", "freeze_tags"]
-
-
 class MonitoredLinkAdmin(admin.ModelAdmin):
 
     raw_id_fields = ["limited_wanted_galleries"]
@@ -1043,7 +1021,7 @@ class NotificationDeliveryAdmin(admin.ModelAdmin):
 class DownloadEventAdmin(admin.ModelAdmin):
 
     raw_id_fields = ["archive", "gallery"]
-    list_filter = ["status", "completed", "failed", "method", "provider"]
+    list_filter = ["status", "method", "provider"]
     list_display = [
         "id",
         "name",
@@ -1053,15 +1031,13 @@ class DownloadEventAdmin(admin.ModelAdmin):
         "progress",
         "total_size",
         "attempts",
-        "failed",
-        "completed",
         "method",
         "download_id",
         "create_date",
         "started_date",
         "completed_date",
     ]
-    actions = ["mark_as_failed_completed", "mark_as_completed", "sync_status_from_completed_flags"]
+    actions = ["mark_as_failed_completed", "mark_as_completed"]
 
     @admin.action(description="Mark as failed, completed")
     def mark_as_failed_completed(self, request: HttpRequest, queryset: "QuerySet[DownloadEvent]") -> None:
@@ -1079,18 +1055,12 @@ class DownloadEventAdmin(admin.ModelAdmin):
     @admin.action(description="Mark as completed")
     def mark_as_completed(self, request: HttpRequest, queryset: "QuerySet[DownloadEvent]") -> None:
         rows_updated = queryset.count()
-        queryset.update(completed=True, failed=False, progress=100.0, status=DownloadEvent.Status.COMPLETED)
+        queryset.update(progress=100.0, status=DownloadEvent.Status.COMPLETED)
         if rows_updated == 1:
             message_bit = "1 download event was"
         else:
             message_bit = "%s download events were" % rows_updated
         self.message_user(request, "%s successfully marked as completed." % message_bit)
-
-    @admin.action(description="Sync status from completed/failed booleans")
-    def sync_status_from_completed_flags(self, request: HttpRequest, queryset: "QuerySet[DownloadEvent]") -> None:
-        c1 = queryset.filter(completed=True, failed=False).exclude(status=DownloadEvent.Status.COMPLETED).update(status=DownloadEvent.Status.COMPLETED)
-        c2 = queryset.filter(failed=True).exclude(status__in=[DownloadEvent.Status.FAILED, DownloadEvent.Status.CANCELLED]).update(status=DownloadEvent.Status.FAILED)
-        self.message_user(request, "Successfully synchronized status for %s download events." % (c1 + c2))
 
 
 
@@ -1193,7 +1163,6 @@ admin.site.register(Artist, ArtistAdmin)
 admin.site.register(Mention, MentionAdmin)
 admin.site.register(WantedGallery, WantedGalleryAdmin)
 admin.site.register(GalleryMatch, GalleryMatchAdmin)
-admin.site.register(TweetPost, TweetPostAdmin)
 admin.site.register(FoundGallery, FoundGalleryAdmin)
 admin.site.register(ArchiveMatches, ArchiveMatchesAdmin)
 admin.site.register(Provider, ProviderAdmin)
@@ -1207,7 +1176,6 @@ admin.site.register(ItemProperties, ItemPropertiesAdmin)
 admin.site.register(GallerySubmitEntry, GallerySubmitEntryAdmin)
 admin.site.register(ArchiveManageEntry, ArchiveManageEntryAdmin)
 admin.site.register(ArchiveRecycleEntry, ArchiveRecycleEntryAdmin)
-admin.site.register(ArchiveOption, ArchiveOptionAdmin)
 admin.site.register(MonitoredLink, MonitoredLinkAdmin)
 admin.site.register(DownloadEvent, DownloadEventAdmin)
 admin.site.register(NotificationChannel, NotificationChannelAdmin)

@@ -137,15 +137,7 @@ def get_entity_definitions() -> list[dict[str, Any]]:
             "config_field": "download_event_days",
             "policy": "Finished or failed downloads",
             "build_prunable_qs": lambda cutoff: DownloadEvent.objects.filter(
-                Q(completed=True)
-                | Q(failed=True)
-                | Q(
-                    status__in=[
-                        DownloadEvent.Status.COMPLETED,
-                        DownloadEvent.Status.FAILED,
-                        DownloadEvent.Status.CANCELLED,
-                    ]
-                )
+                status__in=DownloadEvent.TERMINAL_STATUSES
             ).filter(
                 Q(completed_date__lt=cutoff)
                 | (Q(completed_date__isnull=True) & Q(create_date__lt=cutoff))

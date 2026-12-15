@@ -232,9 +232,7 @@ class PostDownloader(object):
                 archive.move_to_recycle_bin(reason="Failed on ZIP file opening")
                 try:
                     from viewer.models import DownloadEvent
-                    DownloadEvent.objects.filter(archive=archive, completed=False).update(
-                        completed=True,
-                        failed=True,
+                    DownloadEvent.objects.filter(archive=archive, status__in=DownloadEvent.ACTIVE_STATUSES).update(
                         status=DownloadEvent.Status.FAILED,
                         completed_date=django_tz.now(),
                         error_message="Failed on ZIP file opening",
@@ -294,9 +292,7 @@ class PostDownloader(object):
                 archive.move_to_recycle_bin(reason="Size does not match gallery")
                 try:
                     from viewer.models import DownloadEvent
-                    DownloadEvent.objects.filter(archive=archive, completed=False).update(
-                        completed=True,
-                        failed=True,
+                    DownloadEvent.objects.filter(archive=archive, status__in=DownloadEvent.ACTIVE_STATUSES).update(
                         status=DownloadEvent.Status.FAILED,
                         completed_date=django_tz.now(),
                         error_message="Size does not match gallery",
@@ -364,9 +360,7 @@ class PostDownloader(object):
                             archive.move_to_recycle_bin(reason="SHA1 mismatch on downloaded zipfile")
                             try:
                                 from viewer.models import DownloadEvent
-                                DownloadEvent.objects.filter(archive=archive, completed=False).update(
-                                    completed=True,
-                                    failed=True,
+                                DownloadEvent.objects.filter(archive=archive, status__in=DownloadEvent.ACTIVE_STATUSES).update(
                                     status=DownloadEvent.Status.FAILED,
                                     completed_date=django_tz.now(),
                                     error_message="SHA1 mismatch on downloaded zipfile",
@@ -380,9 +374,8 @@ class PostDownloader(object):
                     logger.warning("For archive: {} could not obtain the needed parser.".format(archive))
         try:
             from viewer.models import DownloadEvent
-            DownloadEvent.objects.filter(archive=archive, completed=False).update(
+            DownloadEvent.objects.filter(archive=archive, status__in=DownloadEvent.ACTIVE_STATUSES).update(
                 progress=100.0,
-                completed=True,
                 status=DownloadEvent.Status.COMPLETED,
                 completed_date=django_tz.now(),
             )

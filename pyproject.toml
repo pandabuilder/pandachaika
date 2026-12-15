@@ -64,7 +64,7 @@ extend-exclude = '''
 
 [project]
 name = "pandagallery"
-version = "2.1.0"
+version = "2.2.0"
 requires-python = ">=3.13"
 dependencies = [
     "beautifulsoup4==4.15.0",
@@ -91,7 +91,7 @@ dependencies = [
     "pyyaml==6.0.4",
     "rarfile==4.5",
     "requests==2.34.2",
-    "transmission-rpc==7.0.12",
+    "transmission-rpc==7.0.13",
     "pydantic==2.14.4",
     "flatbencode==0.2.1",
 ]

@@ -42,7 +42,7 @@ class GalleryData:
         filesize: int | None = None,
         filecount: int | None = None,
         expunged: int | None = None,
-        rating: str | None = None,
+        rating: float | str | None = None,
         fjord: bool | None = None,
         hidden: bool | None = None,
         disowned: bool | None = None,
@@ -92,7 +92,13 @@ class GalleryData:
         self.dl_type = dl_type
         self.expunged = expunged
         self.disowned = disowned
-        self.rating = rating
+        if rating in (None, ""):
+            self.rating: float | None = None
+        else:
+            try:
+                self.rating = float(rating)
+            except (TypeError, ValueError):
+                self.rating = None
         self.fjord = fjord
         self.hidden = hidden
         self.public = public

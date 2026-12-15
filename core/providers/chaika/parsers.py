@@ -655,7 +655,7 @@ class Parser(BaseParser):
 
                     gallery_obj.fetch_thumbnail(force_provider=self.name)
 
-                    gallery_obj.thumbnail_url = original_thumbnail_url
+                    gallery_obj.thumbnail_url = original_thumbnail_url or ""
 
                     gallery_obj.save()
                 else:

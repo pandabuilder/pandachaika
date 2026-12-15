@@ -189,7 +189,6 @@ class WorkerRunner:
             inline_dls = list(
                 DownloadEvent.objects.filter(
                     status=DownloadEvent.Status.IN_PROGRESS,
-                    completed=False,
                     download_url="",
                 ).exclude(download_id="")[:20]
             )
@@ -652,7 +651,6 @@ class WorkerRunner:
             stale_dl_qs = (
                 DownloadEvent.objects.filter(
                     status=DownloadEvent.Status.IN_PROGRESS,
-                    completed=False,
                 )
                 .exclude(download_url="")
                 .exclude(worker_pid__in=other_running_pids)
@@ -972,6 +970,18 @@ class WorkerRunner:
                 fill_archives_qs = Archive.objects.filter(pk__in=job.args) if job.args else Archive.objects.none()
                 archive_worker = ArchiveWorker(current_settings, 4)
                 job_result = archive_worker.fill_missing_image_data(fill_archives_qs, user=job.user, force_local=True)
+            elif job.task_type == "flatten_nested_worker":
+                from core.workers.archive_work import ArchiveWorker
+                from viewer.models import Archive
+                flatten_qs = Archive.objects.filter(pk__in=job.args) if job.args else Archive.objects.none()
+                archive_worker = ArchiveWorker(current_settings, 4)
+                job_result = archive_worker.flatten_nested_archives(flatten_qs, user=job.user, force_local=True)
+            elif job.task_type == "fix_page_order_worker":
+                from core.workers.archive_work import ArchiveWorker
+                from viewer.models import Archive
+                order_qs = Archive.objects.filter(pk__in=job.args) if job.args else Archive.objects.none()
+                archive_worker = ArchiveWorker(current_settings, 4)
+                job_result = archive_worker.fix_page_order(order_qs, user=job.user, force_local=True)
             elif job.task_type in ("convert_archive_worker", "check_and_convert_filetype", "convert_archive"):
                 from core.workers.archive_work import ArchiveWorker
                 from viewer.models import Archive
@@ -1205,6 +1215,30 @@ class WorkerRunner:
                     settings_override=current_settings,
                 )
                 job_result = archive_analysis_result(analysis_run)
+            elif job.task_type in ("recreate_archive_worker",):
+                from viewer.services.archive_recreation import run_recreation_task
+
+                options = job.options if isinstance(job.options, dict) else {}
+                job_result = run_recreation_task(
+                    [int(pk) for pk in job.args] if job.args else [],
+                    options,
+                    user=job.user,
+                    task=job,
+                    activity_cb=current_settings.activity_callback,
+                    is_cancelled=current_settings.is_cancelled,
+                    settings_override=current_settings,
+                )
+            elif job.task_type in ("archive_ingest_optimize",):
+                from viewer.services.archive_recreation import run_ingest_task
+
+                options = job.options if isinstance(job.options, dict) else {}
+                job_result = run_ingest_task(
+                    [int(pk) for pk in job.args] if job.args else [],
+                    source=str(options.get("source") or ""),
+                    task=job,
+                    activity_cb=current_settings.activity_callback,
+                    settings_override=current_settings,
+                )
             elif job.task_type in ("archive_batch_worker",):
                 from workers.batch_tasks import run_archive_batch_task
 
@@ -1246,6 +1280,20 @@ class WorkerRunner:
                 job_result = cleanup_empty_media_dirs(
                     dry_run=bool(options.get("dry_run", False)),
                     min_age_seconds=float(options.get("min_age_seconds", DEFAULT_MIN_AGE_SECONDS)),
+                    activity_cb=current_settings.activity_callback,
+                    is_cancelled=current_settings.is_cancelled,
+                )
+            elif job.task_type == "zip_members_backfill_worker":
+                from viewer.services.archive_page_order import ArchivePageOrderService
+
+                job_result = ArchivePageOrderService.backfill_all(
+                    activity_cb=current_settings.activity_callback,
+                    is_cancelled=current_settings.is_cancelled,
+                )
+            elif job.task_type == "image_sizes_backfill_worker":
+                from viewer.services.image_sizes import backfill_image_sizes
+
+                job_result = backfill_image_sizes(
                     activity_cb=current_settings.activity_callback,
                     is_cancelled=current_settings.is_cancelled,
                 )

@@ -6,7 +6,6 @@
 {% block extra_head %}
   {% load compress %}
   {% compress css %}
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
     <link href="{% static 'css/archive-groups.css' %}" type="text/css" rel="stylesheet" />
   {% endcompress %}
   {% vite_asset 'src/main.tsx' app="archive_groups" %}

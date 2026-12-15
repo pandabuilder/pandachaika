@@ -54,7 +54,7 @@ class GalleryChangeTrackingTests(TestCase):
         obj.rating = "4.5"
         obj.save()
         (change,) = self.changes(gallery)
-        self.assertEqual(change.changes, {"title": ["Title", "New title"], "rating": ["", "4.5"]})
+        self.assertEqual(change.changes, {"title": ["Title", "New title"], "rating": [None, 4.5]})
         self.assertEqual(change.tags_added, [])
         # a second save with the same values adds nothing
         obj.save()

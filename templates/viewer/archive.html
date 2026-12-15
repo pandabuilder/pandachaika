@@ -352,10 +352,10 @@
             <div class="dm-lbl">Archive</div>
             <div class="dt-grid">
               {% if user.is_staff or perms.viewer.expand_archive %}
-                {% if archive.crc32 and archive.extracted %}
+                {% if archive.crc32 and archive_readable %}
                   <a class="btn btn-sm dt-btn dt-wide" href="{% url 'viewer:new-image-viewer' archive.pk '1' %}" id="view-online"><i class="fas fa-fw fa-eye"></i>View online</a>
                 {% else %}
-                  <button type="button" class="btn btn-sm dt-btn dt-wide" disabled title="{% if archive.crc32 %}Expand the archive to view it online{% else %}{{ file_pending }}{% endif %}"><i class="fas fa-fw fa-eye"></i>View online</button>
+                  <button type="button" class="btn btn-sm dt-btn dt-wide" disabled title="{% if not archive.crc32 %}{{ file_pending }}{% elif read_from_zip %}Expand the archive to view it online: its pages can't be read from the zip (nested zips, a file that isn't local, or pages without their zip entry stored yet){% else %}Expand the archive to view it online{% endif %}"><i class="fas fa-fw fa-eye"></i>View online</button>
                 {% endif %}
                 {% if not archive.crc32 %}
                   {% include "viewer/include/detail_tool.html" with label="Expand" icon="fa-expand-alt" disabled=file_pending extra_label="Expand resized" extra_icon="fa-compress-arrows-alt" extra_disabled=file_pending %}
@@ -400,7 +400,7 @@
                 {% url 'viewer:archive-calc-imgs-sha1' archive.pk as sha1_url %}
                 {% include "viewer/include/detail_tool.html" with task=active_tasks.calc_sha1 url=sha1_url label="Calc SHA1" icon="fa-fingerprint" %}
                 {% url 'viewer:archive-fill-image-data' archive.pk as fill_data_url %}
-                {% include "viewer/include/detail_tool.html" with task=active_tasks.fill_image_data url=fill_data_url label="Fill image data" icon="fa-fill-drip" title="Calculate only the missing image data: SHA1, size, dimensions, format, mode (and pHash if auto_phash_images is on)" %}
+                {% include "viewer/include/detail_tool.html" with task=active_tasks.fill_image_data url=fill_data_url label="Fill image data" icon="fa-fill-drip" title="Calculate only the missing image data: SHA1, pHash, size, dimensions, format, mode" %}
               {% endif %}
               {% if perms.viewer.mark_similar_archive %}
                 {% url 'viewer:archive-mark-similar' archive.pk as similar_url %}
@@ -669,7 +669,6 @@
   <script type="text/javascript" src="{% static 'js/task_actions.js' %}"></script>
 {% endif %}
 {% if user.is_staff %}
-  <script type="text/javascript" src="{% static 'js/admin.js' %}"></script>
   <script type="text/javascript" src="{% static 'js/archive_images_edit.js' %}"></script>
   {% include "viewer/include/viewer_modal.html" %}
 {% endif %}

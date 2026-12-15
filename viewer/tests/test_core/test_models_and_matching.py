@@ -490,9 +490,8 @@ class CoreTest(TestCase):
         self.assertEqual(resolve("/jsearch").view_name, "viewer:json-search-slashless")
 
     def test_panda_string_filecount_and_similarity_marks(self):
-        from django.contrib.contenttypes.models import ContentType
         from core.providers.panda.utilities import map_external_gallery_data_to_internal
-        from viewer.models import ArchiveManageEntry, ItemProperties
+        from viewer.models import ArchiveManageEntry
 
         raw_api_payload = {
             "gid": 1710804,
@@ -517,7 +516,7 @@ class CoreTest(TestCase):
         self.assertIsInstance(mapped.filesize, int)
         self.assertEqual(mapped.filesize, 31745097)
 
-        image_ct = ContentType.objects.get_for_model(Image)
+        shared_sha1 = "a" * 40
         other_archive = Archive.objects.create(
             title="Existing Similar Archive",
             zipped="galleries/torrent_dls/existing.zip",
@@ -525,13 +524,8 @@ class CoreTest(TestCase):
             filesize=31745097,
             user=None,
         )
-        other_img = Image.objects.create(archive=other_archive, position=1, archive_position=1, sha1="abc123sha1")
-        ItemProperties.objects.create(
-            content_type=image_ct,
-            object_id=other_img.pk,
-            tag="hash-compare",
-            name="phash",
-            value="123456789abcdef0",
+        Image.objects.create(
+            archive=other_archive, position=1, archive_position=1, sha1=shared_sha1, phash="123456789abcdef0"
         )
 
         target_archive = Archive.objects.create(
@@ -541,13 +535,8 @@ class CoreTest(TestCase):
             filesize=31745097,
             user=None,
         )
-        target_img = Image.objects.create(archive=target_archive, position=1, archive_position=1, sha1="abc123sha1")
-        ItemProperties.objects.create(
-            content_type=image_ct,
-            object_id=target_img.pk,
-            tag="hash-compare",
-            name="phash",
-            value="123456789abcdef0",
+        Image.objects.create(
+            archive=target_archive, position=1, archive_position=1, sha1=shared_sha1, phash="123456789abcdef0"
         )
 
         # Simulate update_or_create_by_values_and_gid or string filecount in memory

@@ -5,9 +5,6 @@
 
 {% block extra_head %}
   {% load compress %}
-  {% compress css %}
-    <link href="{% static 'css/dm-pages.css' %}" type="text/css" rel="stylesheet" />
-  {% endcompress %}
   <style>
     .id-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
     .id-sha1-wrap { display: flex; align-items: center; gap: 0.3rem; max-width: 100%; }

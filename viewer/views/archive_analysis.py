@@ -9,12 +9,12 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.paginator import EmptyPage, InvalidPage, Paginator
-from django.db.models import Count, QuerySet, Sum
+from django.db.models import Count, Prefetch, QuerySet, Sum
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
 
-from viewer.models import Archive, ArchiveAnalysisResult, ArchiveAnalysisRun, SavedFilterPreset
+from viewer.models import Archive, ArchiveAnalysisResult, ArchiveAnalysisRun, ArchiveRecreation, SavedFilterPreset
 from viewer.services.archive_analysis import (
     TASK_TYPE,
     apply_marks_for_results,
@@ -22,6 +22,7 @@ from viewer.services.archive_analysis import (
     get_analysis_settings,
 )
 from viewer.services.archive_file_check import MAX_ARCHIVE_IDS, normalize_folder, parse_archive_ids
+from viewer.services.archive_recreation import enqueue_recreation, get_recreation_settings, known_actions
 from viewer.services.archive_selection import can_use_archive_picker, clean_filter
 from viewer.services.filter_presets import (
     can_use_preset,
@@ -33,6 +34,13 @@ from viewer.services.filter_presets import (
 from workers import client
 
 logger = logging.getLogger(__name__)
+
+# Result actions that recreate the archives, and their recreation mode.
+RECREATE_ACTIONS = {
+    "recreate_review": ArchiveRecreation.Mode.REVIEW,
+    "recreate_replace": ArchiveRecreation.Mode.REPLACE,
+    "recreate_in_place": ArchiveRecreation.Mode.IN_PLACE,
+}
 
 RESULTS_PER_PAGE = 50
 RECENT_RUNS = 15
@@ -78,7 +86,13 @@ def _result_filters(params: typing.Mapping[str, str]) -> dict[str, str]:
 
 
 def _filtered_results(run: ArchiveAnalysisRun, filters: dict[str, str]) -> QuerySet[ArchiveAnalysisResult]:
-    qs = run.results.select_related("archive", "archive__gallery")
+    qs = run.results.select_related("archive", "archive__gallery").prefetch_related(
+        Prefetch(
+            "recreations",
+            queryset=ArchiveRecreation.objects.select_related("archive").order_by("-created_at", "-pk"),
+            to_attr="recreation_list",
+        )
+    )
     if "category" in filters:
         qs = qs.filter(category=filters["category"])
     if "recommended_action" in filters:
@@ -253,6 +267,33 @@ def _result_action(request: HttpRequest, run: ArchiveAnalysisRun) -> HttpRespons
             return _redirect_to(new_run)
         except ValueError as e:
             messages.error(request, f"Could not re-analyze: {e}", extra_tags="danger")
+    elif action in RECREATE_ACTIONS:
+        result_ids = dict(
+            results.exclude(category=ArchiveAnalysisResult.Category.ERROR).values_list("archive_id", "pk")
+        )
+        if not result_ids:
+            messages.warning(request, "No flagged non-error results in selection to recreate.")
+            return _redirect_to(run, redirect_extra)
+        try:
+            task = enqueue_recreation(
+                list(result_ids),
+                mode=RECREATE_ACTIONS[action],
+                action=(p.get("recreate_action", "") or "").strip()[:60],
+                result_ids=result_ids,
+                user=request.user,
+                reason=f"Recreate archives from analysis #{run.pk}",
+            )
+        except ValueError as e:
+            messages.error(request, f"Could not recreate: {e}", extra_tags="danger")
+            return _redirect_to(run, redirect_extra)
+        mode = {
+            "recreate_review": "for review",
+            "recreate_replace": "replacing the originals",
+            "recreate_in_place": "replacing their files in place",
+        }[action]
+        messages.success(
+            request, f"Queued recreating {len(result_ids)} archive(s), {mode} (task #{task.pk}). See archive recreations."
+        )
     elif action == "dismiss":
         dismissed, _ = results.delete()
         messages.success(request, f"Dismissed {dismissed} result(s).")
@@ -360,6 +401,11 @@ def archive_analysis(request: HttpRequest) -> HttpResponse:
         ],
         "rec_choices": rec_choices,
     }
+
+    recreation_cfg = get_recreation_settings()
+    d["recreation_enabled"] = bool(recreation_cfg.enabled_tools())
+    d["recreation_actions"] = known_actions(recreation_cfg)
+    d["recreation_review_default"] = recreation_cfg.review_by_default
 
     if request.GET.get("partial") == "results":
         return render(request, "viewer/include/archive_analysis_results.html", d)

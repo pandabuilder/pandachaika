@@ -303,7 +303,7 @@ def archive_download_state(archive: Archive | None) -> str:
         return ARCHIVE_WAITING
     if archive.crc32:
         return ARCHIVE_READY
-    if events.exists() and not events.filter(failed=False).exists():
+    if events.exists() and not events.exclude(status__in=DownloadEvent.FAILED_STATUSES).exists():
         return ARCHIVE_FAILED
     # Created, but its download didn't start yet.
     return ARCHIVE_WAITING

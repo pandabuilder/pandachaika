@@ -10,16 +10,14 @@ def event_log(user, action, reason=None, data=None, result=None, content_object=
     if create_date is None:
         create_date = django_tz.now()
 
-    if data:
-        # Force limit string length (reason field max_length)
-        data = data[:2000]
+    data_str = (data or "")[:2000]
 
     event = EventLog.objects.create(
         user=user,
         action=action,
-        reason=reason,
-        data=data,
-        result=result,
+        reason=reason or "",
+        data=data_str,
+        result=result or "",
         content_object=content_object,
         create_date=create_date,
     )

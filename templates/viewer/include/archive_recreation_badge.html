@@ -1,0 +1,10 @@
+{% if recreation.status == "done" or recreation.status == "accepted" %}
+  <span class="badge bg-success" title="{{ recreation.get_mode_display }}">{{ recreation.get_status_display }}</span>
+{% elif recreation.status == "review" %}
+  <span class="badge bg-warning text-dark" title="{{ recreation.get_mode_display }}">{{ recreation.get_status_display }}</span>
+{% elif recreation.status == "failed" %}
+  <span class="badge bg-danger" title="{{ recreation.get_mode_display }}">{{ recreation.get_status_display }}</span>
+{% else %}
+  <span class="badge bg-secondary" title="{{ recreation.get_mode_display }}">{{ recreation.get_status_display }}</span>
+{% endif %}
+{% if recreation.lossy %}<span class="badge bg-dark border border-warning text-warning" title="Some pages aren't pixel identical to the original's">Lossy</span>{% endif %}

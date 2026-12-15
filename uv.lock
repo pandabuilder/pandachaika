@@ -1063,7 +1063,7 @@ wheels = [
 
 [[package]]
 name = "pandagallery"
-version = "2.1.0"
+version = "2.2.0"
 source = { virtual = "." }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -1145,7 +1145,7 @@ requires-dist = [
     { name = "pyyaml", specifier = "==6.0.4" },
     { name = "rarfile", specifier = "==4.5" },
     { name = "requests", specifier = "==2.34.2" },
-    { name = "transmission-rpc", specifier = "==7.0.12" },
+    { name = "transmission-rpc", specifier = "==7.0.13" },
     { name = "waitress", marker = "sys_platform == 'win32'", specifier = "==3.0.2" },
 ]
 
@@ -2021,15 +2021,15 @@ wheels = [
 
 [[package]]
 name = "transmission-rpc"
-version = "7.0.12"
+version = "7.0.13"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "requests" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/bb/9d/c4e24d5bd0a1166935ca146dfb99b7041e54a38a6eed600e6c9798e98f58/transmission_rpc-7.0.12.tar.gz", hash = "sha256:b65f195a26bf3db792f88ee93211929144321fbc3a4f018bf7029996304fcfa5", size = 26897, upload-time = "2026-08-09T14:37:41.519Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f3/f2/283874b79896f21ae674b9f04e07e6102f15c1e8f9a847707d8e8cfff0d1/transmission_rpc-7.0.13.tar.gz", hash = "sha256:be0a69238ee791283d32d0eb8e7d16e0c352e87e7bc577decc0b1c3c23e1bdea", size = 27031, upload-time = "2026-12-11T13:52:45.143Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/80/9c/edc8ee0d9ab7a05f0cb334fc506ce3749ff869a8d41683108313096ce5ab/transmission_rpc-7.0.12-py3-none-any.whl", hash = "sha256:85e26b7ca13e1e102a695fe19f19f4236bd42bb4920b0edb9e35f6bb46bbe86e", size = 29103, upload-time = "2026-08-09T14:37:40.272Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/01/2d994e24b80dd931755bb0993c3b4353a1c1c98cb7ca209a77d43cf39fd2/transmission_rpc-7.0.13-py3-none-any.whl", hash = "sha256:c0b8af018dc586cbeb264d5c026f6c206f748a78cf2f1d4221284020150e446c", size = 29221, upload-time = "2026-12-11T13:52:43.913Z" },
 ]
 
 [[package]]

@@ -211,10 +211,6 @@ textarea::placeholder {
   color: var(--pg-semantic-warning) !important;
 }
 
-.archive-diff {
-  color: var(--pg-semantic-danger-strong);
-}
-
 .mark-high {
   color: #e11d48;
 }
@@ -400,9 +396,7 @@ img {
   border-width: thin;
 }
 
-.w-40 { width: 40%; }
 .w-20 { width: 20%; }
-.w-10 { width: 10%; }
 .w-5 { width: 5%; }
 .w-3 { width: 3%; }
 
@@ -555,6 +549,12 @@ autocomplete-light[loading] input {
 
 .popover-custom-length {
   max-width: 850px;
+}
+
+/* Image previews (.img-preview): wide archive covers are 500px wide, more than a popover */
+.popover-body img {
+  max-width: 100%;
+  height: auto;
 }
 
 /* --- Badges readability & sizing --- */

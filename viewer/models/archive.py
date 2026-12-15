@@ -14,7 +14,7 @@ from PIL import Image as PImage
 from PIL import ImageFile
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.contrib.contenttypes.models import ContentType
+from django.contrib.contenttypes.fields import GenericRelation
 from django.contrib.postgres.indexes import GinIndex
 from django.db import models, transaction
 from django.db.models import Count, F, Q, QuerySet
@@ -32,9 +32,10 @@ from core.base.utilities import (
     get_zip_fileinfo,
     get_zip_filesize,
     replace_illegal_name,
+    ZipImageEntry,
 )
 from viewer.models.change_log import ARCHIVE_TRACKED_FIELDS, TrackedChangesMixin
-from viewer.models.common import EMPTY_TITLE, ItemProperties, fs
+from viewer.models.common import EMPTY_TITLE, ImageField, PHashField, SHA1Field, fs
 from viewer.models.gallery import Gallery
 from viewer.models.tag import SortedTagList, Tag
 from viewer.services import CompareObjectsService, ElasticsearchIndexMixin
@@ -107,6 +108,20 @@ class ArchiveManager(models.Manager["Archive"]):
     def filter_by_missing_thumbnails(self) -> ArchiveQuerySet:
         return self.get_queryset().filter(thumbnail="", file_deleted=False)
 
+    def filter_by_small_wide_thumbnails(self) -> ArchiveQuerySet:
+        """Archives whose cover is wider than tall but was made before wide covers got twice the width."""
+        from core.base.image_ops import THUMBNAIL_WIDTH
+
+        return (
+            self.get_queryset()
+            .exclude(thumbnail="")
+            .filter(
+                file_deleted=False,
+                thumbnail_width__gt=F("thumbnail_height"),
+                thumbnail_width__lte=THUMBNAIL_WIDTH,
+            )
+        )
+
     def filter_by_authenticated_status(self, authenticated: bool, **kwargs: typing.Any) -> ArchiveQuerySet:
         if authenticated:
             return self.get_queryset().filter(**kwargs)
@@ -118,6 +133,16 @@ class ArchiveManager(models.Manager["Archive"]):
             Q(gallery__gid=gid), Q(gallery__provider=provider), Q(filesize=F("gallery__filesize"))
         ).first()
 
+    _NON_NULL_STRING_FIELDS = ("title_jpn", "match_type", "source_type", "details")
+
+    @classmethod
+    def _sanitize_values(cls, values: DataDict) -> dict[str, typing.Any]:
+        cleaned = dict(values)
+        for field in cls._NON_NULL_STRING_FIELDS:
+            if field in cleaned and cleaned[field] is None:
+                cleaned[field] = ""
+        return cleaned
+
     def update_or_create_by_values_and_gid(
         self,
         values: DataDict,
@@ -125,7 +150,7 @@ class ArchiveManager(models.Manager["Archive"]):
         skip_zip_check: bool = False,
         **kwargs: typing.Any,
     ) -> "Archive":
-        archive, _ = self.update_or_create(defaults=values, **kwargs)
+        archive, _ = self.update_or_create(defaults=self._sanitize_values(values), **kwargs)
         if gid_provider:
             gallery, _ = Gallery.objects.get_or_create(gid=gid_provider[0], provider=gid_provider[1])
             archive.gallery = gallery
@@ -141,7 +166,7 @@ class ArchiveManager(models.Manager["Archive"]):
         gid_provider: tuple[str, str] | None,
         skip_zip_check: bool = False,
     ) -> "Archive":
-        archive = Archive(**values)
+        archive = Archive(**ArchiveManager._sanitize_values(values))
         archive.simple_save()
         if gid_provider:
             gallery, _ = Gallery.objects.get_or_create(gid=gid_provider[0], provider=gid_provider[1])
@@ -166,7 +191,7 @@ class ArchiveManager(models.Manager["Archive"]):
         self, values: DataDict, skip_zip_check: bool = False, **kwargs: typing.Any
     ) -> "Archive":
 
-        archive, _ = self.update_or_create(defaults=values, **kwargs)
+        archive, _ = self.update_or_create(defaults=self._sanitize_values(values), **kwargs)
         archive.ingest(skip_zip_check=skip_zip_check)
         return archive
 
@@ -203,23 +228,23 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
 
     gallery = models.ForeignKey("viewer.Gallery", blank=True, null=True, on_delete=models.SET_NULL)
     title = models.CharField(max_length=500, blank=True, null=True)
-    title_jpn = models.CharField(max_length=500, blank=True, null=True, default="")
+    title_jpn = models.CharField(max_length=500, blank=True, default="")
     zipped = models.FileField(verbose_name="File", upload_to=archive_path_handler, max_length=500, storage=fs)
     original_filename = models.CharField("Original Filename", max_length=500, blank=True, null=True)
     crc32 = models.CharField("CRC32", max_length=10, blank=True)
-    match_type = models.CharField("Match type", max_length=40, blank=True, null=True, default="")
+    match_type = models.CharField("Match type", max_length=40, blank=True, default="")
     filesize = models.BigIntegerField("Size", blank=True, null=True)
     filecount = models.IntegerField("File count", blank=True, null=True)
     public_date = models.DateTimeField(blank=True, null=True)
     create_date = models.DateTimeField(auto_now_add=True)
     last_modified = models.DateTimeField(auto_now=True, blank=True, null=True)
     user = models.ForeignKey(User, default=1, on_delete=models.SET_NULL, null=True)
-    source_type = models.CharField("Source type", max_length=50, blank=True, null=True, default="")
+    source_type = models.CharField("Source type", max_length=50, blank=True, default="")
     reason = models.CharField("Reason", max_length=200, blank=True, null=True, default="backup")
     public = models.BooleanField(default=False)
     thumbnail_height = models.PositiveIntegerField(blank=True, null=True)
     thumbnail_width = models.PositiveIntegerField(blank=True, null=True)
-    thumbnail = models.ImageField(
+    thumbnail = ImageField(
         blank=True,
         upload_to=thumb_path_handler,
         default="",
@@ -227,29 +252,32 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         height_field="thumbnail_height",
         width_field="thumbnail_width",
     )
+    thumbnail_phash = PHashField(blank=True, null=True)
     possible_matches: models.ManyToManyField = models.ManyToManyField(
         "viewer.Gallery",
         related_name="possible_matches",
         blank=True,
-        default="",
         through="ArchiveMatches",
         through_fields=("archive", "gallery"),
     )
     extracted = models.BooleanField(default=False)
     binned = models.BooleanField(default=False)
     file_deleted = models.BooleanField(default=False)
+    freeze_titles = models.BooleanField(default=False, blank=True)
+    freeze_tags = models.BooleanField(default=False, blank=True)
 
     tags: 'models.ManyToManyField[Tag, models.Model]' = models.ManyToManyField(
         "viewer.Tag", related_name="archive_tags", blank=True, through="ArchiveTag", through_fields=("archive", "tag")
     )
 
     alternative_sources: models.ManyToManyField = models.ManyToManyField(
-        "viewer.Gallery", related_name="alternative_sources", blank=True, default=""
+        "viewer.Gallery", related_name="alternative_sources", blank=True
     )
 
-    details = models.TextField(blank=True, null=True, default="")
+    details = models.TextField(blank=True, default="")
 
     origin = models.SmallIntegerField(choices=ORIGIN_CHOICES, db_index=True, default=ORIGIN_DEFAULT)
+    item_properties = GenericRelation("viewer.ItemProperties")
 
     # Change log (ArchiveChange): see viewer.models.change_log
     tracked_fields = ARCHIVE_TRACKED_FIELDS
@@ -318,7 +346,7 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         )
 
         indexes = [
-            models.Index(F("create_date").desc(nulls_last=True), "binned", name="archive_binned"),
+            models.Index("binned", F("create_date").desc(nulls_last=True), name="archive_binned"),
             models.Index(
                 "binned",
                 "public",
@@ -336,6 +364,11 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             # Same file lookups: similar archive marks, the folder crawler and the CRC32 matcher.
             models.Index(fields=["crc32"], name="archive_crc32_idx"),
             models.Index(fields=["filesize", "filecount"], name="archive_filesize_filecount_idx"),
+            models.Index(
+                fields=["thumbnail_phash"],
+                condition=Q(thumbnail_phash__isnull=False),
+                name="archive_thumb_phash_idx",
+            ),
             GinIndex(
                 fields=["title"],
                 name="archive_title_trgm_gin",
@@ -618,10 +651,10 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
 
         return ArchiveThumbnailService.get_available_thumbnail_plus_size(self)
 
-    def fill_missing_image_data(self, compute_phash: bool | None = None) -> dict[str, int] | None:
+    def fill_missing_image_data(self) -> dict[str, int] | None:
         from viewer.services.archive_hashing import ArchiveHashingService
 
-        return ArchiveHashingService.fill_missing_image_data(self, compute_phash=compute_phash)
+        return ArchiveHashingService.fill_missing_image_data(self)
 
     def calculate_sha1_and_data_for_images(
         self,
@@ -639,11 +672,6 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             process_archive_statistics=process_archive_statistics,
             skip_zip_check=skip_zip_check,
         )
-
-    def hash_images_with_function(self, hashing_function: typing.Callable[[typing.IO], str]) -> dict[int, str]:
-        from viewer.services.archive_hashing import ArchiveHashingService
-
-        return ArchiveHashingService.hash_images_with_function(self, hashing_function)
 
     def extract_delete(self) -> None:
         from viewer.services.archive_extraction import ArchiveExtractionService
@@ -669,13 +697,21 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             profile=profile,
         )
 
-    def create_images(self, image_count: int) -> None:
-        """Create one Image row per image in the zip, numbered by their position in it."""
-        if image_count:
+    def create_images(self, pages: "int | typing.Sequence[ZipImageEntry]") -> None:
+        """Create one Image row per page of the zip, numbered by their position in it. ``pages`` is the listing of
+        ``get_images_from_zip``, which also stores each page's zip entry, or just a count of pages."""
+        entries: list[ZipImageEntry | None] = [None] * pages if isinstance(pages, int) else list(pages)
+        if entries:
             Image.objects.bulk_create(
                 [
-                    Image(archive=self, archive_position=count, position=count, image=None)
-                    for count in range(1, image_count + 1)
+                    Image(
+                        archive=self,
+                        archive_position=count,
+                        position=count,
+                        image=None,
+                        zip_member=entry[0] if entry is not None and entry[1] is None else None,
+                    )
+                    for count, entry in enumerate(entries, start=1)
                 ]
             )
 
@@ -685,9 +721,9 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         if self.image_set.exists() or not self.zipped or not os.path.isfile(self.zipped.path):
             return False
         with zipfile.ZipFile(self.zipped.path, "r") as my_zip:
-            image_count = len(get_images_from_zip(my_zip))
-        self.create_images(image_count)
-        return image_count > 0
+            pages = get_images_from_zip(my_zip)
+        self.create_images(pages)
+        return len(pages) > 0
 
     def fix_image_positions(self) -> None:
         images = list(self.image_set.all())
@@ -742,19 +778,13 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         else:
             ArchiveMarkService.clear_system_mark(self, "gallery_with_parent")
 
-    def create_or_update_thumbnail_hash(self, algorithm: str) -> str | None:
+    def create_or_update_thumbnail_hash(self, save: bool = True) -> str | None:
         if self.thumbnail and os.path.isfile(self.thumbnail.path):
-            archive_type = ContentType.objects.get_for_model(Archive)
-
-            hash_result = CompareObjectsService.hash_thumbnail(self.thumbnail.path, algorithm)
+            hash_result = CompareObjectsService.hash_thumbnail(self.thumbnail.path)
             if hash_result:
-                ItemProperties.objects.update_or_create(
-                    content_type=archive_type,
-                    object_id=self.pk,
-                    tag="hash-compare",
-                    name=algorithm,
-                    defaults={"value": hash_result},
-                )
+                self.thumbnail_phash = hash_result
+                if save and self.pk is not None:
+                    super(Archive, self).save(update_fields=["thumbnail_phash"])
                 return hash_result
         return None
 
@@ -983,6 +1013,18 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
 
         self.simple_save()
 
+    def size_before_recreation(self) -> int | None:
+        """``filesize`` before the file was first recreated (optimized), to compare with the gallery's size."""
+        from viewer.models import ArchiveRecreation
+
+        recreation = (
+            ArchiveRecreation.objects.filter(archive=self, status__in=ArchiveRecreation.APPLIED_STATUSES)
+            .exclude(before_filesize=None)
+            .order_by("created_at", "pk")
+            .first()
+        )
+        return recreation.before_filesize if recreation is not None else self.filesize
+
     def mark_if_different_size_from_gallery(self):
         from viewer.services.archive_marks import ArchiveMarkService
 
@@ -990,7 +1032,7 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             self.gallery
             and self.gallery.filesize is not None
             and self.gallery.filesize != 0
-            and self.filesize != self.gallery.filesize
+            and self.size_before_recreation() != self.gallery.filesize
         ):
             mark_comment = (
                 "Torrent downloaded has not the same file as the matched gallery"
@@ -1010,8 +1052,7 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             .order_by("-num_common_tags")
 
     def set_tags_from_gallery(self, gallery: Gallery, preserve_custom: bool = True, force: bool = False):
-        archive_option = ArchiveOption.objects.filter(archive=self).first()
-        if force or not archive_option or not archive_option.freeze_tags:
+        if force or not self.freeze_tags:
             if preserve_custom:
                 current_custom_tags = list(self.custom_tags())
                 gallery_tags = list(gallery.tags.all())
@@ -1020,38 +1061,31 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
                 self.tags.set(gallery.tags.all())
 
     def set_titles_from_gallery(self, gallery: Gallery, force: bool = False, dont_save: bool = False):
-        archive_option = ArchiveOption.objects.filter(archive=self).first()
-        if force or not archive_option or not archive_option.freeze_titles:
+        if force or not self.freeze_titles:
             self.title = gallery.title
-            self.title_jpn = gallery.title_jpn
+            self.title_jpn = gallery.title_jpn or ""
             if not dont_save:
                 self.simple_save()
 
     def do_freeze_titles(self):
-        archive_option, created = ArchiveOption.objects.get_or_create(archive=self, defaults={"freeze_titles": True})
-        if not created:
-            archive_option.freeze_titles = True
-            archive_option.save()
+        if not self.freeze_titles:
+            self.freeze_titles = True
+            super(Archive, self).save(update_fields=["freeze_titles"])
 
     def do_freeze_tags(self):
-        archive_option, created = ArchiveOption.objects.get_or_create(archive=self, defaults={"freeze_tags": True})
-        if not created:
-            archive_option.freeze_tags = True
-            archive_option.save()
+        if not self.freeze_tags:
+            self.freeze_tags = True
+            super(Archive, self).save(update_fields=["freeze_tags"])
 
     def undo_freeze_titles(self):
-        archive_option = ArchiveOption.objects.filter(archive=self).first()
-        if not archive_option:
-            return
-        archive_option.freeze_titles = False
-        archive_option.save()
+        if self.freeze_titles:
+            self.freeze_titles = False
+            super(Archive, self).save(update_fields=["freeze_titles"])
 
     def undo_freeze_tags(self):
-        archive_option = ArchiveOption.objects.filter(archive=self).first()
-        if not archive_option:
-            return
-        archive_option.freeze_tags = False
-        archive_option.save()
+        if self.freeze_tags:
+            self.freeze_tags = False
+            super(Archive, self).save(update_fields=["freeze_tags"])
 
     def move_gallery_to_alternative(self) -> None:
         """Move the current gallery to alternative_sources and release the association."""
@@ -1123,15 +1157,25 @@ class ArchiveTag(models.Model):
         (ORIGIN_USER, "User"),
     )
 
-    archive = models.ForeignKey(Archive, on_delete=models.CASCADE)
-    tag = models.ForeignKey("viewer.Tag", on_delete=models.CASCADE)
-    origin = models.SmallIntegerField(choices=ORIGIN_CHOICES, db_index=True, default=ORIGIN_SYSTEM, blank=True)
+    archive = models.ForeignKey(Archive, on_delete=models.CASCADE, db_index=False)
+    tag = models.ForeignKey("viewer.Tag", on_delete=models.CASCADE, db_index=False)
+    origin = models.SmallIntegerField(choices=ORIGIN_CHOICES, default=ORIGIN_SYSTEM, blank=True)
 
     class Meta:
         verbose_name_plural = "Archive Tags"
-        ordering = ["-origin"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["archive", "tag", "origin"],
+                name="archivetag_arch_tag_orig_uniq",
+            ),
+        ]
         indexes = [
             models.Index(fields=["tag", "archive"], name="archivetag_tag_arch_idx"),
+            models.Index(
+                fields=["archive"],
+                condition=Q(origin=2),
+                name="archivetag_user_archive_idx",
+            ),
         ]
 
 
@@ -1153,8 +1197,11 @@ class ArchiveManageEntry(models.Model):
     class Meta:
         verbose_name_plural = "Archive manage entries"
         ordering = ["-mark_priority"]
+        indexes = [
+            models.Index(fields=["archive", "mark_reason"], name="archivemanage_arch_reason_idx"),
+        ]
 
-    archive = models.ForeignKey(Archive, on_delete=models.CASCADE, related_name="manage_entries")
+    archive = models.ForeignKey(Archive, on_delete=models.CASCADE, related_name="manage_entries", db_index=False)
     mark_check = models.BooleanField(default=False)
     mark_priority = models.FloatField(blank=True, null=True, default=1.0)
     mark_reason = models.CharField(blank=True, default="", max_length=200)
@@ -1164,14 +1211,14 @@ class ArchiveManageEntry(models.Model):
     mark_comment = models.TextField(blank=True, default="")
     mark_extra = models.CharField(blank=True, default="", max_length=200)
     mark_date = models.DateTimeField(default=django_tz.now)
-    origin = models.SmallIntegerField(choices=ORIGIN_CHOICES, db_index=True, default=ORIGIN_SYSTEM, blank=True)
-    status = models.SmallIntegerField(choices=StatusChoices, db_index=True, default=StatusChoices.NORMAL)
+    origin = models.SmallIntegerField(choices=ORIGIN_CHOICES, default=ORIGIN_SYSTEM, blank=True)
+    status = models.SmallIntegerField(choices=StatusChoices, default=StatusChoices.NORMAL)
 
     resolve_check = models.BooleanField(default=False)
     resolve_user = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, blank=True, related_name="archive_entry_resolver"
     )
-    resolve_comment = models.TextField(blank=True, null=True, default="")
+    resolve_comment = models.TextField(blank=True, default="")
 
     # mark_comment rendered when the mark is saved (see viewer.services.mark_markup), with the renderer's version.
     mark_comment_html = models.TextField(blank=True, default="")
@@ -1280,13 +1327,6 @@ class ArchiveMarkReference(models.Model):
         return "wanted-gallery:{}".format(self.target_wanted_gallery_id)
 
 
-class ArchiveOption(models.Model):
-
-    archive = models.OneToOneField(Archive, on_delete=models.CASCADE)
-    freeze_titles = models.BooleanField(default=False, blank=True)
-    freeze_tags = models.BooleanField(default=False, blank=True)
-
-
 class ArchiveRecycleEntry(models.Model):
 
     ORIGIN_SYSTEM = 1
@@ -1325,7 +1365,7 @@ class ArchiveFileEntry(models.Model):
     archive = models.ForeignKey(Archive, on_delete=models.CASCADE)
     archive_position = models.PositiveIntegerField(default=1)
     position = models.PositiveIntegerField(default=1)
-    sha1 = models.CharField(max_length=50, blank=True, null=True)
+    sha1 = SHA1Field(blank=True, null=True)
     file_name = models.CharField(max_length=500, blank=True, default="")
     file_type = models.CharField(max_length=40, blank=True, default="")
     file_size = models.PositiveIntegerField(default=0)
@@ -1337,7 +1377,7 @@ class ArchiveFileEntry(models.Model):
 
 
 class ArchiveStatistics(models.Model):
-    archive = models.ForeignKey(Archive, on_delete=models.CASCADE)
+    archive = models.OneToOneField(Archive, on_delete=models.CASCADE, primary_key=True, related_name="statistics")
     filesize_average = models.FloatField(blank=True, null=True)
     height_mode = models.PositiveIntegerField(blank=True, null=True)
     width_mode = models.PositiveIntegerField(blank=True, null=True)
@@ -1383,7 +1423,7 @@ def upload_thumbpath_handler(instance: "Image", filename: str) -> str:
 
 
 class Image(models.Model):
-    image = models.ImageField(
+    image = ImageField(
         upload_to=upload_imgpath_handler,
         blank=True,
         null=True,
@@ -1401,7 +1441,7 @@ class Image(models.Model):
     image_size = models.PositiveIntegerField(null=True)
     thumbnail_height = models.PositiveIntegerField(blank=True, null=True)
     thumbnail_width = models.PositiveIntegerField(blank=True, null=True)
-    thumbnail = models.ImageField(
+    thumbnail = ImageField(
         upload_to=upload_thumbpath_handler,
         blank=True,
         null=True,
@@ -1409,16 +1449,23 @@ class Image(models.Model):
         height_field="thumbnail_height",
         width_field="thumbnail_width",
     )
-    archive = models.ForeignKey(Archive, on_delete=models.CASCADE)
+    archive = models.ForeignKey(Archive, on_delete=models.CASCADE, db_index=False)
     archive_position = models.PositiveIntegerField(default=1)
     position = models.PositiveIntegerField(default=1)
-    sha1 = models.CharField(max_length=50, blank=True, null=True)
+    sha1 = SHA1Field(blank=True, null=True)
+    phash = PHashField(blank=True, null=True)
     extracted = models.BooleanField(default=False)
+    # Full name of the page's entry in the zip. Empty for pages inside nested zips and for rows not backfilled
+    # yet, which are found by archive_position instead (see core.base.utilities.ZipImageLocator).
+    zip_member = models.TextField(blank=True, null=True)
+    item_properties = GenericRelation("viewer.ItemProperties")
 
     class Meta:
         ordering = ["position"]
         indexes = [
-            models.Index(fields=["sha1"], name="image_sha1"),
+            models.Index(fields=["archive", "position"], name="image_archive_pos_idx"),
+            models.Index(fields=["sha1"], condition=Q(sha1__isnull=False), name="image_sha1"),
+            models.Index(fields=["phash"], condition=Q(phash__isnull=False), name="image_phash_idx"),
         ]
 
     def delete_plus_files(self) -> None:
@@ -1472,21 +1519,14 @@ class Image(models.Model):
                 else:
                     return None
 
-    def create_or_update_thumbnail_hash(self, algorithm: str) -> str | None:
-        image_type = ContentType.objects.get_for_model(Image)
-
+    def create_or_update_thumbnail_hash(self, save: bool = True) -> str | None:
         image_data = self.fetch_image_data()
-
         if image_data:
-            hash_result = CompareObjectsService.hash_thumbnail(io.BytesIO(image_data), algorithm)
+            hash_result = CompareObjectsService.hash_thumbnail(io.BytesIO(image_data))
             if hash_result:
-                ItemProperties.objects.update_or_create(
-                    content_type=image_type,
-                    object_id=self.pk,
-                    tag="hash-compare",
-                    name=algorithm,
-                    defaults={"value": hash_result},
-                )
+                self.phash = hash_result
+                if save and self.pk is not None:
+                    super(Image, self).save(update_fields=["phash"])
                 return hash_result
         return None
 
@@ -1513,12 +1553,6 @@ class Image(models.Model):
 
 
     def save(self, *args: typing.Any, **kwargs: typing.Any) -> None:
-        if not self.image_height and self.image and os.path.isfile(self.image.path):
-            im = PImage.open(self.image.path)
-            size = im.size
-            self.image_width = size[0]
-            self.image_height = size[1]
-            im.close()
         super(Image, self).save(*args, **kwargs)
 
     def simple_save(self, *args: typing.Any, **kwargs: typing.Any) -> None:

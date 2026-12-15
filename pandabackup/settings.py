@@ -127,6 +127,8 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
+    # Before django.contrib.staticfiles, so its collectstatic (static overrides) replaces Django's.
+    "core.static_overrides",
     "django.contrib.staticfiles",
     "django.contrib.postgres",
     "django_vite",
@@ -236,7 +238,19 @@ DJANGO_VITE = {
 }
 
 
-STATICFILES_DIRS = (os.path.join(BASE_DIR, "viewer/assets"),)
+STATICFILES_DIRS: tuple[str, ...] = (os.path.join(BASE_DIR, "viewer/assets"),)
+
+# Files in this folder replace the bundled static files at the same path (a custom favicon, for instance).
+# It goes first, so its files win over viewer/assets and the apps' static folders. The collectstatic in
+# core.static_overrides copies them even when they're older than the collected copy, and restores the
+# bundled file when an override is removed.
+STATIC_OVERRIDES_DIR: str = os.path.abspath(
+    crawler_settings.STATIC_OVERRIDES_DIR or os.path.join(crawler_settings.default_dir, "static_overrides")
+)
+if os.path.isdir(STATIC_OVERRIDES_DIR):
+    STATICFILES_DIRS = (STATIC_OVERRIDES_DIR, *STATICFILES_DIRS)
+else:
+    STATIC_OVERRIDES_DIR = ""
 
 if module_exists("compressor"):
     STATICFILES_FINDERS += ["compressor.finders.CompressorFinder"]

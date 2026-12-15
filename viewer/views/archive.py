@@ -17,7 +17,8 @@ from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.http import Http404, HttpRequest, JsonResponse
 from django.http import HttpResponseRedirect, HttpResponse, FileResponse, StreamingHttpResponse, HttpResponseBase
-from django.utils.http import content_disposition_header
+from django.http import HttpResponseNotModified
+from django.utils.http import content_disposition_header, parse_etags, quote_etag
 from django.templatetags.static import static
 from django.views.decorators.http import require_POST
 from django.shortcuts import redirect, render
@@ -33,9 +34,7 @@ from viewer.models import (
     ItemProperties,
     UserArchivePrefs,
     ArchiveManageEntry,
-    GalleryProviderData,
     ArchiveTag,
-    ArchiveOption,
     ArchiveStatistics,
     UserLongLivedToken,
 )
@@ -47,7 +46,7 @@ from viewer.views.head import render_error
 from viewer.services.archive_extraction import ArchiveExtractionService
 from viewer.services import cold_storage
 from viewer.services.archive_marks import ArchiveMarkService
-from viewer.services.compare import CompareObjectsService
+from viewer.services.archive_reader import is_readable, read_from_zip_enabled
 from viewer.services.content_index import ContentIndexService
 
 logger = logging.getLogger(__name__)
@@ -144,11 +143,10 @@ def archive_details(request: HttpRequest, pk: int, mode: str = "view") -> HttpRe
             # The invalid form modified the instance in memory; show the stored values on the rest of the page.
             archive = Archive.objects.select_related("gallery").get(pk=pk)
         else:
-            archive_option = ArchiveOption.objects.filter(archive=archive).first()
             edit_form = ArchiveEditForm(
                 initial={
-                    "freeze_titles": archive_option.freeze_titles if archive_option else False,
-                    "freeze_tags": archive_option.freeze_tags if archive_option else False,
+                    "freeze_titles": archive.freeze_titles,
+                    "freeze_tags": archive.freeze_tags,
                 },
                 instance=archive,
                 staff=is_staff,
@@ -221,6 +219,8 @@ def archive_details(request: HttpRequest, pk: int, mode: str = "view") -> HttpRe
 
         d.update(
             {
+                "archive_readable": is_readable(archive, True),
+                "read_from_zip": read_from_zip_enabled(True),
                 "user_archive_preferences": current_user_archive_preferences,
                 "active_tasks": active_tasks,
                 "is_extracting": "extract" in active_tasks,
@@ -304,8 +304,9 @@ def archive_details(request: HttpRequest, pk: int, mode: str = "view") -> HttpRe
     )
 
     if archive.gallery:
-        gallery_provider_data = GalleryProviderData.objects.filter(gallery=archive.gallery)
-        d.update({"gallery_provider_data": gallery_provider_data})
+        extra_data = archive.gallery.extra_provider_data or {}
+        if extra_data:
+            d.update({"gallery_provider_data": [{"name": k, "value": v} for k, v in extra_data.items()]})
 
     archive_ct = ContentType.objects.get_for_model(Archive)
     d.update(
@@ -644,7 +645,7 @@ def image_data_list(request: HttpRequest, pk: int) -> HttpResponse:
     image_stats = images.aggregate(
         total_size=Sum("image_size"),
         extracted_count=Count("id", filter=Q(extracted=True)),
-        sha1_count=Count("id", filter=Q(sha1__isnull=False) & ~Q(sha1="")),
+        sha1_count=Count("id", filter=Q(sha1__isnull=False)),
     )
     format_counts = list(
         images.exclude(image_format__isnull=True)
@@ -669,32 +670,24 @@ def image_data_list(request: HttpRequest, pk: int) -> HttpResponse:
     has_contextual_props = False
     contextual_image_count = 0
     if results and results.object_list:
-        image_ct = ContentType.objects.get_for_model(Image)
-        image_pks = [img.pk for img in results.object_list if img.pk]
-        # Contextual info is only shown to authenticated users, and so are the hashes other than the public ones.
-        props_filter = Q(tag="hash-compare")
-        if request.user.is_authenticated:
-            props_filter |= Q(tag="manga-extractor")
-        else:
-            props_filter &= Q(name__in=CompareObjectsService.public_algorithms)
         props_by_img: dict[int, list[ItemProperties]] = {}
-        hashes_by_img: dict[int, list[tuple[str, str]]] = {}
-        for prop in ItemProperties.objects.filter(props_filter, content_type=image_ct, object_id__in=image_pks).order_by(
-            "name"
-        ):
-            if prop.tag == "hash-compare":
-                if prop.name != "sha1" and prop.value:
-                    hashes_by_img.setdefault(prop.object_id, []).append((prop.name, prop.value))
-                continue
-            if prop.name == "bubble_transcripts":
-                parsed = prop.parsed_json
-                if isinstance(parsed, list):
-                    setattr(prop, "bubble_list", parsed)
-            props_by_img.setdefault(prop.object_id, []).append(prop)
+        if request.user.is_authenticated:
+            image_ct = ContentType.objects.get_for_model(Image)
+            image_pks = [img.pk for img in results.object_list if img.pk]
+            for prop in ItemProperties.objects.filter(
+                tag="manga-extractor", content_type=image_ct, object_id__in=image_pks
+            ).order_by("name"):
+                if prop.name == "bubble_transcripts":
+                    parsed = prop.parsed_json
+                    if isinstance(parsed, list):
+                        setattr(prop, "bubble_list", parsed)
+                props_by_img.setdefault(prop.object_id, []).append(prop)
         for img in results.object_list:
-            # SHA1 always comes first, from the image itself.
-            img_hashes = [("sha1", img.sha1)] if img.sha1 else []
-            img_hashes.extend(hashes_by_img.get(img.pk, []))
+            img_hashes: list[tuple[str, str]] = []
+            if img.sha1:
+                img_hashes.append(("sha1", img.sha1))
+            if img.phash:
+                img_hashes.append(("phash", img.phash))
             setattr(img, "hash_list", img_hashes)
             img_props = props_by_img.get(img.pk, [])
             setattr(img, "contextual_properties", img_props)
@@ -789,6 +782,19 @@ def image_live_thumb(request: HttpRequest, archive_pk: int, position: int) -> Ht
     return response
 
 
+# Pages need a login, so only the browser keeps them. After a day it asks again with the ETag.
+ZIP_PAGE_CACHE_CONTROL = "private, max-age=86400"
+
+
+def _zip_page_etag(image: Image) -> str | None:
+    """ETag of a page served from the zip: its SHA1, otherwise the zip's CRC32 and the page's entry."""
+    if image.sha1:
+        return f'"{image.sha1}"'
+    if image.archive.crc32:
+        return quote_etag(f"{image.archive.crc32}-{image.zip_member or image.archive_position}")
+    return None
+
+
 def _serve_image(request: HttpRequest, pk: int, as_attachment: bool = True) -> HttpResponseBase:
     """Serve an individual image in its original resolution (only for authenticated users)."""
     is_auth, auth_user = double_check_auth(request, UserLongLivedToken.SCOPE_READ)
@@ -827,7 +833,16 @@ def _serve_image(request: HttpRequest, pk: int, as_attachment: bool = True) -> H
             file_response["Content-Type"] = content_type
             return file_response
 
-    # Otherwise, dynamically access it from the original .zip file and stream it back
+    # Otherwise, dynamically access it from the original .zip file and stream it back. The page only changes with
+    # the file, so the browser can keep it and ask again with its ETag (the page's SHA1, or the file's CRC32).
+    etag = _zip_page_etag(image)
+    if etag is not None and request.method in ("GET", "HEAD"):
+        if_none_match = parse_etags(request.headers.get("If-None-Match", ""))
+        if etag in if_none_match or "*" in if_none_match:
+            not_modified = HttpResponseNotModified()
+            not_modified["ETag"] = etag
+            not_modified["Cache-Control"] = ZIP_PAGE_CACHE_CONTROL
+            return not_modified
     stream_info = ArchiveExtractionService.get_image_zip_stream(image)
     if not stream_info:
         if image.extracted and image.image and os.path.isfile(image.image.path):
@@ -850,6 +865,9 @@ def _serve_image(request: HttpRequest, pk: int, as_attachment: bool = True) -> H
         streaming_response["Content-Disposition"] = stream_disposition
     if file_size is not None:
         streaming_response["Content-Length"] = str(file_size)
+    if etag is not None:
+        streaming_response["ETag"] = etag
+        streaming_response["Cache-Control"] = ZIP_PAGE_CACHE_CONTROL
     return streaming_response
 
 

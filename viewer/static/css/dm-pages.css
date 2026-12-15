@@ -3,6 +3,7 @@
  * (originated on database maintenance / workers / file check and expanded across
  * admin, collaborator, stats, detail, submit, archive groups, and release series views).
  *
+ * Loaded on every page by base.html, after main.css: keep every rule scoped to .dm-* / .table-dm.
  * Theme tokens (--pg-*) live in theme-tokens.css (loaded by base.html).
  */
 

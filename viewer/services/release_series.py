@@ -1535,8 +1535,8 @@ def _not_counted(
         objects[pk].append(("Gallery here", title or "", gallery_tags.get(pk, set())))
     archives = list(Archive.objects.filter(gallery_id__in=list(known)).values_list("pk", "title", "gallery_id"))
     archive_tags = _tags_of(ArchiveTag, "archive_id", [pk for pk, _, _ in archives])
-    for pk, title, gallery_pk in sorted(archives):
-        objects[gallery_pk].append((f"Archive {pk}", title or "", archive_tags.get(pk, set())))
+    for pk, archive_title, gallery_pk in sorted(archives):
+        objects[gallery_pk].append((f"Archive {pk}", archive_title or "", archive_tags.get(pk, set())))
     for gallery_pk, hits in known.items():
         lines = []
         for label, title, tags in objects.get(gallery_pk, []):

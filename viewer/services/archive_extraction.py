@@ -10,7 +10,7 @@ from os.path import join as pjoin
 from PIL import Image as PImage
 from django.conf import settings
 
-from core.base.utilities import get_images_from_zip
+from core.base.utilities import ZipImageLocator
 from viewer.services.media_cleanup import remove_archive_extracted_dirs
 
 if typing.TYPE_CHECKING:
@@ -124,7 +124,7 @@ class ArchiveExtractionService:
         activity_cb = getattr(archive, "_activity_callback", None)
         on_activity = activity_cb if callable(activity_cb) else None
 
-        images_by_position = {img.archive_position: img for img in archive.image_set.filter(extracted=False)}
+        images_to_extract = archive.image_set.filter(extracted=False).order_by("archive_position")
 
         max_widths = (
             (
@@ -141,12 +141,9 @@ class ArchiveExtractionService:
 
         try:
             with zipfile.ZipFile(zip_path, "r") as my_zip:
-                for count, (member_name, nested_zip_name, full_name) in enumerate(
-                    get_images_from_zip(my_zip), start=1
+                for image, (member_name, nested_zip_name, full_name) in ZipImageLocator(my_zip).entries_for(
+                    images_to_extract
                 ):
-                    image = images_by_position.get(count)
-                    if image is None:
-                        continue
                     file_name = os.path.split(full_name.replace("\\", os.sep))[1]
                     img_name = upload_imgpath(archive, file_name)
                     thumb_name = upload_thumbpath_handler(image, file_name)
@@ -260,15 +257,7 @@ class ArchiveExtractionService:
                 archive = image.archive
                 if archive and archive.zipped.name and os.path.isfile(archive.zipped.path):
                     with zipfile.ZipFile(archive.zipped.path, "r") as my_zip:
-                        filtered_files = get_images_from_zip(my_zip)
-                        target = None
-                        if image.archive_position and 1 <= image.archive_position <= len(filtered_files):
-                            target = filtered_files[image.archive_position - 1]
-                        elif image.image_name:
-                            for f in filtered_files:
-                                if os.path.split(f[2].replace("\\", os.sep))[1] == image.image_name:
-                                    target = f
-                                    break
+                        target = ZipImageLocator(my_zip).entry_for(image)
                         if target:
                             if target[1] is None:
                                 expected_size = my_zip.getinfo(target[0]).file_size
@@ -288,82 +277,37 @@ class ArchiveExtractionService:
         cls, image: "Image", chunk_size: int = 64 * 1024
     ) -> tuple[typing.Callable[[], typing.Generator[bytes, None, None]], str, str | None, int | None] | None:
         """
-        Locate image in archive zip and return (stream_generator_factory, filename, content_type, file_size).
-        Returns None if zip or image cannot be found.
+        Locate the image in the archive's zip and return (stream_generator_factory, filename, content_type,
+        file_size), or None when the zip or the page can't be found. Pages inside nested zips aren't streamed.
+        The zip is opened once: call the factory, its generator closes the zip when it ends or is closed.
         """
         archive = image.archive
-        if not archive.zipped.name or not os.path.isfile(archive.zipped.path):
+        if not archive.zipped.name or archive.is_cold_stored or not os.path.isfile(archive.zipped.path):
             return None
 
-        zip_path = archive.zipped.path
         try:
             # No testzip() here: it reads the whole archive for every image. Archives are tested when they are
             # added, and a corrupt member makes the stream stop below instead.
-            with zipfile.ZipFile(zip_path, "r") as my_zip:
-                filtered_files = get_images_from_zip(my_zip)
-                if not filtered_files:
-                    return None
-
-                target_tuple = None
-                if image.archive_position and 1 <= image.archive_position <= len(filtered_files):
-                    candidate = filtered_files[image.archive_position - 1]
-                    cand_name = os.path.split(candidate[2].replace("\\", os.sep))[1]
-                    if (
-                        not image.image_name
-                        or cand_name == image.image_name
-                        or os.path.basename(candidate[0]) == image.image_name
-                    ):
-                        target_tuple = candidate
-
-                if not target_tuple and image.image_name:
-                    for cand in filtered_files:
-                        cand_name = os.path.split(cand[2].replace("\\", os.sep))[1]
-                        if cand_name == image.image_name or os.path.basename(cand[0]) == image.image_name:
-                            target_tuple = cand
-                            break
-
-                if not target_tuple and 1 <= image.position <= len(filtered_files):
-                    target_tuple = filtered_files[image.position - 1]
-
-                if not target_tuple:
-                    return None
-
-                file_size = None
-                try:
-                    if target_tuple[1] is None:
-                        file_size = my_zip.getinfo(target_tuple[0]).file_size
-                    else:
-                        with my_zip.open(target_tuple[1]) as nested_f:
-                            with zipfile.ZipFile(nested_f) as nested_zip:
-                                file_size = nested_zip.getinfo(target_tuple[0]).file_size
-                except Exception:
-                    file_size = image.image_size
-
-                filename = image.image_name or os.path.basename(target_tuple[0])
-                content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-
-        except Exception as e:
+            my_zip = zipfile.ZipFile(archive.zipped.path, "r")
+        except (zipfile.BadZipFile, NotImplementedError, OSError) as e:
             logger.error("Error reading zip file for archive %s: %s", archive.pk, e)
             return None
+        entry = ZipImageLocator(my_zip).entry_for(image)
+        if entry is None or entry[1] is not None:
+            my_zip.close()
+            return None
+        info = my_zip.getinfo(entry[0])
+        filename = image.image_name or os.path.basename(entry[0])
+        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
 
         def stream_generator() -> typing.Generator[bytes, None, None]:
             try:
-                with zipfile.ZipFile(zip_path, "r") as zf:
-                    if target_tuple[1] is None:
-                        with zf.open(target_tuple[0]) as current_img:
-                            while chunk := current_img.read(chunk_size):
-                                yield chunk
-                    else:
-                        with zf.open(target_tuple[1]) as current_zip:
-                            with zipfile.ZipFile(current_zip) as my_nested_zip:
-                                with my_nested_zip.open(target_tuple[0]) as current_img:
-                                    while chunk := current_img.read(chunk_size):
-                                        yield chunk
+                with my_zip, my_zip.open(info) as current_img:
+                    while chunk := current_img.read(chunk_size):
+                        yield chunk
             except (zipfile.BadZipFile, zlib.error, OSError, EOFError) as e:
                 # The response has already started, so the download ends short instead of failing with an error.
-                logger.error(
-                    "Error streaming image %s from the zip file of archive %s: %s", target_tuple[0], archive.pk, e
-                )
+                logger.error("Error streaming image %s from the zip file of archive %s: %s", entry[0], archive.pk, e)
 
-        return stream_generator, filename, content_type, file_size
+        return stream_generator, filename, content_type, info.file_size
 

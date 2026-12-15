@@ -29,6 +29,7 @@ from viewer.models import (
     WantedGallery,
 )
 from viewer.models.archive import ArchiveQuerySet
+from viewer.services.archive_reader import annotate_streamable, is_readable, read_from_zip_enabled
 from viewer.services.bookmarks import filter_favorite_archives
 from viewer.utils.functions import archive_search_result_to_json
 from viewer.utils.general import valid_sha1_string
@@ -219,6 +220,10 @@ def search(request: HttpRequest, mode: str = "none", tag: str | None = None) -> 
     else:
         archives_per_page = 24
 
+    read_from_zip = not json_request and read_from_zip_enabled(request.user.is_authenticated)
+    if read_from_zip:
+        results = annotate_streamable(results)
+
     paginator = Paginator(results, archives_per_page)
     try:
         results_page = paginator.page(page)
@@ -240,6 +245,17 @@ def search(request: HttpRequest, mode: str = "none", tag: str | None = None) -> 
             ensure_ascii=False,
         )
         return HttpResponse(response, content_type="application/json; charset=utf-8")
+
+    # Whether each archive can be opened in the image viewer: extracted, or read from its zip.
+    page_archives = list(results_page.object_list)
+    for archive in page_archives:
+        setattr(archive, "readable", is_readable(archive, request.user.is_authenticated))
+    results_page.object_list = page_archives
+    # The image viewer's queue repeats the search. Without reading from the zip, it's limited to extracted archives.
+    viewer_params = request.GET.copy()
+    if not read_from_zip:
+        viewer_params["extracted"] = "1"
+    viewer_query = viewer_params.urlencode()
 
     display_prms["page_range"] = list(
         range(
@@ -264,6 +280,7 @@ def search(request: HttpRequest, mode: str = "none", tag: str | None = None) -> 
         "form_simple": form_simple,
         "active_preset": active_preset,
         "search_presets": search_presets,
+        "viewer_query": viewer_query,
     }
     html_response = render(request, "viewer/archive_search.html", d)
     if not request.user.is_authenticated and explicit_view_change:

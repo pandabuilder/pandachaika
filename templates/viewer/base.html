@@ -38,6 +38,7 @@
   <link href="{% static 'css/vendor/fontawesome-all.min.css' %}" rel="stylesheet">
   <link rel="stylesheet" type="text/css" href="{% static 'css/theme-tokens.css' %}">
   <link rel="stylesheet" type="text/css" href="{% static 'css/main.css' %}">
+  <link rel="stylesheet" type="text/css" href="{% static 'css/dm-pages.css' %}">
   {% endcompress %}
   {% if user.is_authenticated %}
   <link rel="stylesheet" type="text/css" href="{% static 'css/pg-notify.css' %}">
@@ -181,6 +182,7 @@
                 <li><a class="dropdown-item" href="{% url 'viewer:archive-filesize-different' %}">Archives not matching gallery filesize</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:archive-file-check' %}">Archive file check (missing / corrupted)</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:archive-analysis' %}">Archive quality / bloat analysis</a></li>
+                <li><a class="dropdown-item" href="{% url 'viewer:archive-recreations' %}">Archive recreations (optimized archives)</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:match-archives' %}">Archives without gallery matches</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:release-series' %}">Release completeness (magazines)</a></li>
                 <li><hr class="dropdown-divider"></li>

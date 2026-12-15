@@ -332,11 +332,9 @@ class TaskQueueDiffSerializationAndIndexTests(SimpleTestCase):
         self.assertIn("gallery_stat_pub_posted_idx", gallery_idx_names)
         self.assertIn("gallery_stat_pub_create_idx", gallery_idx_names)
 
-        # The (content_type, object_id) prefix index stays dropped: the unique (content_type, object_id, name) covers it.
-        self.assertNotIn(
-            ["content_type", "object_id"], [list(idx.fields) for idx in ItemProperties._meta.indexes]
-        )
-        self.assertEqual([idx.name for idx in ItemProperties._meta.indexes], ["itemprop_hash_value_idx"])
+        # The (content_type, object_id) prefix index stays dropped: the unique (content_type, object_id, name) covers it,
+        # and hash-compare rows moved to first-class phash/thumbnail_phash columns.
+        self.assertEqual(list(ItemProperties._meta.indexes), [])
 
 
 class MatchAgainstWantedOptimizationTests(SimpleTestCase):

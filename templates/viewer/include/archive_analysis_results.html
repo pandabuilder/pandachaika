@@ -72,8 +72,19 @@
           <option value="">Action for selected…</option>
           <option value="write_marks">Write / update system marks</option>
           <option value="reanalyze">Re-analyze archives</option>
+          {% if recreation_enabled %}
+            <option value="recreate_review">Recreate / optimize: new private archive for review</option>
+            <option value="recreate_replace">Recreate / optimize: replace the originals</option>
+            <option value="recreate_in_place">Recreate / optimize: replace the files, keep the archives</option>
+          {% endif %}
           <option value="dismiss">Dismiss results</option>
         </select>
+        {% if recreation_enabled %}
+          <select name="recreate_action" class="form-select form-select-sm w-auto" title="Recreation action (for the recreate actions)">
+            <option value="">Recommended action</option>
+            {% for value in recreation_actions %}<option value="{{ value }}">{{ value }}</option>{% endfor %}
+          </select>
+        {% endif %}
         <div class="form-check form-check-inline mb-0 small">
           <input class="form-check-input" type="checkbox" name="apply_to_all_filtered" value="1" id="apply-all-filtered">
           <label class="form-check-label text-light" for="apply-all-filtered">
@@ -155,6 +166,21 @@
                   {% if item.mark_extra %}
                     <div class="font-monospace text-muted mt-1">{{ item.mark_extra }}</div>
                   {% endif %}
+                  {% with recreation=item.recreation_list.0 %}
+                    {% if recreation %}
+                      <div class="mt-1">
+                        {% include "viewer/include/archive_recreation_badge.html" %}
+                        {% if recreation.archive and recreation.archive_id != archive.pk %}
+                          → <a href="{{ recreation.archive.get_absolute_url }}" class="text-info">#{{ recreation.archive_id }}</a>
+                        {% endif %}
+                        {% if recreation.after_size %}
+                          <span class="font-monospace text-muted">{{ recreation.before_size|filesizeformat }} → {{ recreation.after_size|filesizeformat }}</span>
+                        {% elif recreation.message %}
+                          <span class="text-muted">{{ recreation.message|truncatechars:160 }}</span>
+                        {% endif %}
+                      </div>
+                    {% endif %}
+                  {% endwith %}
                 </td>
               </tr>
               {% endwith %}

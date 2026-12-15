@@ -189,12 +189,12 @@ class DownloadsAndTasksSectionTests(TestCase):
 
     def test_counts_finished_downloads_and_stuck_queue(self):
         now = timezone.now()
-        self._event(completed=True, status=DownloadEvent.Status.COMPLETED, completed_date=now, total_size=10)
+        self._event(status=DownloadEvent.Status.COMPLETED, completed_date=now, total_size=10)
         self._event(
-            completed=True, failed=True, status=DownloadEvent.Status.FAILED, completed_date=now,
+            status=DownloadEvent.Status.FAILED, completed_date=now,
             provider="panda", error_message="Timeout\nstack",
         )
-        self._event(completed=True, failed=True, status=DownloadEvent.Status.CANCELLED, completed_date=now)
+        self._event(status=DownloadEvent.Status.CANCELLED, completed_date=now)
         stuck = self._event(status=DownloadEvent.Status.QUEUED)
         DownloadEvent.objects.filter(pk=stuck.pk).update(create_date=now - datetime.timedelta(hours=7))
 

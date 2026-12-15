@@ -32,20 +32,9 @@ window.DM = (function () {
       .replace(/'/g, '&#39;');
   }
 
+  // Hover image previews: the global initImagePopovers from js/main.js (loaded on every page by base.html).
   function initPopovers(scope) {
-    if (typeof bootstrap === 'undefined' || !bootstrap.Popover) return;
-    (scope || document).querySelectorAll('.img-preview').forEach(function (el) {
-      if (bootstrap.Popover.getInstance(el)) return;
-      new bootstrap.Popover(el, {
-        trigger: 'hover',
-        html: true,
-        placement: 'auto',
-        content: function () {
-          const url = el.dataset.imageUrl;
-          return url ? '<img alt="" style="max-width: 250px; max-height: 350px;" src="' + escapeHtml(url) + '">' : '';
-        },
-      });
-    });
+    if (typeof window.initImagePopovers === 'function') window.initImagePopovers(scope);
   }
 
   // --- Selection ---------------------------------------------------------------------------------
