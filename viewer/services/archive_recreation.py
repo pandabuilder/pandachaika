@@ -363,8 +363,16 @@ def recreate_archive(
     mode = resolve_mode(mode, cfg)
     review = mode == ArchiveRecreation.Mode.REVIEW
 
-    def finish(status: str, message: str, **kwargs: typing.Any) -> Outcome:
+    def finish(
+        status: str,
+        message: str,
+        *,
+        check: RecreationCheck | None = None,
+        before_size: int | None = None,
+        before_crc32: str = "",
+    ) -> Outcome:
         recreation = _record(
+            archive=None,
             original=archive,
             mode=mode,
             status=status,
@@ -374,9 +382,11 @@ def recreate_archive(
             analysis_tool_key=analysis_tool_key,
             tool_key=used_tool_key,
             analysis_result=analysis_result,
+            check=check,
+            before_size=before_size,
+            before_crc32=before_crc32,
             user=user,
             task=task,
-            **{"archive": None, **kwargs},
         )
         outcome = Outcome(status, message, recreation)
         _log_event(user, archive, outcome)

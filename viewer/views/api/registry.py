@@ -58,6 +58,7 @@ from viewer.views.api.handlers.get import (
     handle_get_archive_group_entry,
     handle_get_archive_group_entry_archive,
     handle_get_archive_groups,
+    handle_get_downloads,
     handle_get_wanted_gallery,
     handle_get_wanted_galleries,
     handle_get_wanted_galleries_search,
@@ -558,6 +559,24 @@ GET_COMMANDS: list[Command] = [
                 },
             },
         },
+    ),
+    Command(
+        "GET",
+        "downloads",
+        handle_get_downloads,
+        "Paginated server download events",
+        TAG_ARCHIVES,
+        params=(
+            Param(
+                "status",
+                "Filter by status: in_progress (default, active queued+in_progress), queued, downloading, completed, failed, cancelled, or all.",
+            ),
+            Param("page", type="integer"),
+            Param("limit", "1-100, default 48.", "integer"),
+        ),
+        auth_required=True,
+        perm="viewer.download_history",
+        description="Lists server DownloadEvent items (active downloads by default), mirroring `/downloads/` with Bearer token support.",
     ),
     # Before the archive command: its archive filter uses the archive parameter.
     Command(

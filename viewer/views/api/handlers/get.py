@@ -14,6 +14,7 @@ from django.urls import reverse
 from core.base.utilities import str_to_int, timestamp_or_zero
 from viewer.models import (
     Archive,
+    DownloadEvent,
     Gallery,
     ArchiveGroup,
     ArchiveGroupEntry,
@@ -44,6 +45,7 @@ from viewer.views.api.common import (
     _get_str,
     MAX_ANON_UNPAGINATED_ARCHIVES,
     MAX_ANON_UNPAGINATED_GALLERIES,
+    download_event_to_json,
     gallery_by_gid_to_json,
     get_galleries_from_request,
     get_latest_download_events_for_archives,
@@ -999,6 +1001,91 @@ def handle_get_archive_groups(request: HttpRequest, data: QueryDict, user_is_aut
                 "url": request.build_absolute_uri(reverse("viewer:archive-group", args=[group.title_slug])),
             }
         )
+
+    payload = {
+        "objects": objects,
+        "has_previous": page.has_previous(),
+        "has_next": page.has_next(),
+        "num_pages": paginator.num_pages,
+        "count": paginator.count,
+        "number": page.number,
+    }
+    return HttpResponse(json.dumps(payload, sort_keys=True, ensure_ascii=False), content_type="application/json; charset=utf-8")
+
+
+def handle_get_downloads(request: HttpRequest, data: QueryDict, user_is_authenticated: bool) -> HttpResponse:
+    """Paginated DownloadEvent listing (Bearer & session parity with `/downloads/`)."""
+    context = get_api_context(request)
+    if not user_is_authenticated or context.user is None:
+        raise ApiError.not_authenticated()
+    if not context.user.has_perm("viewer.download_history"):
+        raise ApiError.forbidden("You don't have permission to view download status.")
+
+    qs = DownloadEvent.objects.select_related("archive", "gallery").order_by("-create_date", "-pk")
+
+    status = (data.get("status") or "in_progress").strip().lower()
+    if status == "in_progress":
+        qs = qs.filter(status__in=DownloadEvent.ACTIVE_STATUSES)
+    elif status == "queued":
+        qs = qs.filter(status=DownloadEvent.Status.QUEUED)
+    elif status == "downloading":
+        qs = qs.filter(status=DownloadEvent.Status.IN_PROGRESS)
+    elif status in ("completed", "finished"):
+        qs = qs.filter(status=DownloadEvent.Status.COMPLETED)
+    elif status == "failed":
+        qs = qs.filter(status=DownloadEvent.Status.FAILED)
+    elif status == "cancelled":
+        qs = qs.filter(status=DownloadEvent.Status.CANCELLED)
+    elif status != "all":
+        raise ApiError.bad_request(
+            "status must be one of: in_progress, queued, downloading, completed, finished, failed, cancelled, all."
+        )
+
+    try:
+        per_page = min(100, max(1, int(data.get("limit", "48"))))
+    except ValueError:
+        per_page = 48
+    try:
+        page_number = int(data.get("page", "1"))
+    except ValueError:
+        page_number = 1
+
+    paginator = Paginator(qs, per_page)
+    try:
+        page = paginator.page(page_number)
+    except EmptyPage:
+        page = paginator.page(paginator.num_pages)
+
+    objects: list[dict[str, Any]] = []
+    for event in page:
+        item = download_event_to_json(event)
+        item["name"] = event.name or ""
+        item["provider"] = event.provider or (event.gallery.provider if event.gallery else "")
+        item["archive"] = (
+            {
+                "id": event.archive.pk,
+                "title": event.archive.title,
+                "url": request.build_absolute_uri(reverse("viewer:archive", args=(event.archive.pk,))),
+                "thumbnail": (
+                    request.build_absolute_uri(event.archive.thumbnail.url)
+                    if getattr(event.archive, "thumbnail", None) and event.archive.thumbnail.name
+                    else None
+                ),
+            }
+            if event.archive
+            else None
+        )
+        item["gallery"] = (
+            {
+                "id": event.gallery.pk,
+                "gid": event.gallery.gid,
+                "title": event.gallery.title,
+                "url": request.build_absolute_uri(reverse("viewer:gallery", args=(event.gallery.pk,))),
+            }
+            if event.gallery
+            else None
+        )
+        objects.append(item)
 
     payload = {
         "objects": objects,

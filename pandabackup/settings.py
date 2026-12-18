@@ -493,18 +493,23 @@ TEMPLATES = [
 ]
 
 # Mail settings
+MAILERS: dict[str, dict[str, Any]]
 if crawler_settings.mail_logging.enable:
-    EMAIL_HOST = crawler_settings.mail_logging.mailhost
-    EMAIL_PORT = 587
-    EMAIL_HOST_USER = crawler_settings.mail_logging.username
-    EMAIL_HOST_PASSWORD = crawler_settings.mail_logging.password
+    MAILERS = {
+        "default": {
+            "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+            "OPTIONS": {
+                "host": crawler_settings.mail_logging.mailhost,
+                "port": 587,
+                "username": crawler_settings.mail_logging.username,
+                "password": crawler_settings.mail_logging.password,
+                "use_tls": True,
+            },
+        },
+    }
     EMAIL_SUBJECT_PREFIX = crawler_settings.mail_logging.subject + " "
     SERVER_EMAIL = crawler_settings.mail_logging.from_
-    ADMINS = [
-        ("Admin", crawler_settings.mail_logging.to),
-    ]
-    EMAIL_USE_TLS = True
-    # EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+    ADMINS = [crawler_settings.mail_logging.to] if crawler_settings.mail_logging.to else []
 
     LOGGING["handlers"]["mail_admins"] = {
         "level": "ERROR",
@@ -522,6 +527,12 @@ if crawler_settings.mail_logging.enable:
     LOGGING["loggers"]["workers"]["handlers"].append("mail_admins_urgent")
     LOGGING["loggers"]["core"]["handlers"].append("mail_admins_urgent")
     LOGGING["loggers"]["django"]["handlers"].append("mail_admins")
+else:
+    MAILERS = {
+        "default": {
+            "BACKEND": "django.core.mail.backends.dummy.EmailBackend",
+        },
+    }
 
 if (
     crawler_settings.elasticsearch.enable

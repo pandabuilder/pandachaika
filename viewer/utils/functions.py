@@ -1,10 +1,11 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import timedelta
+import smtplib
 from typing import Any
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Prefetch
-from django.core.mail import get_connection, EmailMultiAlternatives
+from django.core.mail import EmailMultiAlternatives, mailers
 from django.http import HttpRequest
 from django.urls import reverse
 
@@ -15,19 +16,20 @@ from viewer.services.archive_marks import ArchiveMarkService
 from workers import client
 
 
-def send_mass_html_mail(datatuple, fail_silently=False, user=None, password=None, connection=None):
+def send_mass_html_mail(
+    datatuple: Iterable[tuple[str, str, str, str | None, Sequence[str]]],
+    fail_silently: bool = False,
+    using: str | None = None,
+) -> int:
     """
     Given a datatuple of (subject, text_content, html_content, from_email,
-    recipient_list), sends each message to each recipient list. Returns the
-    number of emails sent.
+    recipient_list), sends each message to each recipient list using the
+    configured Django mailer (``settings.MAILERS``). Returns the number of
+    emails sent.
 
     If from_email is None, the DEFAULT_FROM_EMAIL setting is used.
-    If auth_user and auth_password are set, they're used to log in.
-    If auth_user is None, the EMAIL_HOST_USER setting is used.
-    If auth_password is None, the EMAIL_HOST_PASSWORD setting is used.
-
     """
-    connection = connection or get_connection(username=user, password=password, fail_silently=fail_silently)
+    mailer = mailers.default if using is None else mailers[using]
     messages = []
     for subject, text, html, from_email, recipient in datatuple:
         message = EmailMultiAlternatives(
@@ -35,7 +37,12 @@ def send_mass_html_mail(datatuple, fail_silently=False, user=None, password=None
         )
         message.attach_alternative(html, "text/html")
         messages.append(message)
-    return connection.send_messages(messages)
+    try:
+        return mailer.send_messages(messages)
+    except (smtplib.SMTPException, OSError):
+        if not fail_silently:
+            raise
+        return 0
 
 
 def archive_search_result_to_json(

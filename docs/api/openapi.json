@@ -22,13 +22,13 @@
       "name": "User"
     },
     {
+      "name": "Archives"
+    },
+    {
       "name": "Archive groups"
     },
     {
       "name": "Reader"
-    },
-    {
-      "name": "Archives"
     },
     {
       "name": "Galleries"
@@ -1670,6 +1670,89 @@
           }
         ],
         "x-token-scope": "read"
+      }
+    },
+    "/api/v1/?downloads": {
+      "get": {
+        "operationId": "get_downloads",
+        "tags": [
+          "Archives"
+        ],
+        "summary": "Paginated server download events",
+        "description": "Lists server DownloadEvent items (active downloads by default), mirroring `/downloads/` with Bearer token support.\n\nPermission: `viewer.download_history`.\n\nToken scope: `read`.",
+        "parameters": [
+          {
+            "name": "downloads",
+            "in": "query",
+            "required": true,
+            "allowEmptyValue": true,
+            "description": "Command flag; its value is ignored.",
+            "schema": {
+              "type": "string",
+              "default": ""
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by status: in_progress (default, active queued+in_progress), queued, downloading, completed, failed, cancelled, or all."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "1-100, default 48."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": [
+                    "object",
+                    "array"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "read",
+        "x-required-permission": "viewer.download_history"
       }
     },
     "/api/v1/?archive-groups": {

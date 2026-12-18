@@ -186,7 +186,7 @@ def deliver_report(
                     [subscription.user.email],
                 )
                 message.attach_alternative(html_body, "text/html")
-                message.send(fail_silently=False)
+                message.send()
                 subscription.last_sent_at = options.until
                 result = DeliveryResult(RESULT_SENT, f"Sent to {subscription.user.email}.")
         except Exception as e:

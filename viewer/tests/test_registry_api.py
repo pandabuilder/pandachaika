@@ -1191,6 +1191,64 @@ class RegistryApiGalleryEndpointsTests(BaseRegistryApiMixin, TestCase):
         self.assertEqual([a["id"] for a in res_reg.json()["archives"]], [queued_archive.pk])
         self.assertNotIn("download_status", res_reg.json()["archives"][0])
 
+    def test_get_downloads_endpoint_bearer_and_status_filters(self):
+        from viewer.models import DownloadEvent, UserLongLivedToken
+
+        active_ev = DownloadEvent.objects.create(
+            name="Active DL",
+            method="torrent",
+            provider="panda",
+            archive=self.archive_pub,
+            gallery=self.gallery_pub,
+            status=DownloadEvent.Status.IN_PROGRESS,
+            progress=45.5,
+            total_size=1024 * 1024,
+        )
+        completed_ev = DownloadEvent.objects.create(
+            name="Finished DL",
+            method="archive",
+            provider="panda",
+            archive=None,
+            gallery=self.gallery_priv,
+            status=DownloadEvent.Status.COMPLETED,
+            progress=100.0,
+        )
+
+        # Anonymous -> 401; regular user without download_history -> 403
+        res_anon = self._api_get(self.anon_client, downloads="")
+        self.assertEqual(res_anon.status_code, 401)
+
+        res_reg = self._api_get(self.regular_client, downloads="")
+        self.assertEqual(res_reg.status_code, 403)
+
+        # Bearer token for superuser -> default status=in_progress returns ONLY active events
+        _, raw_token = UserLongLivedToken.create_for_user(self.superuser, "dl-monitor", scopes=["read"])
+        res_active = self.anon_client.get(
+            "/api/v1/?downloads",
+            HTTP_AUTHORIZATION=f"Bearer {raw_token}",
+        )
+        self.assertEqual(res_active.status_code, 200)
+        body = res_active.json()
+        self.assertEqual([item["id"] for item in body["objects"]], [active_ev.pk])
+        self.assertTrue(body["objects"][0]["active"])
+        self.assertEqual(body["objects"][0]["progress"], 45.5)
+        self.assertEqual(body["objects"][0]["archive"]["id"], self.archive_pub.pk)
+
+        # status=all returns both active and completed
+        res_all = self.anon_client.get(
+            "/api/v1/?downloads&status=all",
+            HTTP_AUTHORIZATION=f"Bearer {raw_token}",
+        )
+        self.assertEqual(res_all.status_code, 200)
+        self.assertEqual({item["id"] for item in res_all.json()["objects"]}, {active_ev.pk, completed_ev.pk})
+
+        # invalid status -> 400
+        res_bad = self.anon_client.get(
+            "/api/v1/?downloads&status=bogus",
+            HTTP_AUTHORIZATION=f"Bearer {raw_token}",
+        )
+        self.assertEqual(res_bad.status_code, 400)
+
     def test_get_gt_gallery_tags_public(self):
         response = self._api_get(self.anon_client, gt=self.gallery_pub.pk)
         self.assertEqual(response.status_code, 200)

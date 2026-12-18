@@ -2,6 +2,7 @@ import datetime
 import hashlib
 import hmac
 import json
+import smtplib
 import socket
 import typing
 from unittest import mock
@@ -9,7 +10,7 @@ from unittest import mock
 import requests
 from django.contrib.auth.models import Permission, User
 from django.core import mail
-from django.test import Client, SimpleTestCase, TestCase
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -684,3 +685,55 @@ class WebhookGuardFormTests(NotificationTestMixin, TestCase):
 
     def test_form_says_private_addresses_are_refused(self):
         self.assertContains(self.client.get(self.url), "doesn&#x27;t send webhooks to private or local addresses")
+
+
+class SendMassHtmlMailTests(SimpleTestCase):
+    def test_sends_html_alternative_via_default_mailer(self):
+        from viewer.utils.functions import send_mass_html_mail
+
+        sent = send_mass_html_mail(
+            (("Hello", "plain body", "<p>html body</p>", "sender@example.com", ("user@example.com",)),)
+        )
+        self.assertEqual(sent, 1)
+        self.assertEqual(len(mail.outbox), 1)
+        msg = mail.outbox[0]
+        self.assertEqual(msg.subject, "Hello")
+        self.assertEqual(msg.body, "plain body")
+        self.assertEqual(msg.to, ["user@example.com"])
+        self.assertEqual(msg.alternatives, [("<p>html body</p>", "text/html")])
+
+    @override_settings(
+        MAILERS={
+            "default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"},
+            "dummy": {"BACKEND": "django.core.mail.backends.dummy.EmailBackend"},
+        }
+    )
+    def test_using_selects_named_mailer(self):
+        from viewer.utils.functions import send_mass_html_mail
+
+        sent = send_mass_html_mail(
+            (("Hello", "plain", "<p>html</p>", "sender@example.com", ("user@example.com",)),),
+            using="dummy",
+        )
+        self.assertEqual(sent, 1)
+        self.assertEqual(mail.outbox, [])
+
+    def test_fail_silently_suppresses_smtp_and_os_errors_only(self):
+        from viewer.utils.functions import send_mass_html_mail
+
+        sample = (("Hello", "plain", "<p>html</p>", "sender@example.com", ("user@example.com",)),)
+        for exc in (smtplib.SMTPException("smtp down"), OSError("network down")):
+            fake_mailer = mock.Mock()
+            fake_mailer.send_messages.side_effect = exc
+            with mock.patch("viewer.utils.functions.mailers") as mock_mailers:
+                mock_mailers.default = fake_mailer
+                self.assertEqual(send_mass_html_mail(sample, fail_silently=True), 0)
+                with self.assertRaises(type(exc)):
+                    send_mass_html_mail(sample, fail_silently=False)
+
+        fake_mailer = mock.Mock()
+        fake_mailer.send_messages.side_effect = ValueError("bad header")
+        with mock.patch("viewer.utils.functions.mailers") as mock_mailers:
+            mock_mailers.default = fake_mailer
+            with self.assertRaises(ValueError):
+                send_mass_html_mail(sample, fail_silently=True)
