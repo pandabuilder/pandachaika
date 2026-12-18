@@ -1486,8 +1486,18 @@ class Image(models.Model):
 
     def dump_image(self, request: HttpRequest) -> DataDict:
         image_dict: dict[str, typing.Any] = {
+            "id": self.pk,
             "position": self.position,
             "url": request.build_absolute_uri(self.image.url),
+            "original_url": request.build_absolute_uri(reverse("viewer:image-view", args=(self.pk,))),
+            "thumbnail_url": (
+                request.build_absolute_uri(self.thumbnail.url)
+                if self.thumbnail
+                else request.build_absolute_uri(
+                    reverse("viewer:archive-live-image", args=(self.archive_id, self.position))
+                )
+            ),
+            "extracted": bool(self.extracted),
             "is_horizontal": (
                 self.image_width / self.image_height > 1 if self.image_width and self.image_height else False
             ),

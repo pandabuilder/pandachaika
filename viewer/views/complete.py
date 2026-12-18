@@ -5,6 +5,7 @@ from typing import Any
 from dal import autocomplete
 from django import http
 from django.conf import settings
+from django.contrib.auth.models import User
 from django.db import models
 from django.db.models import Max, Q, QuerySet
 from django.http import HttpRequest, HttpResponse
@@ -20,10 +21,17 @@ from viewer.models import (
     GalleryMatchGroup,
     Provider,
     Tag,
+    UserLongLivedToken,
     WantedGallery,
 )
+from viewer.utils.requests import double_check_auth
 
 crawler_settings = settings.CRAWLER_SETTINGS
+
+
+def _request_auth(request: HttpRequest) -> tuple[bool, User | None]:
+    """Authenticate an autocomplete request via Django session or read-scoped bearer token."""
+    return double_check_auth(request, UserLongLivedToken.SCOPE_READ)
 
 
 def _ss_pattern(query: str) -> str:
@@ -100,7 +108,7 @@ class ArchiveAutocomplete(_ModelLinkAutocomplete):
     def choices_for_request(self, request: HttpRequest) -> Iterable[Archive]:
         q_formatted = _ss_pattern(request.GET.get("q", ""))
         title_filter = Q(title__ss=q_formatted) | Q(title_jpn__ss=q_formatted)
-        if request.user.is_authenticated:
+        if _request_auth(request)[0]:
             qs = Archive.objects.order_by("pk").filter(title_filter)
         else:
             qs = Archive.objects.filter(public=True).order_by("-public_date").filter(title_filter)
@@ -119,7 +127,7 @@ class GalleryAutocomplete(_ModelLinkAutocomplete):
         match = re.search(r"(\d+)", q)
         if match:
             q_object |= Q(gid__exact=match.group(1))
-        if not request.user.is_authenticated:
+        if not _request_auth(request)[0]:
             qs = qs.filter(public=True)
         return qs.filter(q_object)[: self.limit_choices]
 
@@ -131,7 +139,7 @@ class GalleryAllAutocomplete(GalleryAutocomplete):
 
 class WantedGalleryAutocomplete(_ModelLinkAutocomplete):
     def choices_for_request(self, request: HttpRequest) -> Iterable[WantedGallery]:
-        if not request.user.is_authenticated:
+        if not _request_auth(request)[0]:
             return ()
         q_formatted = _ss_pattern(request.GET.get("q", ""))
         q_object = (
@@ -151,7 +159,7 @@ class WantedGalleryColAutocomplete(WantedGalleryAutocomplete):
 class ArchiveGroupAutocomplete(_ModelLinkAutocomplete):
     def choices_for_request(self, request: HttpRequest) -> Iterable[ArchiveGroup]:
         qs = ArchiveGroup.objects.order_by("position")
-        if not request.user.is_authenticated:
+        if not _request_auth(request)[0]:
             qs = qs.filter(public=True)
         q_formatted = _ss_pattern(request.GET.get("q", ""))
         return qs.filter(title__ss=q_formatted)[: self.limit_choices]
@@ -159,7 +167,7 @@ class ArchiveGroupAutocomplete(_ModelLinkAutocomplete):
 
 class GalleryMatchGroupAutocomplete(_ModelLinkAutocomplete):
     def choices_for_request(self, request: HttpRequest) -> Iterable[GalleryMatchGroup]:
-        if not request.user.is_authenticated:
+        if not _request_auth(request)[0]:
             return ()
         q_formatted = _ss_pattern(request.GET.get("q", ""))
         return GalleryMatchGroup.objects.filter(title__ss=q_formatted)[: self.limit_choices]
@@ -175,15 +183,16 @@ class _DistinctFieldAutocomplete(_BaseJSONAutocomplete):
     require_auth: bool = False
     extra_filters: dict[str, Any] = {}
 
-    def has_permission(self, request: HttpRequest) -> bool:
-        return not self.require_auth or request.user.is_authenticated
+    def has_permission(self, request: HttpRequest, is_auth: bool, user: User | None) -> bool:
+        return not self.require_auth or is_auth
 
     def choices_for_request(self, request: HttpRequest) -> Iterable[str | None]:
-        if not self.has_permission(request):
+        is_auth, user = _request_auth(request)
+        if not self.has_permission(request, is_auth, user):
             return ()
         q = request.GET.get("q", "")
         filters: dict[str, Any] = {f"{self.field_name}__{self.lookup}": q, **self.extra_filters}
-        if self.public_only_for_anon and not request.user.is_authenticated:
+        if self.public_only_for_anon and not is_auth:
             filters["public"] = True
         qs = (
             self.model._default_manager.filter(**filters)
@@ -243,19 +252,18 @@ class ArchiveManageEntryMarkReasonAutocomplete(_DistinctFieldAutocomplete):
     require_auth = True
     extra_filters = {"status": ArchiveManageEntry.StatusChoices.NORMAL}
 
-    def has_permission(self, request: HttpRequest) -> bool:
-        user = request.user
+    def has_permission(self, request: HttpRequest, is_auth: bool, user: User | None) -> bool:
         return bool(
-            user.is_authenticated
+            is_auth
+            and user is not None
             and (user.is_staff or user.has_perm("viewer.view_marks") or user.has_perm("viewer.mark_archive"))
         )
 
 
 class ArchiveManageEntryMarkReasonJSONAutocomplete(ArchiveManageEntryMarkReasonAutocomplete):
-    def has_permission(self, request: HttpRequest) -> bool:
+    def has_permission(self, request: HttpRequest, is_auth: bool, user: User | None) -> bool:
         # Picker / Archive Manager mark filters require staff or viewer.view_marks.
-        user = request.user
-        return bool(user.is_authenticated and (user.is_staff or user.has_perm("viewer.view_marks")))
+        return bool(is_auth and user is not None and (user.is_staff or user.has_perm("viewer.view_marks")))
 
 
 # Gallery field autocompletes

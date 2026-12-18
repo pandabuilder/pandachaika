@@ -109,9 +109,16 @@ def page_info(image: "Image", request: HttpRequest, from_zip: bool) -> DataDict:
     if not from_zip:
         return image.dump_image(request)
     width, height = image.original_width, image.original_height
+    image_url = request.build_absolute_uri(reverse("viewer:image-view", args=(image.pk,)))
     return {
+        "id": image.pk,
         "position": image.position,
-        "url": request.build_absolute_uri(reverse("viewer:image-view", args=(image.pk,))),
+        "url": image_url,
+        "original_url": image_url,
+        "thumbnail_url": request.build_absolute_uri(
+            reverse("viewer:archive-live-image", args=(image.archive_id, image.position))
+        ),
+        "extracted": False,
         "is_horizontal": width / height > 1 if width and height else False,
         "width": width,
         "height": height,

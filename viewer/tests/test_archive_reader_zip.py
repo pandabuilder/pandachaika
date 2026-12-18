@@ -59,11 +59,17 @@ class ReadFromZipTests(ReadFromZipTestCase):
 
         self.assertEqual((data["extracted"], data["readable"]), (False, True))
         page = self.archive.image_set.get(position=2)
+        image_url = f"http://testserver{reverse('viewer:image-view', args=(page.pk,))}"
+        thumb_url = f"http://testserver{reverse('viewer:archive-live-image', args=(self.archive.pk, 2))}"
         self.assertEqual(
             data["startImage"],
             {
+                "id": page.pk,
                 "position": 2,
-                "url": f"http://testserver{reverse('viewer:image-view', args=(page.pk,))}",
+                "url": image_url,
+                "original_url": image_url,
+                "thumbnail_url": thumb_url,
+                "extracted": False,
                 "is_horizontal": True,
                 "width": 80,
                 "height": 40,

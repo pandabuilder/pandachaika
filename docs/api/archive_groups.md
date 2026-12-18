@@ -23,6 +23,7 @@ Requests without authentication return `401 Unauthorized`; requests without the 
 
 | Command Parameter | Method | Permission | Description |
 | :--- | :--- | :--- | :--- |
+| `?archive-groups` | `GET` | None | Paginated listing of archive groups (`title`, `archive`, `group_type`, `page`, `limit`) |
 | `?archive-group=<id>` | `GET` | None | Get an archive group with all its ordered entries |
 | `?archive-group-entry=<id>` | `GET` | None | Get a single archive group entry |
 | `?archive-group-entry-archive=<id>` | `GET` | None | Get archive formatted for an entry |
@@ -32,6 +33,55 @@ Requests without authentication return `401 Unauthorized`; requests without the 
 | `?archive-group-entry=<entry_id>` | `PUT` | `viewer.change_archivegroupentry` | Update an individual archive group entry |
 | `?archive-group=<group_id>` | `DELETE` | `viewer.delete_archivegroup` | Delete an archive group |
 | `?archive-group-entry=<entry_id>` | `DELETE` | `viewer.delete_archivegroupentry` | Delete an archive group entry |
+
+---
+
+## 0. List Archive Groups (`GET ?archive-groups`)
+
+Returns a paginated list of `ArchiveGroup` summaries ordered by `position` (nulls last) then `id`. Anonymous callers only receive `public=true` groups; authenticated callers receive all groups.
+
+- **Endpoint**: `/api/v1/` (or `/api/`)
+- **Method**: `GET`
+- **Query Parameters**:
+  - `archive-groups` (required command key)
+  - `title` (optional): substring filter on group title
+  - `archive` (optional, integer): only static groups containing this archive ID
+  - `group_type` (optional): `static` or `dynamic`
+  - `page` (optional, integer, default `1`)
+  - `limit` (optional, integer, `1`–`100`, default `48`)
+
+### Example Request
+```bash
+curl "https://example.chaika.moe/api/v1/?archive-groups&title=Series&page=1&limit=24"
+```
+
+### Response
+**Success (200 OK)**
+```json
+{
+  "objects": [
+    {
+      "id": 1,
+      "title": "Example Series",
+      "title_slug": "example-series",
+      "details": "Full series description.",
+      "position": 1,
+      "public": true,
+      "group_type": "static",
+      "entry_count": 3,
+      "image": "https://example.chaika.moe/media/thumb/42.jpg",
+      "create_date": 1600000000,
+      "last_modified": 1600000000,
+      "url": "https://example.chaika.moe/archive-group/example-series/"
+    }
+  ],
+  "has_previous": false,
+  "has_next": false,
+  "num_pages": 1,
+  "count": 1,
+  "number": 1
+}
+```
 
 ---
 

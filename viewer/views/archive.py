@@ -1,4 +1,5 @@
 import base64
+import io
 import logging
 import mimetypes
 import os
@@ -7,6 +8,7 @@ from os.path import basename
 from urllib.parse import quote, urlparse, unquote
 import typing
 
+from PIL import Image as PImage, ImageOps
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.views import redirect_to_login
@@ -15,7 +17,7 @@ from django.core.paginator import Paginator, InvalidPage, EmptyPage, Page
 from django.urls import reverse
 from django.db import transaction
 from django.db.models import Count, Q, Sum
-from django.http import Http404, HttpRequest, JsonResponse
+from django.http import Http404, HttpRequest, HttpResponseBadRequest, JsonResponse
 from django.http import HttpResponseRedirect, HttpResponse, FileResponse, StreamingHttpResponse, HttpResponseBase
 from django.http import HttpResponseNotModified
 from django.utils.http import content_disposition_header, parse_etags, quote_etag
@@ -568,7 +570,8 @@ def archive_ext_download(request: HttpRequest, pk: int) -> HttpResponse:
         archive = Archive.objects.get(pk=pk)
     except Archive.DoesNotExist:
         raise Http404("Archive does not exist")
-    if not archive.public and not request.user.is_authenticated:
+    user_is_authenticated, _ = double_check_auth(request, UserLongLivedToken.SCOPE_READ)
+    if not archive.public and not user_is_authenticated:
         raise Http404("Archive does not exist")
     if not archive.zipped.name:
         raise Http404("Archive does not exist")
@@ -594,7 +597,8 @@ def archive_thumb(request: HttpRequest, pk: int) -> HttpResponse:
         archive = Archive.objects.get(pk=pk)
     except Archive.DoesNotExist:
         raise Http404("Archive does not exist")
-    if not archive.public and not request.user.is_authenticated:
+    user_is_authenticated, _ = double_check_auth(request, UserLongLivedToken.SCOPE_READ)
+    if not archive.public and not user_is_authenticated:
         raise Http404("Archive does not exist")
 
     thumb = archive.thumbnail
@@ -759,47 +763,156 @@ def change_log(request: HttpRequest, pk: int) -> HttpResponse:
 
 def image_live_thumb(request: HttpRequest, archive_pk: int, position: int) -> HttpResponse:
     try:
-        image = Image.objects.get(archive=archive_pk, position=position)
+        image = Image.objects.select_related("archive").get(archive=archive_pk, position=position)
     except Image.DoesNotExist:
         raise Http404("Archive does not exist")
     if not double_check_auth(request, UserLongLivedToken.SCOPE_READ)[0]:
         raise Http404("Archive does not exist")
 
     full_image = bool(request.GET.get("full", ""))
+    as_base64 = bool(request.GET.get("base64", ""))
+    etag_suffix = ("-full" if full_image else "-thumb") + ("-b64" if as_base64 else "")
+    etag = _zip_page_etag(image, suffix=etag_suffix)
+    if etag is not None and request.method in ("GET", "HEAD"):
+        if_none_match = parse_etags(request.headers.get("If-None-Match", ""))
+        if etag in if_none_match or "*" in if_none_match:
+            not_modified = HttpResponseNotModified()
+            not_modified["ETag"] = etag
+            not_modified["Cache-Control"] = ZIP_PAGE_CACHE_CONTROL
+            return not_modified
 
     image_data = image.fetch_image_data(use_original_image=full_image)
     if not image_data:
         return HttpResponse("")
 
-    if request.GET.get("base64", ""):
+    if as_base64:
         image_data_enconded = "data:image/jpeg;base64," + base64.b64encode(image_data).decode("utf-8")
         response = HttpResponse(image_data_enconded)
-        response["Cache-Control"] = "max-age=86400"
+        response["Cache-Control"] = ZIP_PAGE_CACHE_CONTROL
     else:
         response = HttpResponse(image_data)
         response["Content-Type"] = "image/jpeg"
-        response["Cache-Control"] = "max-age=86400"
+        response["Cache-Control"] = ZIP_PAGE_CACHE_CONTROL
+    if etag is not None:
+        response["ETag"] = etag
     return response
 
 
 # Pages need a login, so only the browser keeps them. After a day it asks again with the ETag.
 ZIP_PAGE_CACHE_CONTROL = "private, max-age=86400"
+MIN_SERVE_IMAGE_MAX_WIDTH = 100
+MAX_SERVE_IMAGE_MAX_WIDTH = 4096
 
 
-def _zip_page_etag(image: Image) -> str | None:
+def _zip_page_etag(image: Image, suffix: str = "") -> str | None:
     """ETag of a page served from the zip: its SHA1, otherwise the zip's CRC32 and the page's entry."""
     if image.sha1:
-        return f'"{image.sha1}"'
+        return f'"{image.sha1}{suffix}"'
     if image.archive.crc32:
-        return quote_etag(f"{image.archive.crc32}-{image.zip_member or image.archive_position}")
+        return quote_etag(f"{image.archive.crc32}-{image.zip_member or image.archive_position}{suffix}")
     return None
 
 
+def _parse_max_width(request: HttpRequest) -> int | None:
+    raw = request.GET.get("max_width")
+    if raw is None or raw == "":
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError("max_width must be a positive integer.") from None
+    if value <= 0:
+        raise ValueError("max_width must be a positive integer.")
+    return max(MIN_SERVE_IMAGE_MAX_WIDTH, min(MAX_SERVE_IMAGE_MAX_WIDTH, value))
+
+
+def _read_image_source_bytes(image: Image) -> tuple[bytes, str, str] | None:
+    """Read raw bytes, filename, and content type for ``image`` (extracted file or zip entry)."""
+    if image.is_extracted_and_not_resized():
+        img_name = image.image.name if image.image and image.image.name else ""
+        filename = image.image_name or (os.path.basename(img_name) if img_name else f"image_{image.position}.jpg")
+        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        with open(image.image.path, "rb") as fp:
+            return fp.read(), filename, content_type
+
+    stream_info = ArchiveExtractionService.get_image_zip_stream(image)
+    if stream_info:
+        stream_generator, filename, zip_content_type, _ = stream_info
+        return b"".join(stream_generator()), filename, zip_content_type or "application/octet-stream"
+
+    if image.extracted and image.image and os.path.isfile(image.image.path):
+        img_name = image.image.name if image.image and image.image.name else ""
+        filename = image.image_name or (os.path.basename(img_name) if img_name else f"image_{image.position}.jpg")
+        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        with open(image.image.path, "rb") as fp:
+            return fp.read(), filename, content_type
+
+    return None
+
+
+def _serve_resized_image(
+    request: HttpRequest, image: Image, max_width: int, as_attachment: bool
+) -> HttpResponseBase:
+    """Serve ``image`` downscaled on-the-fly to at most ``max_width`` pixels wide."""
+    etag = _zip_page_etag(image, suffix=f"-w{max_width}")
+    if etag is not None and request.method in ("GET", "HEAD"):
+        if_none_match = parse_etags(request.headers.get("If-None-Match", ""))
+        if etag in if_none_match or "*" in if_none_match:
+            not_modified = HttpResponseNotModified()
+            not_modified["ETag"] = etag
+            not_modified["Cache-Control"] = ZIP_PAGE_CACHE_CONTROL
+            return not_modified
+
+    source = _read_image_source_bytes(image)
+    if source is None:
+        raise Http404("Image file does not exist")
+    raw_bytes, filename, content_type = source
+
+    try:
+        with PImage.open(io.BytesIO(raw_bytes)) as opened:
+            im = ImageOps.exif_transpose(opened)
+            if im.width <= max_width:
+                payload = raw_bytes
+                out_content_type = content_type
+                out_filename = filename
+            else:
+                new_height = max(1, round(im.height * max_width / im.width))
+                resized = im.resize((max_width, new_height), PImage.Resampling.LANCZOS)
+                if resized.mode not in ("RGB", "L"):
+                    resized = resized.convert("RGB")
+                buf = io.BytesIO()
+                resized.save(buf, format="JPEG", quality=85, optimize=True)
+                payload = buf.getvalue()
+                out_content_type = "image/jpeg"
+                stem, _ = os.path.splitext(filename)
+                out_filename = f"{stem}.jpg"
+    except Exception:
+        # Unrecognized or non-Pillow image format: fall back to serving original bytes.
+        payload = raw_bytes
+        out_content_type = content_type
+        out_filename = filename
+
+    response = HttpResponse(payload, content_type=out_content_type)
+    response["Content-Length"] = str(len(payload))
+    disposition = content_disposition_header(as_attachment, out_filename)
+    if disposition:
+        response["Content-Disposition"] = disposition
+    if etag is not None:
+        response["ETag"] = etag
+        response["Cache-Control"] = ZIP_PAGE_CACHE_CONTROL
+    return response
+
+
 def _serve_image(request: HttpRequest, pk: int, as_attachment: bool = True) -> HttpResponseBase:
-    """Serve an individual image in its original resolution (only for authenticated users)."""
+    """Serve an individual image in its original resolution (or downscaled via ``?max_width=<px>``)."""
     is_auth, auth_user = double_check_auth(request, UserLongLivedToken.SCOPE_READ)
     if not is_auth:
         return redirect_to_login(request.get_full_path())
+
+    try:
+        max_width = _parse_max_width(request)
+    except ValueError as e:
+        return HttpResponseBadRequest(str(e))
 
     try:
         image = Image.objects.select_related("archive").get(pk=pk)
@@ -810,6 +923,9 @@ def _serve_image(request: HttpRequest, pk: int, as_attachment: bool = True) -> H
     archive = image.archive
     if archive.is_recycled() or archive.is_file_deleted():
         raise Http404("Archive does not exist")
+
+    if max_width is not None:
+        return _serve_resized_image(request, image, max_width, as_attachment)
 
     # If the file is extracted and it's not "resized", serve directly from filesystem
     if image.is_extracted_and_not_resized():

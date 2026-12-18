@@ -28,10 +28,12 @@ from viewer.models import (
     Gallery,
     GalleryMatchGroup,
     GalleryQuerySet,
+    UserLongLivedToken,
 )
 from viewer.utils.actions import event_log
 from viewer.utils.functions import gallery_search_results_to_json
 from viewer.utils.general import get_safe_referer, safe_redirect_back
+from viewer.utils.requests import double_check_auth
 from viewer.utils.tags import sort_tags
 from viewer.utils.task_actions import task_action_response
 from viewer.views.head.common import (
@@ -379,7 +381,8 @@ def gallery_thumb(request: HttpRequest, pk: int) -> HttpResponse:
         gallery = Gallery.objects.get(pk=pk)
     except Gallery.DoesNotExist:
         raise Http404("Gallery does not exist")
-    if not gallery.public and not request.user.is_authenticated:
+    user_is_authenticated, _ = double_check_auth(request, UserLongLivedToken.SCOPE_READ)
+    if not gallery.public and not user_is_authenticated:
         raise Http404("Gallery is not public")
 
     thumb = gallery.thumbnail

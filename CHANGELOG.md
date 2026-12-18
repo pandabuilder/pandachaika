@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Mobile & API v1 reader parity**:
+  - `GET /api/v1/?archive-images=` and `?archive-reader=` page objects now include `id`, `extracted`, `original_url`, and `thumbnail_url` (extracted thumbnail or `/live-image-thumbnail/`), and `image-view` / `archive-image-view` accept an optional `?max_width=<px>` parameter (100–4096) for on-the-fly JPEG downscaling with width-scoped `ETag` and `304 Not Modified` caching (`image_live_thumb` also adds `ETag` and `private` caching).
+  - `GET /api/v1/?archives-browse`, `?archives-quick`, and `?archive-reader=` include `cold_stored`, `binned`, `file_deleted`, `favorite_group`, `gallery`, `public`, `source_type`, `reason`, `create_date`, `title_jpn`, `category`, `rating`, and `posted`.
+  - New `POST`/`PUT /api/v1/?archive-favorite=<id>` command to favorite or unfavorite an archive (`favorite_group: 0` removes favorite).
+  - New `GET /api/v1/?archive-groups` paginated listing (filtering by `title`, `archive`, `group_type`, returning `entry_count` and cover `image`).
+  - New staff-only `POST /api/v1/?cold-storage-restore=<id>` command returning `task_id`/`status_url`.
+  - `GET /api/v1/?me` now includes caller `permissions` and enabled instance `features`.
+  - Bearer token (`read` scope) authentication parity on `/archive/<pk>/thumb/`, `/gallery/<pk>/thumb/`, `/archive/<pk>/ext-download/`, `/es-archive-json/`, `/es-gallery-json/`, and the JSON autocomplete views.
+
 ## [2.3.0] - 2026-12-15
 
 This release adds the Constellation star map, replaces `django-db-logger` with a batched `ServerLog` with structured context, shows cover thumbnails at their full 250px width with a configurable cover-view page size, and brings a wide round of performance, memory, and reliability improvements. Check these before upgrading:

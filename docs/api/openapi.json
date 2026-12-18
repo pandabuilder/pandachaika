@@ -22,6 +22,9 @@
       "name": "User"
     },
     {
+      "name": "Archive groups"
+    },
+    {
       "name": "Reader"
     },
     {
@@ -29,9 +32,6 @@
     },
     {
       "name": "Galleries"
-    },
-    {
-      "name": "Archive groups"
     },
     {
       "name": "Wanted galleries"
@@ -1662,6 +1662,172 @@
           }
         },
         "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "read"
+      }
+    },
+    "/api/v1/?archive-groups": {
+      "get": {
+        "operationId": "get_archive_groups",
+        "tags": [
+          "Archive groups"
+        ],
+        "summary": "Paginated archive groups",
+        "description": "Lists public archive groups for anonymous callers, or all groups when authenticated.\n\nAnonymous callers only see public data.",
+        "parameters": [
+          {
+            "name": "archive-groups",
+            "in": "query",
+            "required": true,
+            "allowEmptyValue": true,
+            "description": "Command flag; its value is ignored.",
+            "schema": {
+              "type": "string",
+              "default": ""
+            }
+          },
+          {
+            "name": "title",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Substring match on the group title."
+          },
+          {
+            "name": "archive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Only static groups containing this archive ID."
+          },
+          {
+            "name": "group_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "static or dynamic."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "1-100, default 48."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "objects": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "integer"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "title_slug": {
+                            "type": "string"
+                          },
+                          "details": {
+                            "type": "string"
+                          },
+                          "position": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "public": {
+                            "type": "boolean"
+                          },
+                          "group_type": {
+                            "type": "string",
+                            "enum": [
+                              "static",
+                              "dynamic"
+                            ]
+                          },
+                          "entry_count": {
+                            "type": "integer"
+                          },
+                          "image": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "create_date": {
+                            "type": "integer"
+                          },
+                          "last_modified": {
+                            "type": "integer"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "has_previous": {
+                      "type": "boolean"
+                    },
+                    "has_next": {
+                      "type": "boolean"
+                    },
+                    "num_pages": {
+                      "type": "integer"
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "number": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        },
+        "security": [
+          {},
           {
             "bearerAuth": []
           },
@@ -8962,6 +9128,272 @@
                   "archive": {
                     "type": "integer"
                   },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/?archive-favorite": {
+      "post": {
+        "operationId": "post_archive_favorite",
+        "tags": [
+          "User"
+        ],
+        "summary": "Favorite or unfavorite an archive for the authenticated user",
+        "description": "Token scope: `write`.",
+        "parameters": [
+          {
+            "name": "archive-favorite",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Archive ID."
+          },
+          {
+            "name": "favorite_group",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Favorite group (default 1; 0 unfavorites)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "favorite_group": {
+                      "type": "integer"
+                    },
+                    "favorite": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "write",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "favorite_group": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Favorite group number (default 1; 0 removes favorite)."
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_archive_favorite",
+        "tags": [
+          "User"
+        ],
+        "summary": "Set the authenticated user's favorite group for an archive",
+        "description": "Token scope: `write`.",
+        "parameters": [
+          {
+            "name": "archive-favorite",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Archive ID."
+          },
+          {
+            "name": "favorite_group",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Favorite group (default 1; 0 unfavorites)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "favorite_group": {
+                      "type": "integer"
+                    },
+                    "favorite": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "write",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "favorite_group": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Favorite group number (default 1; 0 removes favorite)."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/?cold-storage-restore": {
+      "post": {
+        "operationId": "post_cold_storage_restore",
+        "tags": [
+          "Archives"
+        ],
+        "summary": "Queue a cold storage restore for an offloaded archive",
+        "description": "Staff only. Requires cold storage to be enabled and configured.\n\nToken scope: `write`.\n\nQueues background tasks: poll the returned `status_url`.",
+        "parameters": [
+          {
+            "name": "cold-storage-restore",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Archive ID."
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional reason recorded on the event and task."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TaskReference"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionAuth": []
+          }
+        ],
+        "x-token-scope": "write",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
                   "reason": {
                     "type": "string",
                     "maxLength": 200

@@ -17,8 +17,10 @@ from django.views import View
 from math import ceil
 
 from core.base.types import DataDict
+from viewer.models import UserLongLivedToken
 from viewer.services.es_availability import SEARCH_UNAVAILABLE_MESSAGE, es_unavailable_errors
 from viewer.utils.functions import galleries_update_metadata
+from viewer.utils.requests import double_check_auth
 
 es_client = settings.ES_CLIENT
 max_result_window = settings.MAX_RESULT_WINDOW
@@ -471,9 +473,10 @@ class ESHomePageView(TemplateView):
         return _build_facet_data(aggregations, get_args, include_url_args=include_url_args)
 
     @staticmethod
-    def gen_es_query(request, s):
+    def gen_es_query(request, s, *, authenticated: bool | None = None):
+        is_auth = double_check_auth(request, UserLongLivedToken.SCOPE_READ)[0] if authenticated is None else authenticated
         req_dict = request.GET.dict()
-        if not request.user.is_authenticated:
+        if not is_auth:
             s = s.filter("term", public=True)
         if not req_dict:
             return s.filter("match_all")
@@ -863,11 +866,16 @@ class ESArchiveJSONView(View):
             return _unavailable_json(request.path)
         return HttpResponse(json.dumps(data), content_type="application/json; charset=utf-8")
 
-    def _resolve_sort(self) -> str:
+    @staticmethod
+    def _is_authenticated(request: HttpRequest) -> bool:
+        return double_check_auth(request, UserLongLivedToken.SCOPE_READ)[0]
+
+    def _resolve_sort(self, *, authenticated: bool | None = None) -> str:
+        is_auth = self._is_authenticated(self.request) if authenticated is None else authenticated
         sort = self.request.GET.get("sort", "")
         order = self.request.GET.get("order", "desc")
         if not sort and (sort not in self.possible_sorts):
-            if not self.request.user.is_authenticated:
+            if not is_auth:
                 sort = self.public_sort_field
             else:
                 sort = "create_date"
@@ -883,16 +891,17 @@ class ESArchiveJSONView(View):
         if "clear" in self.request.GET:
             self.request.GET = QueryDict("")
 
+        is_auth = self._is_authenticated(self.request)
         excludes = ["doc", "title_suggest", "title_complete"]
-        if not self.request.user.is_authenticated:
+        if not is_auth:
             excludes.append("create_date")
 
         include_aggs = "no_agg" not in self.request.GET
         include_metrics = "metrics" in self.request.GET
 
         s = Search(using=es_client, index=self.index_name).extra(track_total_hits=True).source(excludes=excludes)
-        s = self.gen_es_query(self.request, s)
-        s = s.sort(self._resolve_sort())
+        s = self.gen_es_query(self.request, s, authenticated=is_auth)
+        s = s.sort(self._resolve_sort(authenticated=is_auth))
 
         if include_aggs:
             for bucket_name, field, size in self.aggs_bucket_fields:
@@ -941,7 +950,9 @@ class ESArchiveJSONView(View):
                 if es_pagination["search"]["from"] != search_from:
                     search_result = s[es_pagination["search"]["from"] : es_pagination["search"]["to"]].execute()
 
-                context["hits"] = [self.convert_hit_to_template(c, self.request) for c in search_result]
+                context["hits"] = [
+                    self.convert_hit_to_template(c, self.request, authenticated=is_auth) for c in search_result
+                ]
 
                 context["results"] = {
                     "from": es_pagination["search"]["from"] + 1,
@@ -970,13 +981,14 @@ class ESArchiveJSONView(View):
         return int(ceil(hits / float(per_page)))
 
     @staticmethod
-    def convert_hit_to_template(hit, request):
+    def convert_hit_to_template(hit, request, *, authenticated: bool | None = None):
+        is_auth = double_check_auth(request, UserLongLivedToken.SCOPE_READ)[0] if authenticated is None else authenticated
         hit.pk = hit.meta.id
         hit_as_dict = hit.to_dict()
         hit_as_dict.pop("doc", None)
         hit_as_dict.pop("title_suggest", None)
         hit_as_dict.pop("title_complete", None)
-        if not request.user.is_authenticated:
+        if not is_auth:
             hit_as_dict.pop("create_date", None)
         return hit_as_dict
 
@@ -1001,9 +1013,10 @@ class ESArchiveJSONView(View):
         return _build_facet_data(aggregations, get_args, include_url_args=include_url_args)
 
     @staticmethod
-    def gen_es_query(request, s):
+    def gen_es_query(request, s, *, authenticated: bool | None = None):
+        is_auth = double_check_auth(request, UserLongLivedToken.SCOPE_READ)[0] if authenticated is None else authenticated
         req_dict = request.GET.dict()
-        if not request.user.is_authenticated:
+        if not is_auth:
             s = s.filter("term", public=True)
         if not req_dict:
             return s.filter("match_all")

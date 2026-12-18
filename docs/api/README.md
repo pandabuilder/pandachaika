@@ -332,6 +332,7 @@ Below is the complete list of available commands on `/api/v1/` (and the legacy `
 | `gsp` | Gallery | `?gsp=[&page=1&count=48&...filters]` | Paginated gallery search |
 | `gd` | Gallery | `?gd=<id>` | Detailed gallery object with full archive download info |
 | `as` | Archive/Gallery | `?as=[&...filters]` | Archive search returning grouped gallery objects |
+| `archive-groups` | ArchiveGroup | `?archive-groups[&title=&archive=<id>&group_type=&page=&limit=]` | Paginated archive group listing |
 | `archive-group` | ArchiveGroup | `?archive-group=<id>` | Single archive group with ordered entries |
 | `archive-group-entry` | ArchiveGroupEntry | `?archive-group-entry=<id>` | Single archive group entry |
 | `archive-group-entry-archive` | ArchiveGroupEntry | `?archive-group-entry-archive=<id>` | Archive formatted as a group entry |
@@ -344,6 +345,8 @@ Below is the complete list of available commands on `/api/v1/` (and the legacy `
 | Key | Target | Parameters | Permission | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `update-metadata` | Gallery | `?update-metadata=[&gid=<gid>&provider=<p>]` | `viewer.update_metadata` | Enqueue metadata update for gallery(ies) by `gid`, `gids`, `gallery`, or `archive`; returns `task_id`/`status_url` |
+| `archive-favorite` | UserArchivePrefs | `?archive-favorite=<id>` | Any user | Set or clear the caller's favorite group for an archive (`favorite_group: 0` unfavorites) |
+| `cold-storage-restore` | Archive | `?cold-storage-restore=<id>` | Staff | Queue a cold storage restore for an offloaded archive |
 | `extract-archive` | Archive | `?extract-archive=<id>` | `viewer.expand_archive` | Extract an archive's images |
 | `bookmark` | ArchiveBookmark | `?bookmark` | Any user | Bookmark a page or range of pages of an archive |
 | `reduce-archive` | Archive | `?reduce-archive=<id>` | `viewer.expand_archive` | Remove an archive's extracted images |
@@ -358,6 +361,7 @@ Below is the complete list of available commands on `/api/v1/` (and the legacy `
 | `gallery` | Gallery | `?gallery=<id>` | `viewer.mark_delete_gallery` / `viewer.approve_gallery` | Change gallery status to `deleted`, `denied`, or `normal` by internal ID |
 | `archive-group` | ArchiveGroup | `?archive-group=<group_id>` | `viewer.change_archivegroup` | Update archive group metadata and entries |
 | `archive-group-entry` | ArchiveGroupEntry | `?archive-group-entry=<entry_id>` | `viewer.change_archivegroupentry` | Update an existing archive group entry |
+| `archive-favorite` | UserArchivePrefs | `?archive-favorite=<id>` | Any user | Set the caller's favorite group for an archive (`favorite_group: 0` unfavorites) |
 | `bookmark` | ArchiveBookmark | `?bookmark=<id>` | Owner | Update one of your bookmarks |
 | `wanted-gallery` | WantedGallery | `?wanted-gallery=<id>` | `viewer.change_wantedgallery` | Update an existing wanted gallery |
 

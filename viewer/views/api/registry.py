@@ -57,6 +57,7 @@ from viewer.views.api.handlers.get import (
     handle_get_archive_group,
     handle_get_archive_group_entry,
     handle_get_archive_group_entry_archive,
+    handle_get_archive_groups,
     handle_get_wanted_gallery,
     handle_get_wanted_galleries,
     handle_get_wanted_galleries_search,
@@ -82,8 +83,10 @@ from viewer.views.api.handlers.reader import (
     handle_get_archives_quick,
     handle_get_archives_simple,
     handle_get_me,
+    handle_post_cold_storage_restore,
     handle_post_extract_archive,
     handle_post_reduce_archive,
+    handle_set_archive_favorite,
 )
 from viewer.views.api.handlers.search import handle_get_es_facets, handle_get_es_histogram, handle_get_es_search
 from viewer.services.es_search import MAX_HISTOGRAM_BUCKETS
@@ -556,6 +559,52 @@ GET_COMMANDS: list[Command] = [
             },
         },
     ),
+    # Before the archive command: its archive filter uses the archive parameter.
+    Command(
+        "GET",
+        "archive-groups",
+        handle_get_archive_groups,
+        "Paginated archive groups",
+        TAG_GROUPS,
+        params=(
+            Param("title", "Substring match on the group title."),
+            Param("archive", "Only static groups containing this archive ID.", "integer"),
+            Param("group_type", "static or dynamic."),
+            Param("page", type="integer"),
+            Param("limit", "1-100, default 48.", "integer"),
+        ),
+        description="Lists public archive groups for anonymous callers, or all groups when authenticated.",
+        response={
+            "type": "object",
+            "properties": {
+                "objects": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "integer"},
+                            "title": {"type": "string"},
+                            "title_slug": {"type": "string"},
+                            "details": {"type": "string"},
+                            "position": {"type": ["integer", "null"]},
+                            "public": {"type": "boolean"},
+                            "group_type": {"type": "string", "enum": ["static", "dynamic"]},
+                            "entry_count": {"type": "integer"},
+                            "image": {"type": ["string", "null"]},
+                            "create_date": {"type": "integer"},
+                            "last_modified": {"type": "integer"},
+                            "url": {"type": "string"},
+                        },
+                    },
+                },
+                "has_previous": {"type": "boolean"},
+                "has_next": {"type": "boolean"},
+                "num_pages": {"type": "integer"},
+                "count": {"type": "integer"},
+                "number": {"type": "integer"},
+            },
+        },
+    ),
     Command(
         "GET",
         "archive-reader",
@@ -927,6 +976,48 @@ POST_COMMANDS: list[Command] = [
     ),
     Command(
         "POST",
+        "archive-favorite",
+        handle_set_archive_favorite,
+        "Favorite or unfavorite an archive for the authenticated user",
+        TAG_USER,
+        key_param=_id("archive-favorite", "Archive"),
+        params=(Param("favorite_group", "Favorite group (default 1; 0 unfavorites).", "integer"),),
+        body={
+            "type": "object",
+            "properties": {
+                "favorite_group": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Favorite group number (default 1; 0 removes favorite).",
+                },
+            },
+        },
+        response={
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer"},
+                "favorite_group": {"type": "integer"},
+                "favorite": {"type": "boolean"},
+            },
+        },
+    ),
+    Command(
+        "POST",
+        "cold-storage-restore",
+        handle_post_cold_storage_restore,
+        "Queue a cold storage restore for an offloaded archive",
+        TAG_ARCHIVES,
+        key_param=_id("cold-storage-restore", "Archive"),
+        params=(Param("reason", "Optional reason recorded on the event and task."),),
+        body={
+            "type": "object",
+            "properties": {"reason": {"type": "string", "maxLength": 200}},
+        },
+        description="Staff only. Requires cold storage to be enabled and configured.",
+        queues_tasks=True,
+    ),
+    Command(
+        "POST",
         "extract-archive",
         handle_post_extract_archive,
         "Queue extraction of an archive's images",
@@ -977,6 +1068,33 @@ POST_COMMANDS: list[Command] = [
 ]
 
 PUT_COMMANDS: list[Command] = [
+    Command(
+        "PUT",
+        "archive-favorite",
+        handle_set_archive_favorite,
+        "Set the authenticated user's favorite group for an archive",
+        TAG_USER,
+        key_param=_id("archive-favorite", "Archive"),
+        params=(Param("favorite_group", "Favorite group (default 1; 0 unfavorites).", "integer"),),
+        body={
+            "type": "object",
+            "properties": {
+                "favorite_group": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Favorite group number (default 1; 0 removes favorite).",
+                },
+            },
+        },
+        response={
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer"},
+                "favorite_group": {"type": "integer"},
+                "favorite": {"type": "boolean"},
+            },
+        },
+    ),
     Command(
         "PUT",
         "bookmark",

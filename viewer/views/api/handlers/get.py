@@ -6,7 +6,7 @@ from collections import defaultdict
 from typing import Any
 
 from django.core.paginator import Paginator, EmptyPage
-from django.db.models import Q, QuerySet, Prefetch
+from django.db.models import F, Q, QuerySet, Prefetch
 from django.http import HttpResponse, HttpRequest
 from django.http.request import QueryDict
 from django.urls import reverse
@@ -919,6 +919,96 @@ def handle_get_as(request: HttpRequest, data: QueryDict, user_is_authenticated: 
 
 
 # Get fields from a specific gallery.
+
+
+def handle_get_archive_groups(request: HttpRequest, data: QueryDict, user_is_authenticated: bool) -> HttpResponse:
+    """Paginated archive group listing, optionally filtered by title, archive ID, or group_type."""
+    from viewer.services.archive_groups import attach_group_previews
+
+    qs = ArchiveGroup.objects.select_related("filter_preset").order_by(F("position").asc(nulls_last=True), "pk")
+    if not user_is_authenticated:
+        qs = qs.filter(public=True)
+
+    title = (data.get("title") or "").strip()
+    if title:
+        q_formatted = "%" + title.replace(" ", "%") + "%"
+        qs = qs.filter(title__ss=q_formatted)
+
+    group_type = (data.get("group_type") or "").strip().lower()
+    if group_type:
+        if group_type not in (ArchiveGroup.GroupType.STATIC, ArchiveGroup.GroupType.DYNAMIC):
+            raise ApiError.bad_request("group_type must be 'static' or 'dynamic'.")
+        qs = qs.filter(group_type=group_type)
+
+    raw_archive = data.get("archive")
+    if raw_archive:
+        try:
+            archive_id = int(raw_archive)
+        except ValueError:
+            raise ApiError.bad_request("archive must be an integer.") from None
+        entry_filter = Q(archivegroupentry__archive_id=archive_id)
+        if not user_is_authenticated:
+            entry_filter &= Q(archivegroupentry__archive__public=True)
+        qs = qs.filter(entry_filter).distinct()
+
+    try:
+        per_page = min(100, max(1, int(data.get("limit", "48"))))
+    except ValueError:
+        per_page = 48
+    try:
+        page_number = int(data.get("page", "1"))
+    except ValueError:
+        page_number = 1
+
+    paginator = Paginator(qs, per_page)
+    try:
+        page = paginator.page(page_number)
+    except EmptyPage:
+        page = paginator.page(paginator.num_pages)
+
+    page_groups = list(page)
+    api_user = get_api_context(request).user if user_is_authenticated else None
+    attach_group_previews(
+        page_groups,
+        authenticated=user_is_authenticated,
+        user=api_user,
+        preview_limit=1,
+    )
+
+    objects: list[dict[str, Any]] = []
+    for group in page_groups:
+        preview_entries = getattr(group, "preview_entries", [])
+        cover_url = None
+        if preview_entries:
+            first_archive = preview_entries[0].archive
+            if first_archive and first_archive.thumbnail:
+                cover_url = request.build_absolute_uri(first_archive.thumbnail.url)
+        objects.append(
+            {
+                "id": group.pk,
+                "title": group.title,
+                "title_slug": group.title_slug,
+                "details": group.details or "",
+                "position": group.position,
+                "public": group.public,
+                "group_type": group.group_type,
+                "entry_count": getattr(group, "archive_count", 0),
+                "image": cover_url,
+                "create_date": int(timestamp_or_zero(group.create_date)),
+                "last_modified": int(timestamp_or_zero(group.last_modified)),
+                "url": request.build_absolute_uri(reverse("viewer:archive-group", args=[group.title_slug])),
+            }
+        )
+
+    payload = {
+        "objects": objects,
+        "has_previous": page.has_previous(),
+        "has_next": page.has_next(),
+        "num_pages": paginator.num_pages,
+        "count": paginator.count,
+        "number": page.number,
+    }
+    return HttpResponse(json.dumps(payload, sort_keys=True, ensure_ascii=False), content_type="application/json; charset=utf-8")
 
 
 def handle_get_archive_group(request: HttpRequest, data: QueryDict, user_is_authenticated: bool):

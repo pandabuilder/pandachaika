@@ -7,6 +7,7 @@
 
 from typing import Any
 
+from django.conf import settings
 from django.contrib.auth.models import AnonymousUser, User
 from django.core.paginator import EmptyPage, Paginator
 from django.db.models import Q, QuerySet
@@ -16,7 +17,8 @@ from django.urls import reverse
 
 from core.base.types import DataDict
 from core.base.utilities import str_to_int, timestamp_or_zero
-from viewer.models import Archive, ArchiveTag, Image
+from viewer.models import Archive, ArchiveTag, Image, UserArchivePrefs
+from viewer.services import cold_storage
 from viewer.services.archive_reader import (
     annotate_streamable,
     fill_page_dimensions,
@@ -27,7 +29,12 @@ from viewer.services.archive_reader import (
 from viewer.services.bookmarks import filter_favorite_archives
 from viewer.services.reading_history import instance_enabled, last_read, tracking_info
 from viewer.views.api.auth import get_api_context, require_user
-from viewer.views.api.common import MAX_ANON_UNPAGINATED_ARCHIVES, _get_int, parse_bool_from_data_or_body
+from viewer.views.api.common import (
+    MAX_ANON_UNPAGINATED_ARCHIVES,
+    _get_int,
+    get_str_from_data_or_body,
+    parse_bool_from_data_or_body,
+)
 from viewer.views.api.errors import ApiError, json_response
 from viewer.views.api.filters import MAX_API_TAG_FILTERS, simple_archive_filter
 from viewer.views.api.handlers.tasks import task_reference
@@ -121,6 +128,7 @@ def get_archive_data(data: QueryDict) -> "QuerySet[Archive]":
 def archives_page_to_json(
     archives_list: "QuerySet[Archive]", request: HttpRequest, data: QueryDict, user_is_authenticated: bool = False
 ) -> dict[str, Any]:
+    archives_list = archives_list.select_related("gallery")
     if read_from_zip_enabled(user_is_authenticated):
         archives_list = annotate_streamable(archives_list)
     try:
@@ -137,11 +145,39 @@ def archives_page_to_json(
     except EmptyPage:
         # If page is out of range (e.g. 9999), deliver last page of results.
         archives = paginator.page(paginator.num_pages)
+
+    page_archives = list(archives)
+    fav_map: dict[int, int] = {}
+    user = get_api_context(request).user if user_is_authenticated else None
+    if user is not None and page_archives:
+        fav_map = dict(
+            UserArchivePrefs.objects.filter(
+                user=user, archive_id__in=[archive.pk for archive in page_archives]
+            ).values_list("archive_id", "favorite_group")
+        )
+
     return {
         "objects": [
             {
                 "id": archive.pk,
                 "title": archive.title,
+                "title_jpn": archive.title_jpn or "",
+                "category": archive.gallery.category if archive.gallery else "",
+                "rating": (
+                    float(str_to_int(archive.gallery.rating))
+                    if archive.gallery and archive.gallery.rating
+                    else None
+                ),
+                "posted": (
+                    int(timestamp_or_zero(archive.gallery.posted))
+                    if archive.gallery and archive.gallery.posted
+                    else None
+                ),
+                "create_date": int(timestamp_or_zero(archive.create_date)) if user_is_authenticated else None,
+                "source_type": archive.source_type or "",
+                "reason": archive.reason or "",
+                "gallery": archive.gallery_id,
+                "public": archive.public,
                 "filecount": archive.filecount,
                 "filesize": archive.filesize,
                 "download": request.build_absolute_uri(reverse("viewer:archive-download", args=(archive.pk,))),
@@ -152,8 +188,12 @@ def archives_page_to_json(
                 "tags": archive.tag_list_sorted(),
                 "extracted": archive.extracted,
                 "readable": is_readable(archive, user_is_authenticated),
+                "cold_stored": archive.is_cold_stored,
+                "binned": archive.binned,
+                "file_deleted": archive.file_deleted,
+                "favorite_group": fav_map.get(archive.pk, 0),
             }
-            for archive in archives
+            for archive in page_archives
         ],
         "has_previous": archives.has_previous(),
         "has_next": archives.has_next(),
@@ -186,11 +226,16 @@ def handle_get_archive_reader(request: HttpRequest, data: QueryDict, user_is_aut
 
     # Where the user's latest reading session of the archive stopped, to offer resuming there.
     last_read_info = None
+    favorite_group = 0
     user = get_api_context(request).user
-    if user is not None and instance_enabled():
-        latest = last_read(user, archive.pk)
-        if latest is not None:
-            last_read_info = {"position": latest.last_position, "date": int(timestamp_or_zero(latest.last_activity))}
+    if user is not None:
+        if instance_enabled():
+            latest = last_read(user, archive.pk)
+            if latest is not None:
+                last_read_info = {"position": latest.last_position, "date": int(timestamp_or_zero(latest.last_activity))}
+        pref = UserArchivePrefs.objects.filter(user=user, archive=archive).only("favorite_group").first()
+        if pref is not None:
+            favorite_group = pref.favorite_group
 
     start_image = None
     readable = is_readable(archive, user_is_authenticated)
@@ -212,6 +257,11 @@ def handle_get_archive_reader(request: HttpRequest, data: QueryDict, user_is_aut
             "category": archive.gallery.category if archive.gallery else "",
             "uploader": archive.gallery.uploader if archive.gallery else "",
             "posted": int(timestamp_or_zero(archive.gallery.posted)) if archive.gallery else "",
+            "create_date": int(timestamp_or_zero(archive.create_date)) if user_is_authenticated else None,
+            "source_type": archive.source_type or "",
+            "reason": archive.reason or "",
+            "gallery": archive.gallery_id,
+            "public": archive.public,
             "filecount": archive.filecount,
             "filesize": archive.filesize,
             "download": request.build_absolute_uri(reverse("viewer:archive-download", args=(archive.pk,))),
@@ -223,6 +273,10 @@ def handle_get_archive_reader(request: HttpRequest, data: QueryDict, user_is_aut
             "tags": archive.tag_list_sorted(),
             "extracted": archive.extracted,
             "readable": readable,
+            "cold_stored": archive.is_cold_stored,
+            "binned": archive.binned,
+            "file_deleted": archive.file_deleted,
+            "favorite_group": favorite_group,
             "image": (request.build_absolute_uri(archive.thumbnail.url) if archive.thumbnail else None),
             "lastPosition": int(archive.image_set.count()) or archive.filecount,
             "lastRead": last_read_info,
@@ -331,6 +385,7 @@ def handle_get_archives_browse(request: HttpRequest, data: QueryDict, user_is_au
         user_is_authenticated,
         force_private=user_is_authenticated,
         max_tags=MAX_API_TAG_FILTERS,
+        user=api_user,
     )
     if "extracted" in data:
         archives_list_filtered = archives_list_filtered.filter(extracted=True)
@@ -353,14 +408,128 @@ def handle_get_archives_simple(request: HttpRequest, data: QueryDict, user_is_au
 
 
 def handle_get_me(request: HttpRequest, data: QueryDict, user_is_authenticated: bool) -> HttpResponse:
-    """The authenticated user."""
+    """The authenticated user, their key API permissions, and enabled instance features."""
     user = require_user(request)
+    cold_available = cold_storage.is_available()
     return json_response(
         {
             "id": user.pk,
             "username": user.username,
             "is_staff": user.is_staff,
             "reading_history": tracking_info(user),
+            "permissions": {
+                "expand_archive": bool(user.is_staff or user.has_perm("viewer.expand_archive")),
+                "delete_archive": bool(user.is_staff or user.has_perm("viewer.delete_archive")),
+                "update_metadata": bool(user.is_staff or user.has_perm("viewer.update_metadata")),
+                "use_remote_api": bool(user.is_staff or user.has_perm("viewer.use_remote_api")),
+                "change_archivegroup": bool(user.is_staff or user.has_perm("viewer.change_archivegroup")),
+                "download_history": bool(user.is_staff or user.has_perm("viewer.download_history")),
+                "view_marks": bool(user.is_staff or user.has_perm("viewer.view_marks")),
+                "cold_storage": bool(user.is_staff and cold_available),
+            },
+            "features": {
+                "elasticsearch_enabled": bool(
+                    getattr(settings, "ES_ENABLED", False) and getattr(settings, "ES_CLIENT", None)
+                ),
+                "cold_storage_enabled": cold_available,
+                "viewer_read_from_zip": bool(settings.CRAWLER_SETTINGS.viewer_read_from_zip),
+                "reading_history_enabled": instance_enabled(),
+            },
+        }
+    )
+
+
+def handle_set_archive_favorite(
+    request: HttpRequest, data: QueryDict, body: dict, user: User | AnonymousUser | None
+) -> HttpResponse:
+    """Set or clear the authenticated user's favorite group for an archive (0 unfavorites)."""
+    if not isinstance(user, User):
+        raise ApiError.not_authenticated()
+    archive_id = _archive_id(data, "archive-favorite")
+    try:
+        archive = Archive.objects.get(pk=archive_id)
+    except Archive.DoesNotExist:
+        raise ApiError.not_found("Archive does not exist.") from None
+
+    raw_group: Any = body.get("favorite_group") if isinstance(body, dict) and "favorite_group" in body else None
+    if raw_group is None and "favorite_group" in data and data.get("favorite_group") != "":
+        raw_group = data.get("favorite_group")
+    if raw_group is None:
+        favorite_group = 1
+    else:
+        if isinstance(raw_group, bool):
+            raise ApiError.bad_request("favorite_group must be a non-negative integer.")
+        try:
+            favorite_group = int(raw_group)
+        except (ValueError, TypeError):
+            raise ApiError.bad_request("favorite_group must be a non-negative integer.") from None
+        if favorite_group < 0:
+            raise ApiError.bad_request("favorite_group must be a non-negative integer.")
+
+    prefs, _ = UserArchivePrefs.objects.update_or_create(
+        user=user,
+        archive=archive,
+        defaults={"favorite_group": favorite_group},
+    )
+    return json_response(
+        {
+            "id": archive.pk,
+            "favorite_group": prefs.favorite_group,
+            "favorite": prefs.favorite_group > 0,
+        }
+    )
+
+
+def handle_post_cold_storage_restore(
+    request: HttpRequest, data: QueryDict, body: dict, user: User | AnonymousUser | None
+) -> HttpResponse:
+    """Queue a cold storage restore for an offloaded archive (staff only)."""
+    if not isinstance(user, User):
+        raise ApiError.not_authenticated()
+    if not user.is_staff:
+        raise ApiError.forbidden("Not authorized")
+    if not cold_storage.is_available():
+        raise ApiError.bad_request("Cold storage is not enabled or configured.")
+
+    archive_id = _archive_id(data, "cold-storage-restore")
+    try:
+        archive = Archive.objects.get(pk=archive_id)
+    except Archive.DoesNotExist:
+        raise ApiError.not_found("Archive does not exist.") from None
+
+    if not archive.is_cold_stored:
+        return json_response(
+            {
+                "result": "warning",
+                "message": f"Archive: {archive_id} is not in cold storage.",
+                "task_id": None,
+                "status_url": None,
+            }
+        )
+
+    active_task = client.get_active_archive_task(archive.pk, cold_storage.RESTORE_TASK)
+    if active_task is not None:
+        return json_response(
+            {
+                "result": "queued",
+                "message": "Cold storage restore is already queued.",
+                **task_reference(request, active_task),
+            }
+        )
+
+    reason = get_str_from_data_or_body(data, body, "reason")[:200]
+    task = client.enqueue(
+        args=[archive.pk],
+        task_type=cold_storage.RESTORE_TASK,
+        user=user,
+        reason=reason,
+        event_action=cold_storage.RESTORE_EVENT,
+    )
+    return json_response(
+        {
+            "result": "queued",
+            "message": "Cold storage restore queued.",
+            **task_reference(request, task),
         }
     )
 

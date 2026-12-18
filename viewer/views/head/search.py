@@ -7,6 +7,7 @@ from random import randint
 from typing import Any
 
 from django.contrib import messages
+from django.contrib.auth.models import AnonymousUser, User
 from django.core.paginator import EmptyPage, InvalidPage, Paginator
 from django.db.models import Avg, Count, Exists, F, Max, Min, OuterRef, Q, QuerySet, Sum
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
@@ -309,6 +310,7 @@ def filter_archives(
     authenticated: bool,
     force_private: bool = False,
     max_tags: int | None = None,
+    user: User | AnonymousUser | None = None,
 ) -> QuerySet[Archive]:
     """Filter results through parameters
     and return results list.
@@ -401,13 +403,14 @@ def filter_archives(
             max_tags=max_tags,
         )
 
-    if (
-        "only_favorites" in request_filters
-        and request_filters["only_favorites"]
-        and authenticated
-        and isinstance(request.user.id, int)
-    ):
-        results = filter_favorite_archives(results, request.user.id)
+    effective_user = user if user is not None else request.user
+    raw_only_favorites = request_filters.get("only_favorites", "")
+    only_favorites_enabled = bool(raw_only_favorites) and str(raw_only_favorites).strip().lower() not in (
+        "0",
+        "false",
+    )
+    if only_favorites_enabled and authenticated and isinstance(effective_user.id, int):
+        results = filter_favorite_archives(results, effective_user.id)
 
     if "archive-group" in request_filters and request_filters["archive-group"]:
         try:
@@ -421,7 +424,7 @@ def filter_archives(
                     dynamic_qs = resolve_group_archives(
                         archive_group_instance,
                         authenticated=authenticated,
-                        user=request.user if authenticated else None,
+                        user=effective_user if authenticated else None,
                     )
                     results = results.filter(pk__in=dynamic_qs.values("pk"))
                     if "group-order" in request_filters and request_filters["group-order"]:
