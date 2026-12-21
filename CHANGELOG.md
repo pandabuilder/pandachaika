@@ -31,10 +31,8 @@ Crawler configuration that staff change from the web UI moves from `settings.yam
 
 ### Changed
 
+- **Smaller image viewer and archive groups bundles**: the chaika-apps `image-viewer` (`/new-image-viewer/`) and `archive-groups` bundles drop libraries they only used a little of (`qs`, `react-router`, `react-slick` / `slick-carousel`, `react-hotkeys-hook`, `lodash.debounce`) for small built-in code: the image viewer's JS goes from about 163 kB to 124 kB gzipped and its CSS from 53 kB to 41 kB (slick's styles and icon fonts, and the `ajax-loader.gif` / `slick.svg` assets are gone), and archive groups' JS from about 103 kB to 88 kB. The covers strip (`c`) is now a plain scrolling row centered on the current page, with arrows: clicking a cover or an arrow goes to that page, and scrolling the row no longer turns pages. Shortcuts, links, the back button and the queue's query string work as before.
 - **Per-connection `remote_torrent_dir`**: an `ftp_configs` entry used for torrent transfers now uses its own `remote_torrent_dir`, falling back to the one in the `ftps` section when it doesn't set one. Before, the `ftps` section's folder was always used, whatever the entry.
-
-### Changed
-
 - **Applying `settings.yaml` reloads it in every process**: "Apply changes" in the settings editor and the "Apply settings file" tool (was "Reload settings file") validate the file, then bump a generation in the database. Every web server worker (on its next request) and worker runner (in its loop and before each task) reloads the file within 5 seconds. Before, only the web server worker that handled the request reloaded it, and the workers needed a restart. Keys read only when a process starts (database, Django and logging settings, static and media locations, the web server bind address, the schedulers' enable flags and intervals) still need a restart. The result names them and which process to restart, and the settings editor shows a "Restart web server" button when the web server needs it, and how many workers have loaded the new file. An invalid file isn't applied.
 
 ## [2.3.0] - 2026-12-15
