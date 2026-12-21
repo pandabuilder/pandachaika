@@ -302,7 +302,7 @@
         <button type="button" class="btn btn-sm btn-pg-primary" data-action="save" id="btn-save" title="Save changes (Ctrl+S / Cmd+S)">
           <i class="fas fa-save me-1"></i>Save
         </button>
-        <button type="button" class="btn btn-sm btn-pg" data-action="reload" id="btn-reload" title="Reload configuration into web server memory (Note: to apply changes to background workers, you need to restart them)">
+        <button type="button" class="btn btn-sm btn-pg" data-action="reload" id="btn-reload" title="Reload the saved settings.yaml in every process (web server and workers)">
           <i class="fas fa-sync-alt me-1"></i>Apply changes
         </button>
         <button type="button" class="btn btn-sm btn-pg" data-action="reread" id="btn-reread" title="Discard unsaved changes and reread from disk">
@@ -310,9 +310,6 @@
         </button>
         <button type="button" class="btn btn-sm btn-pg" data-action="validate" id="btn-validate" title="Validate current content against Pydantic schema">
           <i class="fas fa-stethoscope me-1"></i>Validate now
-        </button>
-        <button type="button" class="btn btn-sm btn-pg" id="btn-preview-ban-filters" data-preview-url="{% url 'viewer:api-ban-filters-preview' %}" title="Dry-run general.banned_tags, banned_uploaders, and banned_search_queries from this YAML against the gallery database">
-          <i class="fas fa-shield-alt me-1"></i>Preview Ban Filters
         </button>
       </div>
 
@@ -326,15 +323,23 @@
       </div>
     </div>
 
-    <!-- Background Worker Restart Notice -->
-    <div class="alert alert-info py-2 px-3 mb-3 d-flex align-items-center justify-content-between" style="font-size: 0.875rem;">
+    <!-- Apply / restart notice -->
+    <div class="alert alert-info py-2 px-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2" style="font-size: 0.875rem;">
       <div>
         <i class="fas fa-info-circle me-1"></i>
-        <strong>Note:</strong> "Apply changes" reloads configuration in web server memory. To apply changes to background workers, you need to restart them.
+        "Save" writes the file; "Apply changes" makes every process (web server and workers) reload it within seconds.
+        A few keys are only read when a process starts (database, Elasticsearch, mail, URLs, scheduler timers...):
+        applying tells you which process to restart for them.
+        <div class="small mt-1" id="config-reload-status"></div>
       </div>
-      <button type="button" class="btn btn-sm btn-outline-dark ms-2 text-nowrap" id="btn-restart-workers-settings" title="Restart background workers to load updated settings">
-        <i class="fas fa-redo-alt me-1"></i>Restart Workers
-      </button>
+      <div class="d-flex gap-2">
+        <button type="button" class="btn btn-sm btn-outline-dark text-nowrap d-none" id="btn-restart-web-settings" title="Restart the web server workers to load the keys read at startup">
+          <i class="fas fa-redo-alt me-1"></i>Restart Web Server
+        </button>
+        <button type="button" class="btn btn-sm btn-outline-dark text-nowrap" id="btn-restart-workers-settings" title="Restart background workers to load the keys read at startup">
+          <i class="fas fa-redo-alt me-1"></i>Restart Workers
+        </button>
+      </div>
     </div>
 
     <!-- Feedback notification container -->
@@ -437,122 +442,6 @@
           <button type="button" class="btn btn-danger btn-sm" id="btn-confirm-force-save">
             <i class="fas fa-exclamation-circle me-1"></i>Save Anyway (Force)
           </button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Modal: Dry-Run Preview Global Ban Filters -->
-  <div class="modal fade dm-modal" id="banFiltersPreviewModal" tabindex="-1" aria-labelledby="banFiltersPreviewModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-xl modal-dialog-scrollable">
-      <div class="modal-content">
-        <div class="modal-header">
-          <h5 class="modal-title" id="banFiltersPreviewModalLabel">
-            <i class="fas fa-shield-alt text-info me-2"></i>Global Ban Filters Dry-Run Preview
-          </h5>
-          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-        </div>
-        <div class="modal-body" id="bf-modal-body" style="background-color: var(--pg-bg-darkest);">
-          <div id="bf-modal-loading" class="text-center py-4" style="color: var(--pg-accent-code);">
-            <div class="spinner-border spinner-border-sm me-2" role="status"></div>
-            Evaluating ban filters from editor YAML against existing galleries...
-          </div>
-          <div id="bf-modal-error" class="alert alert-danger small d-none mb-2"></div>
-          <div id="bf-modal-content" class="d-none">
-            <div id="bf-modal-warnings" class="mb-2"></div>
-            <div class="row g-2 mb-3">
-              <div class="col-6 col-md-3">
-                <div class="dm-stat">
-                  <div class="dm-lbl">Matched galleries</div>
-                  <div class="dm-val text-info" id="bf-modal-count">0</div>
-                  <div class="dm-stat-sub" id="bf-modal-share"></div>
-                </div>
-              </div>
-              <div class="col-6 col-md-3">
-                <div class="dm-stat">
-                  <div class="dm-lbl">With local archives</div>
-                  <div class="dm-val text-warning" id="bf-modal-archives">0</div>
-                  <div class="dm-stat-sub">matched &amp; archived</div>
-                </div>
-              </div>
-              <div class="col-6 col-md-3">
-                <div class="dm-stat">
-                  <div class="dm-lbl">By rule type</div>
-                  <div class="fs-5 fw-bold mt-1" id="bf-modal-types">0 / 0 / 0</div>
-                  <div class="dm-stat-sub">tags / uploaders / queries</div>
-                </div>
-              </div>
-              <div class="col-6 col-md-3">
-                <div class="dm-stat">
-                  <div class="dm-lbl">Delta vs active</div>
-                  <div class="dm-val text-info" id="bf-modal-delta">0</div>
-                  <div class="dm-stat-sub" id="bf-modal-delta-sub"></div>
-                </div>
-              </div>
-            </div>
-
-            <div id="bf-modal-diff" class="p-2 rounded mb-3 small d-none" style="background: var(--pg-bg-inset); border: 1px solid var(--pg-border);"></div>
-
-            <div class="row g-2 mb-3">
-              <div class="col-md-4">
-                <div class="dm-card mb-0 overflow-hidden">
-                  <div class="dm-card-header py-1 px-2 small">Banned tags</div>
-                  <div style="max-height: 12rem; overflow-y: auto;">
-                    <table class="table table-dm table-sm mb-0 small"><tbody id="bf-modal-bd-tags"></tbody></table>
-                  </div>
-                </div>
-              </div>
-              <div class="col-md-4">
-                <div class="dm-card mb-0 overflow-hidden">
-                  <div class="dm-card-header py-1 px-2 small">Banned uploaders</div>
-                  <div style="max-height: 12rem; overflow-y: auto;">
-                    <table class="table table-dm table-sm mb-0 small"><tbody id="bf-modal-bd-uploaders"></tbody></table>
-                  </div>
-                </div>
-              </div>
-              <div class="col-md-4">
-                <div class="dm-card mb-0 overflow-hidden">
-                  <div class="dm-card-header py-1 px-2 small">Banned search queries</div>
-                  <div style="max-height: 12rem; overflow-y: auto;">
-                    <table class="table table-dm table-sm mb-0 small"><tbody id="bf-modal-bd-queries"></tbody></table>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="dm-card mb-0 overflow-hidden">
-              <div class="dm-card-header py-1 px-2 small d-flex justify-content-between">
-                <span>Sample matching galleries</span>
-                <span id="bf-modal-sample-sub" class="dm-muted"></span>
-              </div>
-              <div class="table-responsive">
-                <table class="table table-dm table-hover table-sm mb-0 small">
-                  <thead>
-                    <tr>
-                      <th>Gallery</th>
-                      <th>Provider</th>
-                      <th class="text-end">Pages</th>
-                      <th>Uploader</th>
-                      <th class="text-center">Archives</th>
-                      <th>Ban reason(s)</th>
-                    </tr>
-                  </thead>
-                  <tbody id="bf-modal-samples"></tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="modal-footer d-flex justify-content-between">
-          <a href="{% url 'viewer:ban-filters-preview' %}" class="btn btn-sm btn-pg" target="_blank" rel="noopener">
-            <i class="fas fa-external-link-alt me-1"></i>Open Standalone Sandbox
-          </a>
-          <div>
-            <button type="button" class="btn btn-sm btn-pg me-1" id="btn-rerun-ban-preview">
-              <i class="fas fa-sync-alt me-1"></i>Re-run Preview
-            </button>
-            <button type="button" class="btn btn-sm btn-pg" data-bs-dismiss="modal">Close</button>
-          </div>
         </div>
       </div>
     </div>
@@ -802,7 +691,7 @@
 
         if (ok) {
           markDirty(false);
-          showAlert('<i class="fas fa-check-circle me-1"></i> Settings saved successfully to disk.', 'success');
+          showAlert('<i class="fas fa-check-circle me-1"></i> Settings saved to disk. Click "Apply changes" to load them in every process.', 'success');
           if (forceSaveModal) {
             forceSaveModal.hide();
           }
@@ -853,8 +742,44 @@
     editor.focus();
   }
 
-  // --- Reload Settings in memory ---
+  // --- Apply settings.yaml in every process ---
+  const reloadStatusEl = document.getElementById("config-reload-status");
+  const restartWebButton = document.getElementById("btn-restart-web-settings");
+  let reloadPollTimer = null;
+
+  function renderReloadStatus(status) {
+    if (!reloadStatusEl || !status) return;
+    if (!status.generation) {
+      reloadStatusEl.textContent = '';
+      return;
+    }
+    const workers = status.workers || [];
+    let text = `Applied generation ${status.generation}`;
+    if (status.requested_at) text += ` (${new Date(status.requested_at).toLocaleString()}${status.requested_by ? ', by ' + status.requested_by : ''})`;
+    text += workers.length
+      ? `: ${status.workers_current}/${workers.length} worker runner(s) reloaded it.`
+      : ': no worker runner is running.';
+    reloadStatusEl.textContent = text;
+    return workers.length > 0 && status.workers_current < workers.length;
+  }
+
+  function pollReloadStatus(remaining) {
+    clearTimeout(reloadPollTimer);
+    fetch('../../tools-api/config_reload_status/', { credentials: 'same-origin' })
+      .then(res => res.json())
+      .then(status => {
+        const pending = renderReloadStatus(status);
+        if (pending && remaining > 0) {
+          reloadPollTimer = setTimeout(() => pollReloadStatus(remaining - 1), 3000);
+        }
+      })
+      .catch(() => {});
+  }
+
   function reloadSettings() {
+    if (isDirty) {
+      showAlert('<i class="fas fa-exclamation-triangle me-1"></i> There are unsaved changes: "Apply changes" loads the saved file. Save first to apply them.', 'warning');
+    }
     reloadButton.classList.add('disabled');
     fetch('../../tools-api/reload_settings/', {
       method: 'POST',
@@ -863,16 +788,46 @@
       },
       credentials: 'same-origin',
     })
-      .then(res => res.json())
-      .then(response => {
+      .then(res => res.json().then(body => ({ ok: res.ok, body })))
+      .then(({ ok, body }) => {
         reloadButton.classList.remove('disabled');
-        showAlert('<i class="fas fa-sync-alt me-1"></i> Configuration reloaded into running server memory. <strong>Note:</strong> To apply changes to background workers, you need to restart them.', 'info');
+        if (!ok) {
+          showAlert('<i class="fas fa-exclamation-triangle me-1"></i> ' + escapeHtml(body.error || 'Failed to apply the settings.'), 'danger');
+          return;
+        }
+        const restart = body.restart_needed || {};
+        const scopes = Object.keys(restart);
+        // Keep the restart instructions on screen until dismissed.
+        showAlert('<i class="fas fa-sync-alt me-1"></i> ' + escapeHtml(body.message || 'Settings applied.'), scopes.length ? 'warning' : 'success', scopes.length ? 0 : 5000);
+        if (restartWebButton) restartWebButton.classList.toggle('d-none', !restart.web);
+        pollReloadStatus(10);
       })
       .catch(() => {
         reloadButton.classList.remove('disabled');
-        showAlert('Failed to reload configuration into memory.', 'danger');
+        showAlert('Failed to apply the settings.', 'danger');
       });
   }
+
+  if (restartWebButton) {
+    restartWebButton.addEventListener('click', () => {
+      restartWebButton.classList.add('disabled');
+      fetch('../../tools-api/restart_viewer/', {
+        method: 'POST',
+        headers: { 'X-CSRFToken': csrftoken },
+        credentials: 'same-origin',
+      })
+        .then(res => res.json().then(body => ({ ok: res.ok, body })))
+        .then(({ ok, body }) => {
+          restartWebButton.classList.remove('disabled');
+          showAlert(escapeHtml(ok ? (body.message || 'Web server restart requested.') : (body.error || 'Could not restart the web server.')), ok ? 'success' : 'danger');
+        })
+        .catch(() => {
+          restartWebButton.classList.remove('disabled');
+          showAlert('Failed to request a web server restart.', 'danger');
+        });
+    });
+  }
+  pollReloadStatus(0);
 
   // --- Restart Background Workers ---
   const restartWorkersButton = document.getElementById("btn-restart-workers-settings");
@@ -1130,147 +1085,6 @@
         if (bsModal) bsModal.hide();
       }
     });
-  }
-
-  // --- Global Ban Filters Dry-Run Preview ---
-  const previewBanBtn = document.getElementById("btn-preview-ban-filters");
-  const rerunBanBtn = document.getElementById("btn-rerun-ban-preview");
-  const banModalEl = document.getElementById("banFiltersPreviewModal");
-  const banModal = banModalEl ? new bootstrap.Modal(banModalEl) : null;
-
-  function renderBanBreakdownRows(tbody, rows, emptyLabel, type) {
-    if (!rows || !rows.length) {
-      tbody.innerHTML = `<tr><td colspan="2" class="text-center text-muted py-2">${escapeHtml(emptyLabel)}</td></tr>`;
-      return;
-    }
-    tbody.innerHTML = rows.map(row => {
-      const badges = [];
-      if (row.is_new) badges.push('<span class="badge bg-info text-dark ms-1">new</span>');
-      if (type === 'tag' && row.exists === false) badges.push('<span class="badge bg-warning text-dark ms-1">not in DB</span>');
-      if (type === 'query' && row.error) badges.push(`<div class="text-danger mt-1">${escapeHtml(row.error)}</div>`);
-      let countHtml;
-      if (type === 'query' && row.evaluated === false) {
-        countHtml = row.error ? '<span class="badge bg-danger">error</span>' : '<span class="text-muted">n/a</span>';
-      } else {
-        countHtml = `<strong>${Number(row.count || 0).toLocaleString()}${row.capped ? '+' : ''}</strong>`;
-      }
-      return `<tr><td><code>${escapeHtml(row.value)}</code>${badges.join('')}</td><td class="text-end">${countHtml}</td></tr>`;
-    }).join('');
-  }
-
-  function runBanFiltersPreview() {
-    if (!previewBanBtn) return;
-    const url = previewBanBtn.getAttribute("data-preview-url");
-    const loadingEl = document.getElementById("bf-modal-loading");
-    const errEl = document.getElementById("bf-modal-error");
-    const contentEl = document.getElementById("bf-modal-content");
-    loadingEl.classList.remove("d-none");
-    errEl.classList.add("d-none");
-    contentEl.classList.add("d-none");
-
-    fetch(url, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: {
-        "X-CSRFToken": csrftoken,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        yaml_data: editor.getValue(),
-        compare_with_active: true,
-      }),
-    })
-      .then(res => res.json().then(data => ({ ok: res.ok, data })))
-      .then(({ ok, data }) => {
-        loadingEl.classList.add("d-none");
-        if (!ok || !data.valid) {
-          errEl.textContent = data.error || "Could not evaluate ban filters.";
-          errEl.classList.remove("d-none");
-          return;
-        }
-        const warnEl = document.getElementById("bf-modal-warnings");
-        warnEl.innerHTML = (data.warnings || []).map(w =>
-          `<div class="alert alert-warning py-1 px-2 small mb-1"><i class="fas fa-exclamation-triangle me-1"></i>${escapeHtml(w)}</div>`
-        ).join("");
-
-        document.getElementById("bf-modal-count").textContent = Number(data.count || 0).toLocaleString();
-        document.getElementById("bf-modal-share").textContent =
-          `${data.match_percentage}% of ${Number(data.total_eligible || 0).toLocaleString()} eligible`;
-        document.getElementById("bf-modal-archives").textContent = Number(data.with_archives_count || 0).toLocaleString();
-        const bt = data.by_type || {};
-        document.getElementById("bf-modal-types").textContent =
-          `${Number(bt.tags || 0).toLocaleString()} / ${Number(bt.uploaders || 0).toLocaleString()} / ${Number(bt.search_queries || 0).toLocaleString()}`;
-
-        const diff = data.diff;
-        const deltaEl = document.getElementById("bf-modal-delta");
-        const deltaSub = document.getElementById("bf-modal-delta-sub");
-        const diffBox = document.getElementById("bf-modal-diff");
-        if (diff && diff.has_changes) {
-          deltaEl.textContent = `+${Number(diff.newly_matched_count || 0).toLocaleString()}`;
-          deltaSub.textContent = "newly matched vs active";
-          const parts = [];
-          const fmt = (lbl, added, removed) => {
-            if (!added.length && !removed.length) return;
-            const tags = [
-              ...added.map(x => `<span class="badge bg-success me-1">+ ${escapeHtml(x)}</span>`),
-              ...removed.map(x => `<span class="badge bg-danger me-1">&minus; ${escapeHtml(x)}</span>`),
-            ];
-            parts.push(`<div><strong class="me-1">${escapeHtml(lbl)}:</strong> ${tags.join("")}</div>`);
-          };
-          fmt("banned_tags", diff.added_tags || [], diff.removed_tags || []);
-          fmt("banned_uploaders", diff.added_uploaders || [], diff.removed_uploaders || []);
-          fmt("banned_search_queries", diff.added_search_queries || [], diff.removed_search_queries || []);
-          diffBox.innerHTML = parts.join("");
-          diffBox.classList.remove("d-none");
-        } else {
-          deltaEl.textContent = "0";
-          deltaSub.textContent = "matches active config";
-          diffBox.classList.add("d-none");
-        }
-
-        const bd = data.breakdown || {};
-        renderBanBreakdownRows(document.getElementById("bf-modal-bd-tags"), bd.banned_tags, "None", "tag");
-        renderBanBreakdownRows(document.getElementById("bf-modal-bd-uploaders"), bd.banned_uploaders, "None", "uploader");
-        renderBanBreakdownRows(document.getElementById("bf-modal-bd-queries"), bd.banned_search_queries, "None", "query");
-
-        const sample = data.sample || [];
-        document.getElementById("bf-modal-sample-sub").textContent =
-          sample.length ? `Showing ${sample.length} of ${Number(data.count || 0).toLocaleString()}` : "0 matches";
-        const tbody = document.getElementById("bf-modal-samples");
-        if (!sample.length) {
-          tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">No eligible galleries matched these ban filters.</td></tr>';
-        } else {
-          tbody.innerHTML = sample.map(item => {
-            const reasons = (item.reasons || []).map(r => `<span class="badge bg-danger me-1">${escapeHtml(r)}</span>`).join("");
-            const arch = item.archive_count > 0 ? `<span class="badge bg-warning text-dark">${escapeHtml(item.archive_count)}</span>` : '<span class="text-muted">0</span>';
-            return `<tr>
-              <td><a href="${escapeHtml(item.url)}" target="_blank" rel="noopener" class="text-info">${escapeHtml(item.title)}</a></td>
-              <td><span class="badge bg-secondary">${escapeHtml(item.provider)}</span></td>
-              <td class="text-end">${escapeHtml(item.filecount)}</td>
-              <td>${item.uploader ? `<code>${escapeHtml(item.uploader)}</code>` : '<span class="text-muted">&mdash;</span>'}</td>
-              <td class="text-center">${arch}</td>
-              <td>${reasons}</td>
-            </tr>`;
-          }).join("");
-        }
-
-        contentEl.classList.remove("d-none");
-      })
-      .catch(err => {
-        loadingEl.classList.add("d-none");
-        errEl.textContent = String(err);
-        errEl.classList.remove("d-none");
-      });
-  }
-
-  if (previewBanBtn && banModal) {
-    previewBanBtn.addEventListener("click", () => {
-      banModal.show();
-      runBanFiltersPreview();
-    });
-  }
-  if (rerunBanBtn) {
-    rerunBanBtn.addEventListener("click", () => runBanFiltersPreview());
   }
 
   // --- Utility ---

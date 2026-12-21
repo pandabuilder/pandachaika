@@ -719,16 +719,18 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
                 opclasses=["gin_trgm_ops"],
             ),
             # Only galleries in a chain have a value, so the index leaves out the rest.
+            # Keep the predicate to IS NOT NULL (not != ''): PostgreSQL implies IS NOT NULL from any strict '='
+            # comparison, whereas '!= ""' blocks index use when the RHS is a correlated expression or parameter.
             models.Index(
                 fields=["first_gallery_gid"],
                 name="gallery_first_gid_idx",
-                condition=Q(first_gallery_gid__isnull=False) & ~Q(first_gallery_gid=""),
+                condition=Q(first_gallery_gid__isnull=False),
             ),
             # Only galleries that update another one have a value.
             models.Index(
                 fields=["parent_gallery_gid"],
                 name="gallery_parent_gid_idx",
-                condition=Q(parent_gallery_gid__isnull=False) & ~Q(parent_gallery_gid=""),
+                condition=Q(parent_gallery_gid__isnull=False),
             ),
             # Size matching (LocalSizeMatcher, gallery match groups).
             models.Index(fields=["filesize"], name="gallery_filesize_idx"),

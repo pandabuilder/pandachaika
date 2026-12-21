@@ -215,19 +215,20 @@ class GeneralSettings(BaseConfigModel):
     banned_tags: list[str] = Field(
         default_factory=list,
         alias="discard_tags",
-        description="Tags that trigger automatic discarding of galleries during crawling and matching.",
+        description="Deprecated: the ban filters are set on the Ban filters page (/ban-filters/) and kept in the "
+        "database. Only read once, by the migration that imports them.",
     )
     banned_uploaders: list[str] = Field(
         default_factory=list,
-        description="Uploader usernames whose galleries will be automatically discarded during crawling and matching.",
+        description="Deprecated: see banned_tags. Only read once, by the migration that imports them.",
     )
     banned_search_queries: list[str] = Field(
         default_factory=list,
-        description="Elasticsearch DSL query filters. Galleries matching these queries in the match index are automatically discarded.",
+        description="Deprecated: see banned_tags. Only read once, by the migration that imports them.",
     )
     ignore_global_filters: bool = Field(
         default=False,
-        description="Ignore banned tags, banned uploaders, and banned search queries when crawling.",
+        description="Ignore the global ban filters (Ban filters page) when crawling.",
     )
     add_as_public: bool = Field(
         default=False,
@@ -401,21 +402,30 @@ class BacklogSearchUrlItem(BaseConfigModel):
     url: str = Field(default="", description="Target search URL to crawl for backlog archives.")
 
 
+DEFAULT_BACKLOG_SEARCH_URLS: list[dict[str, str]] = [
+    {
+        "name": "panda_backlog",
+        "url": "https://e-hentai.org/?f_doujinshi=1&f_manga=1&f_artistcg=1&f_gamecg=1&f_western=0&f_non-h=1"
+        "&f_imageset=1&f_cosplay=0&f_asianporn=0&f_misc=0&f_apply=Apply+Filter&f_search=",
+    },
+    {
+        "name": "chaika_backlog",
+        "url": "https://panda.chaika.moe/meta/es-gallery-json/?sort=posted_date&order=desc&q=",
+    },
+]
+
+
 class BacklogSearchSettings(BaseConfigModel):
-    """Periodic search crawler to identify and ingest historical backlog works."""
+    """Backlog search: looking for a wanted gallery or a release series issue in provider searches."""
 
     enable: bool = Field(
         default=False,
-        description="Enable periodic backlog search crawler.",
+        description="Unused.",
     )
     urls: list[BacklogSearchUrlItem] | list[dict[str, str]] = Field(
-        default_factory=lambda: [
-            {
-                "name": "chaika_backlog",
-                "url": "https://panda.chaika.moe/meta/es-gallery-json/?sort=posted_date&order=desc&q=",
-            }
-        ],
-        description="List of backlog search queries and feed URLs to crawl.",
+        default_factory=lambda: [dict(item) for item in DEFAULT_BACKLOG_SEARCH_URLS],
+        description="Deprecated: the backlog sources are set on the Backlog sources page (/backlog-sources/) and kept "
+        "in the database. Only read once, by the migration that imports them (the default, when not set).",
     )
     non_current_links_as_deleted: bool | None = Field(
         default=None,
@@ -1397,7 +1407,10 @@ class FtpsSettings(BaseConfigModel):
     )
     remote_torrent_dir: str = Field(
         default="/home/pandaremote/downloads/torrent",
-        description="Directory on remote server where finished torrent downloads are located.",
+        description=(
+            "Directory on remote server where finished torrent downloads are located. "
+            "An ftp_configs entry can set its own, otherwise it uses the one in 'ftps'."
+        ),
     )
     bind_host: str | None = Field(
         default=None,
@@ -2361,7 +2374,8 @@ class PandaGalleryConfig(BaseConfigModel):
         default_factory=dict,
         description=(
             "Named connection configs referenced by download_ftp_torrent / download_ftp_hath. Each one takes the "
-            "same keys as 'ftps', including 'protocol' ('ftps' or 'sftp'). Names not defined here use 'ftps'."
+            "same keys as 'ftps', including 'protocol' ('ftps' or 'sftp'). A missing 'remote_torrent_dir' falls back to the one in 'ftps'. "
+            "Names not defined here use 'ftps'."
         ),
     )
     webserver: WebServerSettings = Field(
@@ -2547,30 +2561,9 @@ general:
   # Default: 10.0
   download_progress_checker_cycle_timer: 10.0
 
-  # Automatically discard/skip galleries containing these tags during crawling and matching.
-  # Default: filtered languages
-  banned_tags:
-    - language:thai
-    - language:chinese
-    - language:korean
-    - language:french
-    - language:spanish
-    - language:italian
-    - language:hungarian
-    - language:portuguese
-    - language:polish
-    - language:russian
-    - language:vietnamese
-
-  # Automatically discard/skip galleries uploaded by these usernames during crawling.
-  # Default: []
-  banned_uploaders:
-    - random_guy
-
-  # Elasticsearch DSL queries to discard matching galleries from ingestion.
-  # Default: []
-  banned_search_queries:
-    - 'tags.full:"language:chinese" AND (NOT tags.full:"language:japanese")'
+  # The global ban filters (banned tags, uploaders and search queries) are set on the Ban filters page
+  # (/ban-filters/) and kept in the database. The old banned_tags, banned_uploaders and banned_search_queries
+  # keys are only read once, to import them.
 
   # Automatically mark all newly added galleries as public (visible to anonymous visitors).
   # Default: false
@@ -3003,20 +2996,12 @@ notifications:
   webhook_allowed_hosts: []
 
 # ------------------------------------------------------------------------------
-# Backlog Search Crawler
-# Periodic search feeds scanned to discover historical works.
+# Backlog Search
+# Searching providers for a wanted gallery or a release series issue.
 # ------------------------------------------------------------------------------
 backlog_search:
-  # Enable the backlog search crawler.
-  # Default: false
-  enable: false
-
-  # Feed URLs and query endpoints to scan.
-  urls:
-    - name: panda_backlog
-      url: "https://e-hentai.org/?f_doujinshi=1&f_manga=1&f_artistcg=1&f_gamecg=1&f_western=0&f_non-h=1&f_imageset=1&f_cosplay=0&f_asianporn=0&f_misc=0&f_apply=Apply+Filter&f_search="
-    - name: chaika_backlog
-      url: "https://panda.chaika.moe/meta/es-gallery-json/?sort=posted_date&order=desc&q="
+  # The backlog sources (search URLs) are set on the Backlog sources page (/backlog-sources/) and kept in
+  # the database. The old 'urls' key is only read once, to import them.
 
   # Default for the "Add non-current galleries as deleted" option of a wanted gallery's backlog search,
   # which can be changed on each run. Galleries replaced by a newer version are then only added as
@@ -3323,6 +3308,7 @@ torrent:
 # ------------------------------------------------------------------------------
 # Remote FTPS / SFTP Configuration
 # Used when download_handler is 'remote' to transfer files from a seedbox.
+# Check the connections with: python manage.py check_remote_connections [--ftps] [names...]
 # ------------------------------------------------------------------------------
 ftps:
   # Transfer protocol: 'ftps' (FTP over explicit TLS) or 'sftp' (SSH file transfer).
@@ -3343,6 +3329,7 @@ ftps:
   # port: 22
 
   # Directory on the remote server where completed torrent downloads are located.
+  # An ftp_configs entry can set its own, otherwise it uses this one.
   remote_torrent_dir: /home/pandaremote/downloads/torrent
 
   # Optional local network interface IP to bind to when opening remote connections.
@@ -3373,6 +3360,7 @@ ftps:
 #     user: panda
 #     key_filename: /home/panda/.ssh/id_ed25519
 #     known_hosts_file: /home/panda/.ssh/seedbox_known_hosts
+#     remote_torrent_dir: /home/panda/downloads/torrent
 
 # ------------------------------------------------------------------------------
 # Web Server Configuration

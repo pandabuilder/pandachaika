@@ -485,13 +485,17 @@ def apply_relative_date_filters(
     return archives
 
 
-def gallery_has_newer_version() -> Exists:
+def gallery_has_newer_version() -> Q:
     """Whether a newer version of the archive's gallery is known, so the gallery isn't the most current one of its
-    chain and the archive may be replaceable. For ``filter``/``annotate`` on archives.
+    chain and the archive may be replaceable. For ``filter`` on archives.
 
     A newer version is a gallery whose parent is this one, or a later gallery (by gid) of the same version chain, the
     galleries grouped by their first gallery like ``Gallery.get_gallery_chain``. The chain still finds it when a
     version in between was never added, or when the parent link is missing.
+
+    Each lookup path is its own ``Exists`` so PostgreSQL uses a dedicated index scan per branch
+    (``parent_gallery_id``, ``first_gallery_id``, ``gallery_first_gid_idx``) with short-circuiting instead of falling
+    back to a ``provider`` scan across every gallery of that provider.
     """
     first_gid = Coalesce(
         OuterRef("gallery__first_gallery_gid"),
@@ -502,17 +506,28 @@ def gallery_has_newer_version() -> Exists:
     first_pk = Coalesce(OuterRef("gallery__first_gallery_id"), OuterRef("gallery_id"))
     # gids are numbers stored as text: a longer gid is a larger one.
     gid_length = Length(OuterRef("gallery__gid"))
-    later_in_chain = (
-        Q(provider=OuterRef("gallery__provider"))
-        & (Q(first_gallery_gid=first_gid) | Q(first_gallery=first_pk))
-        & (Q(gid_length__gt=gid_length) | Q(gid_length=gid_length, gid__gt=OuterRef("gallery__gid")))
-    )
-    newer = (
+    later_gid = Q(gid_length__gt=gid_length) | Q(gid_length=gid_length, gid__gt=OuterRef("gallery__gid"))
+
+    by_parent = Gallery.objects.filter(parent_gallery=OuterRef("gallery")).exclude(pk=OuterRef("gallery"))
+    by_first_pk = (
         Gallery.objects.annotate(gid_length=Length("gid"))
-        .filter(Q(parent_gallery=OuterRef("gallery")) | later_in_chain)
+        .filter(first_gallery=first_pk, provider=OuterRef("gallery__provider"))
+        .filter(later_gid)
         .exclude(pk=OuterRef("gallery"))
     )
-    return Exists(newer)
+    by_first_gid = (
+        Gallery.objects.annotate(gid_length=Length("gid"))
+        # Include the non-null / non-empty predicates explicitly so partial indexes match even when the RHS is
+        # a correlated expression whose non-emptiness PostgreSQL cannot prove statically.
+        .filter(
+            Q(first_gallery_gid__isnull=False) & ~Q(first_gallery_gid=""),
+            first_gallery_gid=first_gid,
+            provider=OuterRef("gallery__provider"),
+        )
+        .filter(later_gid)
+        .exclude(pk=OuterRef("gallery"))
+    )
+    return Q(Exists(by_parent)) | Q(Exists(by_first_pk)) | Q(Exists(by_first_gid))
 
 
 def filter_archives(

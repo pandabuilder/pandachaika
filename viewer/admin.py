@@ -47,6 +47,9 @@ from viewer.models import (
     NotificationChannel,
     NotificationDelivery,
     ServerLog,
+    BacklogSource,
+    BanRule,
+    CrawlerDefaults,
 )
 from django.contrib import admin, messages
 from django.contrib.admin.helpers import ActionForm
@@ -1205,3 +1208,45 @@ admin.site.register(DownloadEvent, DownloadEventAdmin)
 admin.site.register(NotificationChannel, NotificationChannelAdmin)
 admin.site.register(NotificationDelivery, NotificationDeliveryAdmin)
 admin.site.register(ServerLog, ServerLogAdmin)
+
+
+def _clear_ban_rules_cache(*args: object) -> None:
+    from viewer.services.ban_rules import clear_cache
+
+    clear_cache()
+
+
+class BanRuleAdmin(admin.ModelAdmin):
+    list_display = ["kind", "value", "notes", "user", "created_at"]
+    list_filter = ["kind"]
+    search_fields = ["value", "notes"]
+    raw_id_fields = ["user"]
+
+    def save_model(self, request: HttpRequest, obj: BanRule, form: ModelForm, change: bool) -> None:
+        super().save_model(request, obj, form, change)
+        _clear_ban_rules_cache()
+
+    def delete_model(self, request: HttpRequest, obj: BanRule) -> None:
+        super().delete_model(request, obj)
+        _clear_ban_rules_cache()
+
+    def delete_queryset(self, request: HttpRequest, queryset: "QuerySet[BanRule]") -> None:
+        super().delete_queryset(request, queryset)
+        _clear_ban_rules_cache()
+
+
+class BacklogSourceAdmin(admin.ModelAdmin):
+    list_display = ["name", "url", "active", "position", "user", "updated_at"]
+    list_filter = ["active"]
+    search_fields = ["name", "url", "notes"]
+    raw_id_fields = ["user"]
+
+
+class CrawlerDefaultsAdmin(admin.ModelAdmin):
+    list_display = ["__str__", "replace_metadata", "non_current_links_as_deleted", "user", "updated_at"]
+    raw_id_fields = ["user"]
+
+
+admin.site.register(BanRule, BanRuleAdmin)
+admin.site.register(BacklogSource, BacklogSourceAdmin)
+admin.site.register(CrawlerDefaults, CrawlerDefaultsAdmin)

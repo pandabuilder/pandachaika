@@ -183,9 +183,6 @@ class Settings:
     download_progress_checker_startup = _ModelField[bool]("general_model")
     download_progress_checker_cycle_timer = _ModelField[float]("general_model")
     stop_on_seen_links = _ModelField[bool]("general_model")
-    banned_tags = _ModelField[list[str]]("general_model")
-    banned_uploaders = _ModelField[list[str]]("general_model")
-    banned_search_queries = _ModelField[list[str]]("general_model")
     ignore_global_filters = _ModelField[bool]("general_model")
     add_as_public = _ModelField[bool]("general_model")
     mark_similar_new_archives = _ModelField[bool]("general_model")
@@ -333,6 +330,17 @@ class Settings:
 
         self.fatal = 0
         self.default_dir = ""
+
+        # Crawler defaults saved in the database (see apply_crawler_defaults): the config file values they replace,
+        # the version applied, and when the database was last checked.
+        self._file_crawler_defaults: dict[str, Any] | None = None
+        self.crawler_defaults_version: Any = None
+        self.crawler_defaults_checked_at: float = 0.0
+        # The settings.yaml generation loaded (see viewer.services.config_reload), when it was last checked, and the
+        # file as this process first read it (what a reload can't change is still that).
+        self.config_generation: int | None = None
+        self.config_checked_at: float = 0.0
+        self.startup_config: DataDict | None = None
 
         if load_from_disk:
             self.load_config_from_file(default_dir=default_dir)
@@ -563,13 +571,59 @@ class Settings:
                 # not a BOM, rewind
                 f.seek(0)
             yaml_settings = yaml.safe_load(f)
+        if self._file_crawler_defaults is not None:
+            # Start from the file values, so the saved crawler defaults don't stick to the keys the file doesn't set.
+            self._set_crawler_defaults(self._file_crawler_defaults)
         self.dict_to_settings(yaml_settings)
         self.config = yaml_settings
+        if self.startup_config is None:
+            self.startup_config = deepcopy(yaml_settings)
         self.load_from_environment()
+        # The saved crawler defaults are applied again over the new file values on the next refresh.
+        self._file_crawler_defaults = None
+        self.crawler_defaults_version = None
+        self.crawler_defaults_checked_at = 0.0
 
-    def write(self) -> None:
-        with open(os.path.join(self.default_dir, "settings.yaml"), "w") as yaml_file:
-            yaml.dump(self.config, yaml_file, default_flow_style=False, sort_keys=False)
+    # Crawler options that can also be saved from the crawler pages ("Keep these settings"), stored in the database
+    # (viewer.models.CrawlerDefaults) over the config file values. See viewer.services.crawler_defaults.
+    CRAWLER_DEFAULT_FLAGS = ("replace_metadata", "non_current_links_as_deleted")
+
+    def file_crawler_defaults(self) -> dict[str, Any]:
+        """The overridable crawler options as the config file sets them (downloaders, matchers and the flags)."""
+        if self._file_crawler_defaults is None:
+            values: dict[str, Any] = {"downloaders": dict(self.downloaders), "matchers": dict(self.matchers)}
+            for flag in self.CRAWLER_DEFAULT_FLAGS:
+                values[flag] = getattr(self, flag)
+            self._file_crawler_defaults = values
+        return self._file_crawler_defaults
+
+    def apply_crawler_defaults(self, saved: typing.Mapping[str, Any], version: Any) -> None:
+        """Apply the crawler defaults saved in the database over the config file values.
+
+        ``saved`` has ``downloaders`` and ``matchers`` (name to priority, only the ones that differ from the file)
+        and the flags (None: the file value). The dicts are replaced, not changed in place, since job threads copy
+        this object while it's refreshed.
+        """
+        values = dict(self.file_crawler_defaults())
+        for key in ("downloaders", "matchers"):
+            merged = dict(values[key])
+            for name, priority in (saved.get(key) or {}).items():
+                try:
+                    merged[name] = int(priority)
+                except (TypeError, ValueError):
+                    continue
+            values[key] = merged
+        for flag in self.CRAWLER_DEFAULT_FLAGS:
+            if saved.get(flag) is not None:
+                values[flag] = bool(saved[flag])
+        self._set_crawler_defaults(values)
+        self.crawler_defaults_version = version
+
+    def _set_crawler_defaults(self, values: typing.Mapping[str, Any]) -> None:
+        self.downloaders = dict(values["downloaders"])
+        self.matchers = dict(values["matchers"])
+        for flag in self.CRAWLER_DEFAULT_FLAGS:
+            setattr(self, flag, values[flag])
 
     def allow_type_downloaders_only(self, downloader_type: str) -> None:
         for downloader in self.downloaders.keys():

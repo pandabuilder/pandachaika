@@ -81,6 +81,16 @@ class SFTPSourceTest(SimpleTestCase):
         with self.assertRaises(ValueError):
             self.downloader.open_source(TORRENT)
 
+    def test_entry_torrent_dir_takes_priority(self):
+        self.settings.ftp_configs["seedbox"]["remote_torrent_dir"] = "/seedbox/torrent"
+        with self.downloader.open_source(TORRENT) as source:
+            self.assertEqual(source.root, "/seedbox/torrent")
+
+        # An empty value falls back to the 'ftps' section, like a missing one.
+        self.settings.ftp_configs["seedbox"]["remote_torrent_dir"] = ""
+        with self.downloader.open_source(TORRENT) as source:
+            self.assertEqual(source.root, "/remote/torrent")
+
     def test_parse_address_ports(self):
         self.assertEqual(parse_address({"address": "host"}, 22), ("host", 22))
         self.assertEqual(parse_address({"address": "host:2200"}, 22), ("host", 2200))

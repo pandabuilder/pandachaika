@@ -9,7 +9,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.base.setup import Settings
-from viewer.models import WantedGallery
+from viewer.models import BacklogSource, WantedGallery
 from workers.models import TaskQueue
 
 BACKLOG_URLS = [
@@ -22,6 +22,8 @@ class WantedBacklogSearchTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.staff = User.objects.create_user(username="backlog_staff", password="password123", is_staff=True)
+        for position, source in enumerate(BACKLOG_URLS):
+            BacklogSource.objects.create(name=source["name"], url=source["url"], position=position)
         cls.wanted = WantedGallery.objects.create(
             title="COMIC LO",
             search_title=r"\(COMIC LO \d{4}-\d{2}\)",
@@ -35,9 +37,10 @@ class WantedBacklogSearchTests(TestCase):
     def setUp(self):
         self.client.force_login(self.staff)
         self.url = reverse("viewer:wanted-gallery", args=[self.wanted.pk])
-        settings_patch = patch.object(Settings, "__init__", _settings_init_with_backlog_urls)
-        settings_patch.start()
-        self.addCleanup(settings_patch.stop)
+        # The backlog default the view reads, unset unless a test sets it.
+        default_patch = patch.object(_view_backlog_settings(), "non_current_links_as_deleted", None)
+        default_patch.start()
+        self.addCleanup(default_patch.stop)
 
     def _post(self, **data):
         return self.client.post(self.url, {"tool": "backlog-search", **data})
@@ -90,13 +93,13 @@ class WantedBacklogSearchTests(TestCase):
         self.assertTrue(self._queued_non_current_option())
 
     def test_non_current_checkbox_unchecked_overrides_default(self):
-        with patch.object(_BacklogDefault, "value", True):
+        with patch.object(_view_backlog_settings(), "non_current_links_as_deleted", True):
             self._post(**{"urls-to-match": ["chaika_backlog"], "non-current-option": "1"})
 
         self.assertFalse(self._queued_non_current_option())
 
     def test_non_current_option_not_sent_uses_backlog_default(self):
-        with patch.object(_BacklogDefault, "value", True):
+        with patch.object(_view_backlog_settings(), "non_current_links_as_deleted", True):
             self._post(**{"urls-to-match": ["chaika_backlog"]})
 
         self.assertTrue(self._queued_non_current_option())
@@ -125,14 +128,7 @@ class WantedBacklogSearchTests(TestCase):
         self.assertNotRegex(unchecked, r'name="skip-non-current"[^>]*checked')
 
 
-class _BacklogDefault:
-    value: bool | None = None
+def _view_backlog_settings():
+    from viewer.views import wanted as wanted_views
 
-
-_original_settings_init = Settings.__init__
-
-
-def _settings_init_with_backlog_urls(self, *args, **kwargs):
-    _original_settings_init(self, *args, **kwargs)
-    self.backlog_search.urls = [dict(x) for x in BACKLOG_URLS]
-    self.backlog_search.non_current_links_as_deleted = _BacklogDefault.value
+    return wanted_views.crawler_settings.backlog_search

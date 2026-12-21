@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 from typing import Any
 
@@ -6,6 +7,8 @@ from asgiref.sync import iscoroutinefunction, markcoroutinefunction
 from django.http import HttpRequest, HttpResponse, HttpResponseBase
 
 from core.base.log_context import generate_request_id, log_context
+
+logger = logging.getLogger(__name__)
 
 _SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 
@@ -48,6 +51,31 @@ class LogContextMiddleware:
         if isinstance(response, HttpResponseBase) and "X-Request-ID" not in response:
             response["X-Request-ID"] = request_id
         return response
+
+
+class ConfigReloadMiddleware:
+    """Keep this web server worker's settings current: reload settings.yaml when it was applied from another process,
+    and apply the crawler defaults saved from the UI (each checked at most every few seconds).
+
+    Sync only: the check is a small database query (async requests go through the sync adapter).
+    """
+
+    def __init__(self, get_response: Any) -> None:
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> Any:
+        from django.conf import settings
+
+        from viewer.services.config_reload import check_config_reload
+        from viewer.services.crawler_defaults import refresh_crawler_defaults
+
+        crawler_settings = settings.CRAWLER_SETTINGS
+        try:
+            check_config_reload(crawler_settings)
+            refresh_crawler_defaults(crawler_settings)
+        except Exception:
+            logger.exception("Could not check for settings changes")
+        return self.get_response(request)
 
 
 class HeadNoBodyMiddleware:

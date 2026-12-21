@@ -29,10 +29,10 @@ class AdminToolsRegistryTests(TestCase):
         self.client = Client()
 
     def test_registry_derives_api_sets_consistently(self):
-        self.assertEqual(SUPERUSER_ONLY_TOOLS, frozenset({"settings", "validate_settings", "reload_settings"}))
+        self.assertEqual(SUPERUSER_ONLY_TOOLS, frozenset({"settings", "validate_settings", "reload_settings", "config_reload_status"}))
         self.assertEqual(
             READ_ONLY_TOOLS,
-            frozenset({"config_schema", "settings_schema", "default_config", "threads_status"}),
+            frozenset({"config_schema", "settings_schema", "default_config", "threads_status", "config_reload_status"}),
         )
         # All shared tools must be POST-only
         for name, spec in ADMIN_TOOLS.items():

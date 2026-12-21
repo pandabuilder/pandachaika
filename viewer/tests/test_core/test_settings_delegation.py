@@ -88,12 +88,15 @@ class SettingsDelegationTest(SimpleTestCase):
         settings.dict_to_settings({"locations": {"log_location": "/logs/panda.log"}})
         self.assertEqual(settings.log_location, "/logs/panda.log")
 
-    def test_banned_lists_default_to_empty(self):
+    def test_deprecated_banned_lists_are_kept_for_the_import(self):
         settings = Settings(load_from_config={"general": {"wait_timer": 1}})
-        self.assertEqual(settings.banned_tags, [])
-        self.assertEqual(settings.banned_uploaders, [])
-        self.assertEqual(settings.banned_search_queries, [])
-        self.assertEqual(Settings(load_from_config={"general": {"discard_tags": ["a:b"]}}).banned_tags, ["a:b"])
+        self.assertEqual(settings.general_model.banned_tags, [])
+        self.assertEqual(settings.general_model.banned_uploaders, [])
+        self.assertEqual(settings.general_model.banned_search_queries, [])
+        self.assertEqual(
+            Settings(load_from_config={"general": {"discard_tags": ["a:b"]}}).general_model.banned_tags, ["a:b"]
+        )
+        self.assertNotIn("banned_tags", Settings.model_field_names())
 
     def test_sections_are_models_with_dict_access(self):
         settings = Settings(load_from_config={"torrent": {"pass": "pw", "download_dir": "/dl"}, "database": {"postgresql_port": 5433}})
@@ -118,9 +121,9 @@ class SettingsDelegationTest(SimpleTestCase):
         base = Settings(load_from_config={"allowed": {"replace_metadata": "no"}})
         clone = copy.deepcopy(base)
         clone.replace_metadata = True
-        clone.banned_tags.append("x:y")
+        clone.filename_filter.append("*.cbz")
         self.assertFalse(base.replace_metadata)
-        self.assertEqual(base.banned_tags, [])
+        self.assertEqual(base.filename_filter, ["*.zip"])
 
 
 class SettingsSerializationTest(SimpleTestCase):
@@ -129,7 +132,7 @@ class SettingsSerializationTest(SimpleTestCase):
         task_settings = copy.deepcopy(base)
         task_settings.replace_metadata = True
         task_settings.wait_timer = 1.5
-        task_settings.banned_tags = ["tag:one"]
+        task_settings.filename_filter = ["*.cbz"]
 
         data = serialize_settings_options(task_settings)
         self.assertTrue(data["replace_metadata"])
@@ -142,7 +145,7 @@ class SettingsSerializationTest(SimpleTestCase):
         hydrated = deserialize_settings_options(base, data)
         self.assertTrue(hydrated.replace_metadata)
         self.assertEqual(hydrated.wait_timer, 1.5)
-        self.assertEqual(hydrated.banned_tags, ["tag:one"])
+        self.assertEqual(hydrated.filename_filter, ["*.cbz"])
         self.assertEqual(hydrated.django_secret_key, "secret")
         self.assertFalse(base.replace_metadata)
 

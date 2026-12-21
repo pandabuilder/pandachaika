@@ -35,6 +35,7 @@ from viewer.views import (
     filter_presets,
     notifications,
     rule_preview,
+    backlog_sources,
 )
 
 from viewer.views.api import legacy as api_legacy
@@ -290,7 +291,10 @@ urlpatterns += [
     path("wanted-galleries/", manager.wanted_galleries, name="wanted-galleries"),
     path("api/wanted-galleries/preview/", rule_preview.wanted_gallery_preview_api, name="api-wanted-gallery-preview"),
     path("api/ban-filters/preview/", rule_preview.ban_filters_preview_api, name="api-ban-filters-preview"),
-    path("ban-filters/preview/", rule_preview.ban_filters_preview_page, name="ban-filters-preview"),
+    path("api/ban-filters/", rule_preview.ban_filters_save_api, name="api-ban-filters-save"),
+    path("ban-filters/", rule_preview.ban_filters_page, name="ban-filters"),
+    path("backlog-sources/", backlog_sources.backlog_sources_page, name="backlog-sources"),
+    path("ban-filters/preview/", RedirectView.as_view(pattern_name="viewer:ban-filters"), name="ban-filters-preview"),
     path("found-galleries/", manager.found_galleries, name="found-galleries"),
 ]
 
@@ -331,6 +335,7 @@ urlpatterns += [
     path("api/web-crawler/status/", admin.crawler_status_api, name="api-web-crawler-status"),
     path("api/web-crawler/action/", admin.crawler_action_api, name="api-web-crawler-action"),
     path("folder-crawler/", admin.foldercrawler, name="folder-crawler"),
+    path("crawler-defaults/reset/", admin.crawler_defaults_reset, name="crawler-defaults-reset"),
     path("tools-api/<str:tool>/<str:tool_arg>/", admin_api.tools, name="tools-api-id-arg"),
     path("tools-api/<str:tool>/", admin_api.tools, name="tools-api"),
     path("stats/", stats.stats_view, name="stats-visualizations"),

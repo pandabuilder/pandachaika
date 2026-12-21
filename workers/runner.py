@@ -554,6 +554,7 @@ class WorkerRunner:
                         worker_type="general",
                         status="running",
                         last_heartbeat=heartbeat_dt,
+                        config_generation=self._loaded_config_generation(),
                     )
                     if not updated:
                         WorkerProcess.objects.update_or_create(
@@ -563,6 +564,7 @@ class WorkerRunner:
                                 "worker_type": "general",
                                 "status": "running",
                                 "last_heartbeat": heartbeat_dt,
+                                "config_generation": self._loaded_config_generation(),
                             },
                         )
                     self.sync_schedulers_state()
@@ -1537,6 +1539,23 @@ class WorkerRunner:
             except Exception:
                 logger.warning("Could not revert interrupted Task #%s", active_job.pk, exc_info=True)
 
+    def _loaded_config_generation(self) -> int | None:
+        generation = getattr(self.settings, "config_generation", None)
+        return generation if isinstance(generation, int) else None
+
+    def refresh_settings(self, force: bool = False) -> None:
+        """Reload settings.yaml if it was applied from the web UI (``ConfigGeneration``), and apply the crawler
+        defaults saved there (``CrawlerDefaults``). Only from the main loop: job threads copy these settings."""
+        try:
+            from viewer.services.config_reload import check_config_reload
+            from viewer.services.crawler_defaults import refresh_crawler_defaults
+
+            check_config_reload(self.settings, force=force)
+            if refresh_crawler_defaults(self.settings, force=force):
+                logger.info("Applied the crawler defaults saved from the web UI.")
+        except Exception:
+            logger.exception("Could not refresh the settings")
+
     def run(self) -> None:
         self.setup_signals()
         self.register_start()
@@ -1552,9 +1571,13 @@ class WorkerRunner:
             while self.running:
                 self.update_heartbeat()
                 self.check_scheduler_commands()
+                # The schedulers running in this process read the same settings object.
+                self.refresh_settings()
                 while self.running:
                     job = self.claim_next_job()
                     if job:
+                        # The task options are the differences from the web server's base settings: use the same base.
+                        self.refresh_settings(force=True)
                         self.start_job_thread(job)
                     else:
                         break

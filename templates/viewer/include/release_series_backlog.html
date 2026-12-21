@@ -35,7 +35,7 @@ issue (see viewer.services.release_series._suggest) is pre-checked. "Add checked
           </p>
           <div id="rs-backlog-results"></div>
         {% else %}
-          <div class="dm-empty"><i class="fas fa-plug"></i>No backlog sources configured (<code>backlog_search.urls</code> in the settings).</div>
+          <div class="dm-empty"><i class="fas fa-plug"></i>No active backlog sources (set them up on the <a href="{% url 'viewer:backlog-sources' %}">Backlog sources</a> page).</div>
         {% endif %}
       </div>
       <div class="modal-footer d-flex flex-wrap gap-2">

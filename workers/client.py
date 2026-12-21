@@ -9,6 +9,7 @@ from django.db import transaction
 from django.db.models import Q
 import django.utils.timezone as django_tz
 
+from core.base.setup import Settings
 from workers.models import TaskQueue, WorkerProcess
 from workers.serialization import serialize_settings_options
 
@@ -26,6 +27,11 @@ def _prepare_task_fields(
 ) -> dict[str, Any]:
     """The ``TaskQueue`` fields that come from what a task is queued with: serialized options, user, reason, event
     action and options hash."""
+    if isinstance(base_settings, Settings):
+        # Queued as the differences from these settings: same base as the worker runner, which refreshes too.
+        from viewer.services.crawler_defaults import refresh_crawler_defaults
+
+        refresh_crawler_defaults(base_settings)
     serialized_options = serialize_settings_options(override_options, base_settings=base_settings)
     if extra_options:
         serialized_options.update(extra_options)

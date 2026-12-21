@@ -27,7 +27,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.urls import reverse
 from django.utils import timezone
 
-from viewer.models import Archive, ArchiveTag, Gallery, ReleaseSeries, Tag
+from viewer.models import Archive, ArchiveTag, BacklogSource, Gallery, ReleaseSeries, Tag
 
 if typing.TYPE_CHECKING:
     from core.base.parsers import BaseParser
@@ -1211,13 +1211,11 @@ def is_json_source(url: str) -> bool:
 
 
 def backlog_sources() -> list[dict[str, str]]:
-    crawler_settings = settings.CRAWLER_SETTINGS
-    sources = []
-    for item in crawler_settings.backlog_search.urls:
-        name = item["name"] if isinstance(item, dict) else item.name
-        url = item["url"] if isinstance(item, dict) else item.url
-        sources.append({"name": name, "url": url})
-    return sources
+    """The active backlog sources (``BacklogSource``), in order: ``{"name", "url"}``."""
+    return [
+        {"name": name, "url": url}
+        for name, url in BacklogSource.objects.filter(active=True).values_list("name", "url")
+    ]
 
 
 def _search_page_parser(url: str) -> "BaseParser | None":

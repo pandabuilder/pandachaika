@@ -1,4 +1,4 @@
-"""Views and JSON API endpoints for dry-run previewing WantedGallery rules and global ban filters."""
+"""Views and JSON API endpoints for dry-run previewing WantedGallery rules, and for the global ban filters."""
 
 from __future__ import annotations
 
@@ -10,12 +10,14 @@ from django.contrib.admin.views.decorators import staff_member_required
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
 
+from viewer.services.ban_rules import BanRules, load_ban_rules, replace_ban_rules
 from viewer.services.rule_preview import (
     DEFAULT_BAN_SAMPLE_LIMIT,
     DEFAULT_WANTED_SAMPLE_LIMIT,
     preview_ban_filters,
     preview_wanted_gallery_rule,
 )
+from viewer.utils.actions import event_log
 from viewer.utils.requests import double_check_auth
 
 _MULTI_VALUE_WANTED_KEYS = frozenset(
@@ -86,8 +88,22 @@ def wanted_gallery_preview_api(request: HttpRequest) -> JsonResponse:
     return JsonResponse(result)
 
 
+def can_edit_ban_rules(user: Any) -> bool:
+    return bool(user.is_superuser or (user.has_perm("viewer.add_banrule") and user.has_perm("viewer.delete_banrule")))
+
+
+def _read_json_object(request: HttpRequest) -> dict[str, Any]:
+    try:
+        payload = json.loads(request.body.decode("utf-8", errors="replace") or "{}")
+    except ValueError as exc:
+        raise ValueError("Invalid JSON body.") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("Request body must be a JSON object.")
+    return payload
+
+
 def ban_filters_preview_api(request: HttpRequest) -> JsonResponse:
-    """Dry-run global ban filters (from settings YAML or explicit lists) against the gallery DB."""
+    """Dry-run candidate global ban filters against the gallery DB, compared with the saved ones."""
     authenticated, user = double_check_auth(request)
     if not authenticated or user is None:
         return JsonResponse({"error": "Authentication required."}, status=403)
@@ -97,57 +113,90 @@ def ban_filters_preview_api(request: HttpRequest) -> JsonResponse:
         return JsonResponse({"error": "Method not allowed."}, status=405)
 
     try:
-        payload = json.loads(request.body.decode("utf-8", errors="replace") or "{}")
-    except ValueError:
-        return JsonResponse({"valid": False, "error": "Invalid JSON body."}, status=400)
-    if not isinstance(payload, dict):
-        return JsonResponse({"valid": False, "error": "Request body must be a JSON object."}, status=400)
+        payload = _read_json_object(request)
+    except ValueError as exc:
+        return JsonResponse({"valid": False, "error": str(exc)}, status=400)
 
-    compare_with_active = payload.get("compare_with_active", True)
-    sample_limit = payload.get("sample_limit", DEFAULT_BAN_SAMPLE_LIMIT)
-
-    if "yaml_data" in payload and payload["yaml_data"] is not None:
-        if not isinstance(payload["yaml_data"], str):
-            return JsonResponse({"valid": False, "error": "yaml_data must be a string."}, status=400)
-        result = preview_ban_filters(
-            yaml_data=payload["yaml_data"],
-            compare_with_active=bool(compare_with_active),
-            sample_limit=sample_limit,
-        )
-    else:
-        result = preview_ban_filters(
-            banned_tags=payload.get("banned_tags"),
-            banned_uploaders=payload.get("banned_uploaders"),
-            banned_search_queries=payload.get("banned_search_queries"),
-            ignore_global_filters=bool(payload.get("ignore_global_filters", False)),
-            compare_with_active=bool(compare_with_active),
-            sample_limit=sample_limit,
-        )
-
+    result = preview_ban_filters(
+        banned_tags=payload.get("banned_tags"),
+        banned_uploaders=payload.get("banned_uploaders"),
+        banned_search_queries=payload.get("banned_search_queries"),
+        ignore_global_filters=bool(getattr(settings.CRAWLER_SETTINGS, "ignore_global_filters", False)),
+        compare_with_active=bool(payload.get("compare_with_active", True)),
+        sample_limit=payload.get("sample_limit", DEFAULT_BAN_SAMPLE_LIMIT),
+    )
     return JsonResponse(result)
 
 
-@staff_member_required(login_url="viewer:login")
-def ban_filters_preview_page(request: HttpRequest) -> HttpResponse:
-    """Interactive dry-run tester for global ban filters (banned_tags, banned_uploaders, banned_search_queries)."""
-    crawler_settings = settings.CRAWLER_SETTINGS
-    banned_tags = list(getattr(crawler_settings, "banned_tags", []) or [])
-    banned_uploaders = list(getattr(crawler_settings, "banned_uploaders", []) or [])
-    banned_search_queries = list(getattr(crawler_settings, "banned_search_queries", []) or [])
-    ignore_global_filters = bool(getattr(crawler_settings, "ignore_global_filters", False))
+def ban_filters_save_api(request: HttpRequest) -> JsonResponse:
+    """Save the global ban filters: the lists sent become the rules (every process uses them within seconds)."""
+    authenticated, user = double_check_auth(request)
+    if not authenticated or user is None:
+        return JsonResponse({"error": "Authentication required."}, status=403)
+    if not (user.is_staff and can_edit_ban_rules(user)):
+        return JsonResponse({"error": "You need permission to add and delete ban rules."}, status=403)
+    if request.method != "POST":
+        return JsonResponse({"error": "Method not allowed."}, status=405)
 
+    try:
+        payload = _read_json_object(request)
+    except ValueError as exc:
+        return JsonResponse({"success": False, "error": str(exc)}, status=400)
+    lists: dict[str, list[str]] = {}
+    for key in ("banned_tags", "banned_uploaders", "banned_search_queries"):
+        value = payload.get(key)
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            return JsonResponse({"success": False, "error": f"{key} must be a list of strings."}, status=400)
+        lists[key] = value
+
+    change = replace_ban_rules(
+        tags=lists["banned_tags"],
+        uploaders=lists["banned_uploaders"],
+        search_queries=lists["banned_search_queries"],
+        user=user,
+    )
+    if change.added_count or change.removed_count:
+        summary = "; ".join(
+            [f"+{kind}: {', '.join(values)}" for kind, values in change.added.items()]
+            + [f"-{kind}: {', '.join(values)}" for kind, values in change.removed.items()]
+        )
+        event_log(user, "CHANGE_BAN_RULES", data=summary, result=f"{change.added_count} added, {change.removed_count} removed")
+    rules = load_ban_rules()
+    return JsonResponse(
+        {
+            "success": True,
+            "added": change.added,
+            "removed": change.removed,
+            "message": f"Saved the ban filters: {change.added_count} added, {change.removed_count} removed.",
+            "active": _rules_payload(rules),
+        }
+    )
+
+
+def _rules_payload(rules: BanRules) -> dict[str, list[str]]:
+    return {
+        "banned_tags": sorted(rules.tags),
+        "banned_uploaders": sorted(rules.uploaders),
+        "banned_search_queries": list(rules.search_queries),
+    }
+
+
+@staff_member_required(login_url="viewer:login")
+def ban_filters_page(request: HttpRequest) -> HttpResponse:
+    """The global ban filters: edit them, dry-run the changes against the gallery DB, and save them."""
+    active = _rules_payload(load_ban_rules())
     context: dict[str, Any] = {
-        "banned_tags_text": "\n".join(banned_tags),
-        "banned_uploaders_text": "\n".join(banned_uploaders),
-        "banned_search_queries_text": "\n".join(banned_search_queries),
+        "banned_tags_text": "\n".join(active["banned_tags"]),
+        "banned_uploaders_text": "\n".join(active["banned_uploaders"]),
+        "banned_search_queries_text": "\n".join(active["banned_search_queries"]),
         "active_counts": {
-            "tags": len(banned_tags),
-            "uploaders": len(banned_uploaders),
-            "search_queries": len(banned_search_queries),
+            "tags": len(active["banned_tags"]),
+            "uploaders": len(active["banned_uploaders"]),
+            "search_queries": len(active["banned_search_queries"]),
         },
-        "ignore_global_filters": ignore_global_filters,
+        "ignore_global_filters": bool(getattr(settings.CRAWLER_SETTINGS, "ignore_global_filters", False)),
         "es_enabled": bool(getattr(settings, "ES_ENABLED", False)),
         "es_match_enabled": bool(getattr(settings, "ES_MATCH_ENABLED", False)),
-        "can_edit_settings": bool(request.user.is_superuser),
+        "can_edit": can_edit_ban_rules(request.user),
     }
     return render(request, "viewer/ban_filters_preview.html", context)

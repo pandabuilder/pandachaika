@@ -1,0 +1,16 @@
+{% comment %}
+What the crawler defaults saved with "Keep these settings" change from settings.yaml (crawler_defaults, from
+viewer.services.crawler_defaults.saved_overrides), and a button for the reset form (crawler_defaults_reset_form.html).
+{% endcomment %}
+{% if crawler_defaults %}
+  <div class="form-text mt-1">
+    <i class="fas fa-database me-1"></i>Saved defaults{% if crawler_defaults.user %} (by {{ crawler_defaults.user }}{% endif %}{% if crawler_defaults.updated_at %}{% if crawler_defaults.user %}, {% else %} ({% endif %}{{ crawler_defaults.updated_at|date:"Y-m-d H:i" }}){% endif %}
+    used instead of settings.yaml:
+    {% for name, pair in crawler_defaults.downloaders.items %}<code>{{ name }}</code> {{ pair.0|default_if_none:"-" }} &rarr; {{ pair.1 }}; {% endfor %}
+    {% for name, pair in crawler_defaults.matchers.items %}<code>{{ name }}</code> {{ pair.0|default_if_none:"-" }} &rarr; {{ pair.1 }}; {% endfor %}
+    {% if crawler_defaults.replace_metadata %}<code>replace_metadata</code> {{ crawler_defaults.replace_metadata.0|yesno }} &rarr; {{ crawler_defaults.replace_metadata.1|yesno }}; {% endif %}
+    {% if crawler_defaults.non_current_links_as_deleted %}<code>non_current_links_as_deleted</code> {{ crawler_defaults.non_current_links_as_deleted.0|yesno }} &rarr; {{ crawler_defaults.non_current_links_as_deleted.1|yesno }}; {% endif %}
+    <button type="submit" form="crawler-defaults-reset" class="btn btn-link btn-sm p-0 align-baseline"
+            data-pg-confirm="Forget all the saved crawler defaults (web and folder crawler) and use settings.yaml again?">Reset to settings.yaml</button>
+  </div>
+{% endif %}

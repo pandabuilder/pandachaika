@@ -1,7 +1,7 @@
 """Dry-run preview evaluation for WantedGallery rules and global ban filters.
 
 Evaluates unsaved WantedGallery matching rules or candidate global ban filters
-(``banned_tags``, ``banned_uploaders``, ``banned_search_queries``) against the
+(banned tags, uploaders and search queries, see ``BanRule``) against the
 existing gallery database without modifying any records, returning match counts,
 per-rule breakdowns, broad-rule warnings, and sample hits.
 """
@@ -22,9 +22,9 @@ from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet
 from django.urls import reverse
 from django.utils.dateparse import parse_duration
 import django.utils.timezone as django_tz
-import yaml
 
 from viewer.models import Archive, Category, FoundGallery, Gallery, Provider, Tag, WantedGallery
+from viewer.services.ban_rules import load_ban_rules
 from viewer.services.es_availability import is_es_unavailable
 from viewer.services.wanted_tag_remap import format_tag, normalize_tag_string
 from viewer.utils.elasticsearch import gallery_data_to_es_repr
@@ -852,69 +852,6 @@ def preview_wanted_gallery_rule(
     }
 
 
-def extract_ban_filters_from_yaml(yaml_text: str) -> dict[str, Any]:
-    """Parse ``general.banned_tags`` (or legacy ``discard_tags``), ``banned_uploaders``,
-    ``banned_search_queries``, and ``ignore_global_filters`` from raw ``settings.yaml`` text.
-
-    Raises ``ValueError`` if YAML syntax is invalid or any ban field has an invalid type.
-    """
-    if not yaml_text or not yaml_text.strip():
-        return {
-            "banned_tags": [],
-            "banned_uploaders": [],
-            "banned_search_queries": [],
-            "ignore_global_filters": False,
-        }
-    try:
-        parsed = yaml.safe_load(yaml_text)
-    except yaml.YAMLError as exc:
-        raise ValueError(f"YAML syntax error: {exc}") from exc
-
-    if parsed is None:
-        return {
-            "banned_tags": [],
-            "banned_uploaders": [],
-            "banned_search_queries": [],
-            "ignore_global_filters": False,
-        }
-    if not isinstance(parsed, dict):
-        raise ValueError("Configuration root must be a YAML mapping.")
-
-    general = parsed.get("general")
-    if general is None:
-        general = {}
-    if not isinstance(general, dict):
-        raise ValueError("'general' section must be a YAML mapping.")
-
-    def _extract_list(key: str, fallback_key: str | None = None) -> list[str]:
-        raw = general.get(key)
-        used_key = key
-        if raw is None and fallback_key and fallback_key in general:
-            raw = general.get(fallback_key)
-            used_key = fallback_key
-        if raw is None:
-            return []
-        if not isinstance(raw, list):
-            raise ValueError(f"'general.{used_key}' must be a YAML list of strings.")
-        items: list[str] = []
-        for idx, entry in enumerate(raw):
-            if entry is None:
-                continue
-            if not isinstance(entry, (str, int, float)):
-                raise ValueError(f"'general.{used_key}[{idx}]' must be a string.")
-            text = str(entry).strip()
-            if text:
-                items.append(text)
-        return items
-
-    return {
-        "banned_tags": _extract_list("banned_tags", fallback_key="discard_tags"),
-        "banned_uploaders": _extract_list("banned_uploaders"),
-        "banned_search_queries": _extract_list("banned_search_queries"),
-        "ignore_global_filters": _as_bool(general.get("ignore_global_filters", False)),
-    }
-
-
 def _dedupe_preserve(items: list[str]) -> list[str]:
     return list(dict.fromkeys(items))
 
@@ -973,37 +910,24 @@ def preview_ban_filters(
     banned_uploaders: list[str] | None = None,
     banned_search_queries: list[str] | None = None,
     ignore_global_filters: bool = False,
-    yaml_data: str | None = None,
     compare_with_active: bool = True,
     sample_limit: int = DEFAULT_BAN_SAMPLE_LIMIT,
 ) -> dict[str, Any]:
-    """Dry-run global ban filters against eligible galleries in the DB.
+    """Dry-run candidate global ban filters against eligible galleries in the DB.
 
-    Accepts either raw ``yaml_data`` (from ``settings.yaml``) or explicit lists
-    of ``banned_tags``, ``banned_uploaders``, and ``banned_search_queries``.
-    Never modifies settings or database records.
+    The candidates are compared with the saved rules (``BanRule``). Never modifies any record.
     """
     sample_limit = _clamp_sample_limit(sample_limit, DEFAULT_BAN_SAMPLE_LIMIT)
 
-    if yaml_data is not None:
-        try:
-            extracted = extract_ban_filters_from_yaml(yaml_data)
-        except ValueError as exc:
-            return {"valid": False, "error": str(exc)}
-        tags_list = _dedupe_preserve(extracted["banned_tags"])
-        uploaders_list = _dedupe_preserve(extracted["banned_uploaders"])
-        queries_list = _dedupe_preserve(extracted["banned_search_queries"])
-        ignore_flag = bool(extracted["ignore_global_filters"])
-    else:
-        tags_list = _dedupe_preserve(_as_str_list(banned_tags))
-        uploaders_list = _dedupe_preserve(_as_str_list(banned_uploaders))
-        queries_list = _dedupe_preserve(_as_str_list(banned_search_queries))
-        ignore_flag = bool(ignore_global_filters)
+    tags_list = _dedupe_preserve(_as_str_list(banned_tags))
+    uploaders_list = _dedupe_preserve(_as_str_list(banned_uploaders))
+    queries_list = _dedupe_preserve(_as_str_list(banned_search_queries))
+    ignore_flag = bool(ignore_global_filters)
 
-    crawler_settings = settings.CRAWLER_SETTINGS
-    active_tags = set(getattr(crawler_settings, "banned_tags", []) or [])
-    active_uploaders = set(getattr(crawler_settings, "banned_uploaders", []) or [])
-    active_queries = set(getattr(crawler_settings, "banned_search_queries", []) or [])
+    active = load_ban_rules()
+    active_tags = set(active.tags)
+    active_uploaders = set(active.uploaders)
+    active_queries = set(active.search_queries)
 
     warnings: list[str] = []
     if ignore_flag:

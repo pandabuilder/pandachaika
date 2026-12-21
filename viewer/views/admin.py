@@ -17,6 +17,12 @@ from django.utils.dateparse import parse_date, parse_datetime
 from django.views.decorators.http import require_POST
 
 from viewer.utils.actions import event_log
+from viewer.services.crawler_defaults import (
+    refresh_crawler_defaults,
+    reset_crawler_defaults,
+    save_crawler_defaults,
+    saved_overrides,
+)
 from viewer.services.retention import configured_chunk_size, delete_in_batches
 
 from core.base.utilities import split_crawler_options, timestamp_or_zero
@@ -31,6 +37,8 @@ from workers.models import TaskQueue
 
 MAIN_LOGGER = settings.MAIN_LOGGER
 crawler_settings = settings.CRAWLER_SETTINGS
+
+CRAWLER_DEFAULTS_SAVED_MSG = "Saved as the crawler defaults: every crawl uses them from now on, no restart needed."
 logger = logging.getLogger(__name__)
 
 
@@ -954,6 +962,8 @@ def crawler(request: HttpRequest) -> HttpResponse:
     from urllib.parse import urlencode
     from viewer.services.crawler_tasks import build_crawler_tracker_snapshot
 
+    # Same base settings as the worker runner (it refreshes before each task), so the queued options are right.
+    refresh_crawler_defaults(crawler_settings, force=True)
     can_add_deleted = is_staff or request.user.has_perm("viewer.add_deleted_gallery")
     generic_downloaders = [
         x[0]
@@ -1012,30 +1022,16 @@ def crawler(request: HttpRequest) -> HttpResponse:
             urls = list(url_dict.keys())
 
             if saved_settings:
-                if "allowed" not in crawler_settings.config or not isinstance(crawler_settings.config["allowed"], dict):
-                    crawler_settings.config["allowed"] = {}
-                if "downloaders" not in crawler_settings.config or not isinstance(
-                    crawler_settings.config["downloaders"], dict
-                ):
-                    crawler_settings.config["downloaders"] = {}
-                crawler_settings.replace_metadata = replace_metadata_val
-                crawler_settings.config["allowed"]["replace_metadata"] = replace_metadata_val
-                crawler_settings.non_current_links_as_deleted = skip_non_current_val
-                crawler_settings.config["allowed"]["non_current_links_as_deleted"] = skip_non_current_val
-                if "general" in crawler_settings.config and isinstance(crawler_settings.config["general"], dict):
-                    if "non_current_links_as_deleted" in crawler_settings.config["general"]:
-                        crawler_settings.config["general"]["non_current_links_as_deleted"] = skip_non_current_val
-                for dl, dl_priority in dl_overrides.items():
-                    crawler_settings.config["downloaders"][dl] = dl_priority
-                    crawler_settings.downloaders[dl] = dl_priority
-                crawler_settings.write()
-                crawler_settings.load_config_from_file()
+                save_crawler_defaults(
+                    crawler_settings,
+                    downloaders=dl_overrides,
+                    replace_metadata=replace_metadata_val,
+                    non_current_links_as_deleted=skip_non_current_val,
+                    user=request.user,
+                )
                 if not is_ajax:
-                    messages.info(
-                        request,
-                        "Settings saved to settings.yaml (note: these settings will only be applied to background workers when restarted).",
-                    )
-            elif dl_overrides:
+                    messages.info(request, CRAWLER_DEFAULTS_SAVED_MSG)
+            if dl_overrides:
                 changed_dls = {
                     dl: prio for dl, prio in dl_overrides.items() if crawler_settings.downloaders.get(dl) != prio
                 }
@@ -1062,9 +1058,7 @@ def crawler(request: HttpRequest) -> HttpResponse:
 
         if not urls:
             if saved_settings:
-                saved_msg = (
-                    "Settings saved to settings.yaml (note: these settings will only be applied to background workers when restarted)."
-                )
+                saved_msg = CRAWLER_DEFAULTS_SAVED_MSG
                 if is_ajax:
                     return JsonResponse({"success": True, "saved_settings": True, "task_count": 0, "message": saved_msg})
                 return HttpResponseRedirect(reverse("viewer:crawler"))
@@ -1248,9 +1242,7 @@ def crawler(request: HttpRequest) -> HttpResponse:
                 payload["rejected"] = rejected
                 payload["url_results"] = url_results
             if saved_settings:
-                payload["settings_note"] = (
-                    "Settings saved to settings.yaml (will apply to background workers on restart)."
-                )
+                payload["settings_note"] = CRAWLER_DEFAULTS_SAVED_MSG
             return JsonResponse(payload)
 
         messages.success(request, success_msg)
@@ -1287,6 +1279,7 @@ def crawler(request: HttpRequest) -> HttpResponse:
             "is_staff": is_staff,
             "can_add_deleted": can_add_deleted,
             "settings": crawler_settings if is_staff else None,
+            "crawler_defaults": saved_overrides(crawler_settings) if is_staff else {},
             "downloaders": (
                 crawler_settings.provider_context.get_downloaders_name_priority(crawler_settings)
                 if is_staff
@@ -1460,6 +1453,8 @@ def foldercrawler(request: HttpRequest) -> HttpResponse:
     from urllib.parse import urlencode
     from viewer.services.crawler_tasks import build_crawler_tracker_snapshot
 
+    # Same base settings as the worker runner (it refreshes before each task), so the queued options are right.
+    refresh_crawler_defaults(crawler_settings, force=True)
     d: dict[str, typing.Any] = {"media_root": os.path.realpath(crawler_settings.MEDIA_ROOT)}
     p = request.POST
     is_ajax = request.headers.get("x-requested-with") == "XMLHttpRequest"
@@ -1499,12 +1494,8 @@ def foldercrawler(request: HttpRequest) -> HttpResponse:
             overrides["archive_source"] = p["source"][:50]
 
         if saved_settings:
-            for matcher, matcher_priority in matcher_overrides.items():
-                crawler_settings.config["matchers"][matcher] = matcher_priority
-                crawler_settings.matchers[matcher] = matcher_priority
-            crawler_settings.write()
-            crawler_settings.load_config_from_file()
-        elif matcher_overrides:
+            save_crawler_defaults(crawler_settings, matchers=matcher_overrides, user=request.user)
+        if matcher_overrides:
             changed_matchers = {
                 m: prio for m, prio in matcher_overrides.items() if crawler_settings.matchers.get(m) != prio
             }
@@ -1513,7 +1504,7 @@ def foldercrawler(request: HttpRequest) -> HttpResponse:
 
         if not commands_list:
             if saved_settings:
-                saved_msg = "Matcher settings saved to settings.yaml."
+                saved_msg = CRAWLER_DEFAULTS_SAVED_MSG
                 if is_ajax:
                     return JsonResponse({"success": True, "saved_settings": True, "task_count": 0, "message": saved_msg})
                 messages.info(request, saved_msg)
@@ -1580,6 +1571,7 @@ def foldercrawler(request: HttpRequest) -> HttpResponse:
     d.update(
         {
             "settings": crawler_settings,
+            "crawler_defaults": saved_overrides(crawler_settings),
             "matchers": crawler_settings.provider_context.get_matchers_name_priority(crawler_settings),
             "worker_running": initial_snapshot["worker_running"],
             "initial_snapshot": initial_snapshot,
@@ -1589,6 +1581,18 @@ def foldercrawler(request: HttpRequest) -> HttpResponse:
     )
 
     return render(request, "viewer/foldercrawler.html", d)
+
+
+@require_POST
+@login_required
+def crawler_defaults_reset(request: HttpRequest) -> HttpResponse:
+    """Forget the crawler defaults saved with "Keep these settings": settings.yaml decides again."""
+    if not request.user.is_staff:
+        return render_error(request, "You need to be an admin to change the crawler defaults.")
+    reset_crawler_defaults(crawler_settings)
+    event_log(request.user, "RESET_CRAWLER_DEFAULTS", result="reset")
+    messages.success(request, "Forgot the saved crawler defaults: the settings.yaml values are used again.")
+    return safe_redirect_back(request, reverse("viewer:crawler"))
 
 
 @login_required

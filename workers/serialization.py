@@ -53,6 +53,14 @@ EXCLUDED_SETTINGS_ATTRIBUTES = {
     "crawl_batch",
     "crawl_batch_stats",
     "crawl_batch_summary_logged",
+    # Crawler defaults from the database: every process applies them to its own base settings.
+    "_file_crawler_defaults",
+    "crawler_defaults_version",
+    "crawler_defaults_checked_at",
+    # settings.yaml reloads: every process tracks its own.
+    "config_generation",
+    "config_checked_at",
+    "startup_config",
     # Section models backing the top-level Settings attributes; those attributes are serialized by name
     # instead (see Settings.attribute_items), so credentials such as general_model.django_secret_key stay out.
     "general_model",

@@ -203,8 +203,9 @@
             </div>
             <div class="form-check">
               <input id="checkbox2" type="checkbox" class="form-check-input" name="keep_this_settings" value="1">
-              <label class="form-check-label fw-semibold" for="checkbox2">Keep this settings</label>
-              <div class="form-text mt-0">Saves updated matcher priorities to <code>settings.yaml</code>.</div>
+              <label class="form-check-label fw-semibold" for="checkbox2">Keep these settings</label>
+              <div class="form-text mt-0">Saves the matcher priorities as the crawler defaults (instead of the settings.yaml values). Every crawl uses them from now on, no restart needed.</div>
+              {% include "viewer/include/crawler_defaults_note.html" %}
             </div>
           </div>
 
@@ -242,6 +243,7 @@
             </button>
           </div>
         </form>
+        {% include "viewer/include/crawler_defaults_reset_form.html" %}
       </div>
     </div>
 

@@ -220,6 +220,8 @@ class WorkerProcess(models.Model):
     started_at = models.DateTimeField(default=django_tz.now)
     last_heartbeat = models.DateTimeField(default=django_tz.now, db_index=True)
     status = models.CharField(max_length=20, default="running")
+    # The ConfigGeneration this process has loaded settings.yaml for (None: it never checked).
+    config_generation = models.PositiveBigIntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ["-last_heartbeat"]
@@ -265,6 +267,28 @@ class WorkerProcess(models.Model):
             except Exception:
                 logger.warning("Could not release the downloads of dead workers", exc_info=True)
         return stopped_count
+
+
+class ConfigGeneration(models.Model):
+    """The settings.yaml generation: applying the file bumps it, and every process reloads the file when it sees it.
+
+    A single row (``SINGLETON_PK``); no row means generation 0 (never applied since the processes started reading
+    it). See ``viewer.services.config_reload``.
+    """
+
+    SINGLETON_PK = 1
+
+    generation = models.PositiveBigIntegerField(default=0)
+    requested_at = models.DateTimeField(null=True, blank=True)
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    # settings.yaml keys that changed with the last apply (dotted paths), and the ones a reload can't apply.
+    changed_keys = models.JSONField(default=list, blank=True)
+    restart_needed = models.JSONField(default=dict, blank=True)
+
+    def __str__(self) -> str:
+        return f"settings.yaml generation {self.generation}"
 
 
 class SchedulerState(models.Model):

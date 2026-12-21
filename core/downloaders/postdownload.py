@@ -432,15 +432,7 @@ class PostDownloader(object):
 
     def connection_protocol(self, config_name: str) -> str:
         """'ftps' or 'sftp', from the 'protocol' key of the named connection config (default 'ftps')."""
-        config = self.settings.ftp_configs.get(config_name) or {}
-        protocol = str(config.get("protocol") or "ftps").strip().lower()
-        if protocol not in REMOTE_PROTOCOLS:
-            raise ValueError(
-                "Unsupported protocol '{}' in FTP configuration '{}', use one of: {}".format(
-                    protocol, config_name, ", ".join(REMOTE_PROTOCOLS)
-                )
-            )
-        return protocol
+        return config_protocol(self.settings.ftp_configs.get(config_name) or {}, config_name)
 
     def start_connection(self, ftp_config_name: str) -> bool:
         ftp_config = self.connection_config(ftp_config_name)
@@ -567,7 +559,8 @@ class PostDownloader(object):
                 return LocalSource(self.settings.torrent["download_dir"], handler)
             return LocalSource(self.settings.providers["panda"].local_hath_folder, handler)
         if kind == TORRENT:
-            config_key, root = self.ftp_key_torrent, self.settings.ftps["remote_torrent_dir"]
+            config_key = self.ftp_key_torrent
+            root = config_torrent_dir(self.settings, self.settings.ftp_configs.get(config_key))
         else:
             config_key, root = self.ftp_key_hath, self.settings.providers["panda"].remote_hath_dir
         if self.connection_protocol(config_key) == "sftp":
@@ -683,6 +676,24 @@ class PostDownloader(object):
 TORRENT = "torrent"
 HATH = "hath"
 REMOTE_PROTOCOLS = ("ftps", "sftp")
+
+
+def config_protocol(config: dict[str, Any], config_name: str) -> str:
+    """'ftps' or 'sftp', from the 'protocol' key of a connection config (default 'ftps')."""
+    protocol = str(config.get("protocol") or "ftps").strip().lower()
+    if protocol not in REMOTE_PROTOCOLS:
+        raise ValueError(
+            "Unsupported protocol '{}' in FTP configuration '{}', use one of: {}".format(
+                protocol, config_name, ", ".join(REMOTE_PROTOCOLS)
+            )
+        )
+    return protocol
+
+
+def config_torrent_dir(settings: "Settings", config: dict[str, Any] | None) -> str:
+    """Remote folder of finished torrents for a connection config: its own 'remote_torrent_dir', else the one in the
+    'ftps' section."""
+    return (config or {}).get("remote_torrent_dir") or settings.ftps["remote_torrent_dir"]
 
 
 def parse_address(config: dict[str, Any], default_port: int) -> tuple[str, int]:

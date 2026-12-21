@@ -110,6 +110,7 @@ from viewer.models.filter_preset import SavedFilterPreset
 from viewer.models.release_series import ReleaseSeries, ReleaseSeriesDismissal
 from viewer.models.auto_wanted import AutoWantedSource
 from viewer.models.auto_updater import AutoUpdaterSchedule
+from viewer.models.crawler_config import BacklogSource, BanRule, CrawlerDefaults
 from viewer.models.logs import ServerLog
 
 __all__ = [
@@ -119,6 +120,9 @@ __all__ = [
     "ArchiveFileCheck",
     "AutoWantedSource",
     "AutoUpdaterSchedule",
+    "BacklogSource",
+    "BanRule",
+    "CrawlerDefaults",
     "ArchiveFileCheckIssue",
     "ReleaseSeries",
     "ReleaseSeriesDismissal",

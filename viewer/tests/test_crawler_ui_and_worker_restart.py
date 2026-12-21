@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 import signal
@@ -56,9 +57,9 @@ class WebCrawlerViewTests(TestCase):
         # Check ignore global filters checkbox
         self.assertContains(resp, 'name="ignore_global_filters"')
         self.assertContains(resp, "Ignore global filters")
-        # Check Keep this settings note about restarting background workers
-        self.assertContains(resp, "Keep this settings")
-        self.assertContains(resp, "Settings saved to <code>settings.yaml</code> will only be applied to background workers when restarted")
+        # Check the Keep these settings option: saved as crawler defaults, no restart needed
+        self.assertContains(resp, "Keep these settings")
+        self.assertContains(resp, "Every crawl uses them from now on, no restart needed.")
         # Check localStorage buttons
         self.assertContains(resp, "btn-save-local-settings")
         self.assertContains(resp, "Save current settings")
@@ -274,9 +275,14 @@ class WebCrawlerViewTests(TestCase):
         self.assertEqual(mock_enqueue.call_args.kwargs["priority"], 5)
 
     @patch("workers.client.enqueue")
-    @patch.object(admin.crawler_settings, "write")
-    @patch.object(admin.crawler_settings, "load_config_from_file")
-    def test_crawler_keep_this_settings_saves_transferable_options(self, mock_reload, mock_write, mock_enqueue):
+    def test_crawler_keep_this_settings_saves_transferable_options(self, mock_enqueue):
+        from viewer.models import CrawlerDefaults
+        from viewer.services.crawler_defaults import reset_crawler_defaults
+
+        self.addCleanup(reset_crawler_defaults, admin.crawler_settings)
+        config_before = copy.deepcopy(admin.crawler_settings.config)
+        file_values = admin.crawler_settings.file_crawler_defaults()
+        new_priority = file_values["downloaders"].get("chaika_archive", 0) + 3
         self.client.force_login(self.admin_user)
         resp = self.client.post(
             reverse("viewer:crawler"),
@@ -286,24 +292,29 @@ class WebCrawlerViewTests(TestCase):
                 "keep_this_settings": "1",
                 "replace_metadata": "1",
                 "skip-non-current": "1",
-                "downloaders-chaika_archive": "8",
+                "downloaders-chaika_archive": str(new_priority),
                 "reason": "Test crawler reason",
                 "gallery_only": "1",
                 "wanted_only": "1",
             },
         )
         self.assertEqual(resp.status_code, 302)
-        # Verify write was called
-        mock_write.assert_called_once()
-        mock_reload.assert_called_once()
 
-        # Check transferable options updated in crawler_settings.config
-        cfg = admin.crawler_settings.config
-        self.assertTrue(cfg["allowed"]["replace_metadata"])
-        self.assertTrue(cfg["allowed"]["non_current_links_as_deleted"])
-        self.assertEqual(cfg["downloaders"]["chaika_archive"], 8)
+        # Saved in the database (only what differs from settings.yaml), not in settings.yaml.
+        self.assertEqual(admin.crawler_settings.config, config_before)
+        saved = CrawlerDefaults.objects.get()
+        self.assertEqual(saved.downloaders, {"chaika_archive": new_priority})
+        self.assertEqual(saved.replace_metadata, None if file_values["replace_metadata"] else True)
+        self.assertEqual(
+            saved.non_current_links_as_deleted, None if file_values["non_current_links_as_deleted"] else True
+        )
+        self.assertEqual(saved.user, self.admin_user)
+        # And applied to this process' settings.
+        self.assertEqual(admin.crawler_settings.downloaders["chaika_archive"], new_priority)
+        self.assertTrue(admin.crawler_settings.replace_metadata)
+        self.assertTrue(admin.crawler_settings.non_current_links_as_deleted)
 
-        # Non-transferable options like gallery_only / wanted_only modify job options, not settings.yaml
+        # Non-transferable options like gallery_only / wanted_only modify job options, not the defaults
         mock_enqueue.assert_called_once()
         queued_options = mock_enqueue.call_args.kwargs["override_options"]
         self.assertEqual(queued_options["archive_reason"], "Test crawler reason")
@@ -311,6 +322,14 @@ class WebCrawlerViewTests(TestCase):
         self.assertTrue(queued_options["replace_metadata"])
         self.assertEqual(queued_options["allow_type_downloaders_only"], "info")
         self.assertTrue(mock_enqueue.call_args.kwargs["extra_options"]["crawl_request"]["wanted_only"])
+
+        page = self.client.get(reverse("viewer:crawler"))
+        self.assertContains(page, 'id="crawler-defaults-reset"')
+        resp = self.client.post(reverse("viewer:crawler-defaults-reset"), HTTP_REFERER=reverse("viewer:crawler"))
+        self.assertRedirects(resp, reverse("viewer:crawler"), fetch_redirect_response=False)
+        self.assertFalse(CrawlerDefaults.objects.exists())
+        self.assertEqual(admin.crawler_settings.downloaders.get("chaika_archive"), file_values["downloaders"].get("chaika_archive"))
+        self.assertEqual(admin.crawler_settings.replace_metadata, file_values["replace_metadata"])
 
     def test_settings_load_from_config_non_current_links_as_deleted_precedence(self):
         """Ensure settings loaded from config preserve allowed.non_current_links_as_deleted even when general section exists."""
@@ -812,9 +831,11 @@ class WebCrawlerArgsAndFiltersTest(TestCase):
     def test_discard_by_gallery_data_respects_ignore_global_filters(self):
         from core.base.setup_utilities import GeneralUtils
 
+        from viewer.services.ban_rules import clear_cache, replace_ban_rules
+
+        replace_ban_rules(tags=["banned_tag_1", "banned_tag_2"], uploaders=["bad_uploader"], search_queries=[])
+        self.addCleanup(clear_cache)
         settings = Settings(load_from_disk=False)
-        settings.banned_tags = ["banned_tag_1", "banned_tag_2"]
-        settings.banned_uploaders = ["bad_uploader"]
         utils = GeneralUtils(settings)
 
         # Normal mode: matching tags should discard
@@ -945,7 +966,7 @@ class RestartWorkersApiAndToolsTests(TestCase):
         resp = self.client.get(reverse("viewer:tools"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, reverse("viewer:tools-id", args=["restart_workers"]))
-        self.assertContains(resp, "Restart Workers")
+        self.assertContains(resp, "Restart workers")
 
 
 class WorkerRunnerRestartTests(TestCase):

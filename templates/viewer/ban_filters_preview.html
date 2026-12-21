@@ -1,6 +1,6 @@
 {% extends "viewer/base.html" %}
 {% load static viewer_extras %}
-{% block title %}Global Ban Filters Dry-Run | {{ block.super }}{% endblock %}
+{% block title %}Global Ban Filters | {{ block.super }}{% endblock %}
 {% block sidebar %}{% endblock %}
 
 {% block extra_head %}
@@ -60,40 +60,26 @@
       max-height: 18rem;
       overflow-y: auto;
     }
-    .bf-yaml-pre {
-      background: var(--pg-bg-darkest);
-      border: 1px solid var(--pg-border-subtle);
-      border-radius: 6px;
-      padding: 0.75rem;
-      font-size: 0.8rem;
-      color: #90caf9;
-      margin: 0;
-      max-height: 16rem;
-      overflow: auto;
-    }
   </style>
 {% endblock %}
 
 {% block content %}
 <div class="container-fluid py-3" id="bf-root"
-     data-preview-url="{% url 'viewer:api-ban-filters-preview' %}">
+     data-preview-url="{% url 'viewer:api-ban-filters-preview' %}"
+     data-save-url="{% url 'viewer:api-ban-filters-save' %}">
   {% include "viewer/include/dm_messages.html" %}
 
   <!-- Page Header -->
   <div class="dm-page-header">
     <div>
-      <h2 class="h3 mb-1"><i class="fas fa-shield-alt text-info me-2"></i>Global Ban Filters Dry-Run</h2>
+      <h2 class="h3 mb-1"><i class="fas fa-shield-alt text-info me-2"></i>Global Ban Filters</h2>
       <p class="mb-0 small">
-        Test candidate <code>banned_tags</code>, <code>banned_uploaders</code>, and <code>banned_search_queries</code>
-        against the existing gallery database before updating <code>settings.yaml</code>. Nothing is saved or modified.
+        Galleries with a banned tag or uploader, or matching a banned search query, are discarded when crawling.
+        Edit the lists, run the dry-run to see what they match in the gallery database, then save them: the crawlers
+        use the saved filters within seconds, no restart needed.
       </p>
     </div>
     <div class="d-flex flex-wrap gap-2">
-      {% if can_edit_settings %}
-        <a href="{% url 'viewer:tools-id' 'modify_settings_editor' %}" class="btn btn-outline-info btn-sm">
-          <i class="fas fa-edit me-1"></i>Settings Editor
-        </a>
-      {% endif %}
       <a href="{% url 'viewer:tools' %}" class="btn btn-outline-secondary btn-sm">
         <i class="fas fa-toolbox me-1"></i>Tools
       </a>
@@ -106,25 +92,27 @@
   {% if ignore_global_filters %}
     <div class="alert alert-warning py-2 px-3 small mb-3">
       <i class="fas fa-exclamation-triangle me-1"></i>
-      <strong>Note:</strong> <code>general.ignore_global_filters</code> is currently <code>true</code> in active settings,
-      so global ban filters are bypassed during crawling.
+      <strong>Note:</strong> <code>general.ignore_global_filters</code> is <code>true</code> in settings.yaml,
+      so the global ban filters are bypassed during crawling.
     </div>
   {% endif %}
 
   <!-- Candidate Input Form -->
   <div class="dm-card mb-3">
     <div class="dm-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-      <span><i class="fas fa-sliders-h text-info me-1"></i>Candidate Global Ban Rules <span class="dm-dim fw-normal">(one entry per line)</span></span>
+      <span><i class="fas fa-sliders-h text-info me-1"></i>Global Ban Rules <span class="dm-dim fw-normal">(one entry per line)</span></span>
       <div class="d-flex flex-wrap gap-2">
         <button type="button" class="btn btn-info btn-sm" id="bf-run-btn">
           <i class="fas fa-vial me-1"></i>Run dry-run preview
         </button>
-        <button type="button" class="btn btn-outline-secondary btn-sm" id="bf-reset-btn" title="Restore the currently active settings values">
-          <i class="fas fa-undo me-1"></i>Reset to active
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="bf-reset-btn" title="Discard the changes and restore the saved filters">
+          <i class="fas fa-undo me-1"></i>Reset to saved
         </button>
-        <button type="button" class="btn btn-outline-info btn-sm" id="bf-copy-yaml-btn" title="Copy a settings.yaml snippet for the general section">
-          <i class="fas fa-copy me-1"></i><span id="bf-copy-yaml-label">Copy YAML snippet</span>
-        </button>
+        {% if can_edit %}
+          <button type="button" class="btn btn-success btn-sm" id="bf-save-btn" title="Save these lists as the global ban filters">
+            <i class="fas fa-save me-1"></i>Save
+          </button>
+        {% endif %}
       </div>
     </div>
     <div class="p-3">
@@ -132,7 +120,7 @@
         <div class="col-lg-4">
           <label class="form-label dm-lbl d-flex justify-content-between" for="bf-banned-tags">
             <span>banned_tags</span>
-            <span class="dm-dim">{{ active_counts.tags }} active</span>
+            <span class="dm-dim"><span id="bf-count-tags">{{ active_counts.tags }}</span> saved</span>
           </label>
           <textarea id="bf-banned-tags" class="form-control form-control-sm bf-textarea"
                     placeholder="language:chinese&#10;female:guro"
@@ -142,7 +130,7 @@
         <div class="col-lg-4">
           <label class="form-label dm-lbl d-flex justify-content-between" for="bf-banned-uploaders">
             <span>banned_uploaders</span>
-            <span class="dm-dim">{{ active_counts.uploaders }} active</span>
+            <span class="dm-dim"><span id="bf-count-uploaders">{{ active_counts.uploaders }}</span> saved</span>
           </label>
           <textarea id="bf-banned-uploaders" class="form-control form-control-sm bf-textarea"
                     placeholder="uploader_username"
@@ -168,15 +156,14 @@
           <div class="form-text small dm-muted">Elasticsearch <code>query_string</code> expressions (fields: <code>title</code>, <code>title_jpn</code>, <code>tags.full</code>, etc.).</div>
         </div>
       </div>
-
-      <div class="collapse mt-3" id="bf-yaml-collapse">
-        <label class="form-label dm-lbl">YAML snippet for <code>settings.yaml</code></label>
-        <pre class="bf-yaml-pre" id="bf-yaml-output"></pre>
-      </div>
+      {% if not can_edit %}
+        <div class="form-text small dm-muted mt-2">You can try changes here, but saving them needs the permissions to add and delete ban rules.</div>
+      {% endif %}
     </div>
   </div>
 
   <!-- Error & Warnings -->
+  <div id="bf-saved" class="alert alert-success py-2 px-3 small d-none mb-3"></div>
   <div id="bf-error" class="alert alert-danger py-2 px-3 small d-none mb-3"></div>
   <div id="bf-warnings" class="d-none mb-3"></div>
 
@@ -207,16 +194,16 @@
       </div>
       <div class="col-6 col-md-3">
         <div class="dm-stat">
-          <div class="dm-lbl">Delta vs active</div>
+          <div class="dm-lbl">Delta vs saved</div>
           <div class="dm-val text-success" id="bf-kpi-delta">0</div>
-          <div class="dm-stat-sub" id="bf-kpi-delta-sub">no changes from active config</div>
+          <div class="dm-stat-sub" id="bf-kpi-delta-sub">no changes from the saved filters</div>
         </div>
       </div>
     </div>
 
     <!-- Diff Banner -->
     <div id="bf-diff-card" class="dm-card mb-3 d-none">
-      <div class="dm-card-header"><i class="fas fa-code-branch text-info me-1"></i>Diff Against Currently Active Settings</div>
+      <div class="dm-card-header"><i class="fas fa-code-branch text-info me-1"></i>Changes from the saved filters</div>
       <div class="p-3 small" id="bf-diff-body"></div>
     </div>
 
@@ -307,10 +294,8 @@
     const queriesInput = document.getElementById('bf-banned-queries');
     const runBtn = document.getElementById('bf-run-btn');
     const resetBtn = document.getElementById('bf-reset-btn');
-    const copyYamlBtn = document.getElementById('bf-copy-yaml-btn');
-    const copyYamlLabel = document.getElementById('bf-copy-yaml-label');
-    const yamlCollapse = document.getElementById('bf-yaml-collapse');
-    const yamlOutput = document.getElementById('bf-yaml-output');
+    const saveBtn = document.getElementById('bf-save-btn');
+    const savedEl = document.getElementById('bf-saved');
 
     const errorEl = document.getElementById('bf-error');
     const warningsEl = document.getElementById('bf-warnings');
@@ -329,32 +314,6 @@
 
     function splitLines(text) {
       return (text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    }
-
-    function yamlQuote(str) {
-      return JSON.stringify(str);
-    }
-
-    function buildYamlSnippet() {
-      const tags = splitLines(tagsInput.value);
-      const uploaders = splitLines(uploadersInput.value);
-      const queries = splitLines(queriesInput.value);
-      const lines = ['general:'];
-      const emitList = (key, items) => {
-        if (!items.length) {
-          lines.push('  ' + key + ': []');
-          return;
-        }
-        lines.push('  ' + key + ':');
-        items.forEach(item => {
-          const needsQuote = /[:#\[\]{},&*!|>'"%@`]|^\s|\s$/.test(item);
-          lines.push('    - ' + (needsQuote ? yamlQuote(item) : item));
-        });
-      };
-      emitList('banned_tags', tags);
-      emitList('banned_uploaders', uploaders);
-      emitList('banned_search_queries', queries);
-      return lines.join('\n');
     }
 
     function renderBreakdown(tbody, rows, emptyText, type) {
@@ -504,11 +463,11 @@
         if (diff && diff.has_changes) {
           deltaEl.textContent = '+' + Number(diff.newly_matched_count || 0).toLocaleString();
           deltaEl.className = 'dm-val ' + (diff.newly_matched_count > 0 ? 'text-warning' : 'text-info');
-          deltaSub.textContent = 'newly matched vs active config';
+          deltaSub.textContent = 'newly matched vs the saved filters';
         } else {
           deltaEl.textContent = '0';
           deltaEl.className = 'dm-val text-secondary';
-          deltaSub.textContent = 'matches active config';
+          deltaSub.textContent = 'same as the saved filters';
         }
 
         renderDiff(diff);
@@ -539,17 +498,51 @@
       queriesInput.value = queriesInput.dataset.initial || '';
       runPreview();
     });
-    copyYamlBtn.addEventListener('click', () => {
-      const snippet = buildYamlSnippet();
-      yamlOutput.textContent = snippet;
-      yamlCollapse.classList.add('show');
-      if (navigator.clipboard) {
-        navigator.clipboard.writeText(snippet).then(() => {
-          copyYamlLabel.textContent = 'Copied!';
-          setTimeout(() => { copyYamlLabel.textContent = 'Copy YAML snippet'; }, 2000);
+    async function saveRules() {
+      saveBtn.disabled = true;
+      saveBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Saving...';
+      errorEl.classList.add('d-none');
+      savedEl.classList.add('d-none');
+      try {
+        const resp = await fetch(root.dataset.saveUrl, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': getCookie('csrftoken'),
+          },
+          body: JSON.stringify({
+            banned_tags: splitLines(tagsInput.value),
+            banned_uploaders: splitLines(uploadersInput.value),
+            banned_search_queries: splitLines(queriesInput.value),
+          }),
         });
+        const data = await resp.json();
+        if (!resp.ok || !data.success) {
+          errorEl.textContent = data.error || 'Could not save the ban filters.';
+          errorEl.classList.remove('d-none');
+          return;
+        }
+        const active = data.active || {};
+        tagsInput.value = tagsInput.dataset.initial = (active.banned_tags || []).join('\n');
+        uploadersInput.value = uploadersInput.dataset.initial = (active.banned_uploaders || []).join('\n');
+        queriesInput.value = queriesInput.dataset.initial = (active.banned_search_queries || []).join('\n');
+        document.getElementById('bf-count-tags').textContent = (active.banned_tags || []).length;
+        document.getElementById('bf-count-uploaders').textContent = (active.banned_uploaders || []).length;
+        savedEl.textContent = data.message;
+        savedEl.classList.remove('d-none');
+        runPreview();
+      } catch (err) {
+        errorEl.textContent = String(err);
+        errorEl.classList.remove('d-none');
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.innerHTML = '<i class="fas fa-save me-1"></i>Save';
       }
-    });
+    }
+    if (saveBtn) {
+      saveBtn.addEventListener('click', saveRules);
+    }
 
     // Auto-run preview on initial load if any rules are active
     if (splitLines(tagsInput.value).length || splitLines(uploadersInput.value).length || splitLines(queriesInput.value).length) {

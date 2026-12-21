@@ -15,6 +15,7 @@ from core.base.utilities import clamp
 from viewer.forms import WantedGalleryCreateOrEditForm
 from viewer.models import Gallery, WantedGallery, FoundGallery, GalleryMatch, Archive
 from viewer.services.gallery_selection import galleries_by_ids, parse_gallery_ids
+from viewer.services.release_series import backlog_sources
 from viewer.utils.general import get_safe_referer
 from viewer.utils.actions import event_log
 from workers import client
@@ -286,7 +287,7 @@ def wanted_gallery(request: HttpRequest, pk: int) -> HttpResponse:
                 else:
                     non_current_as_deleted = backlog_non_current_default(crawler_settings)
 
-                selected_sources = [x for x in crawler_settings.backlog_search.urls if x["name"] in urls_to_match]
+                selected_sources = [x for x in backlog_sources() if x["name"] in urls_to_match]
                 if not selected_sources:
                     messages.error(request, "None of the selected backlog sources are configured.", extra_tags="danger")
                     return HttpResponseRedirect(referer)
@@ -363,7 +364,7 @@ def wanted_gallery(request: HttpRequest, pk: int) -> HttpResponse:
     d = {
         "wanted_gallery": wanted_gallery_instance,
         "edit_form": edit_form,
-        "backlog_search_urls": crawler_settings.backlog_search.urls if is_staff else [],
+        "backlog_search_urls": backlog_sources() if is_staff else [],
         "backlog_non_current_default": backlog_non_current_default(crawler_settings),
         "can_change": can_change,
         "can_add": can_add,

@@ -209,6 +209,7 @@ if DEBUG and not TESTING and module_exists("debug_toolbar"):
 
 MIDDLEWARE = [
     "viewer.middleware.LogContextMiddleware",
+    "viewer.middleware.ConfigReloadMiddleware",
     "viewer.middleware.HeadNoBodyMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",

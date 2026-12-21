@@ -667,9 +667,47 @@ def _handle_restart_workers(request: HttpRequest) -> ToolResult:
 
 
 def _handle_reload_settings(request: HttpRequest) -> ToolResult:
-    crawler_settings.load_config_from_file()
-    logger.info("Reloaded settings file for Panda Backup")
-    return ToolResult(message="Reloaded settings file for Panda Backup")
+    """Apply settings.yaml: every process (web server workers and worker runners) reloads it within seconds."""
+    from viewer.services import config_reload
+
+    path = config_reload.settings_file_path(crawler_settings)
+    try:
+        with open(path, "r", encoding="utf-8-sig") as handle:
+            settings_text = handle.read()
+    except OSError as exc:
+        return ToolResult(error=f"Could not read {path}: {exc}", api_status=500, render_error_on_fail=True)
+    validation = validate_yaml_settings(settings_text)
+    if not validation["valid"]:
+        return ToolResult(
+            error=f"settings.yaml isn't valid, nothing was reloaded: {validation['message']}",
+            api_status=400,
+            extra_json={"validation": validation},
+            render_error_on_fail=True,
+        )
+
+    result = config_reload.request_config_reload(crawler_settings, user=request.user)
+    parts = [f"Applied settings.yaml (generation {result.generation}): every process reloads it within seconds."]
+    if not result.changed:
+        parts.append("Nothing changed from the settings loaded.")
+    for scope, keys in result.restart_needed.items():
+        parts.append(
+            f"Restart the {config_reload.RESTART_LABELS.get(scope, scope)} to apply: {', '.join(keys)}."
+        )
+    return ToolResult(
+        message=" ".join(parts),
+        level=messages.WARNING if result.restart_needed else messages.SUCCESS,
+        extra_json={
+            "generation": result.generation,
+            "changed": result.changed,
+            "restart_needed": result.restart_needed,
+        },
+    )
+
+
+def _handle_config_reload_status(request: HttpRequest) -> ToolResult:
+    from viewer.services.config_reload import reload_status
+
+    return ToolResult(json_payload=reload_status())
 
 
 def _handle_modify_settings(request: HttpRequest) -> ToolResult:
@@ -792,6 +830,13 @@ ADMIN_TOOLS: dict[str, AdminTool] = {
             _POST_ONLY,
             superuser_only=True,
             superuser_error="You need to be a superuser to reload the config.",
+        ),
+        AdminTool(
+            "config_reload_status",
+            _handle_config_reload_status,
+            _API_ONLY,
+            frozenset({"GET"}),
+            superuser_only=True,
         ),
         AdminTool("modify_settings", _handle_modify_settings, _VIEW_ONLY, _GET_POST),
         AdminTool(

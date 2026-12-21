@@ -664,6 +664,28 @@ class ArchiveManagerListingTests(TestCase):
         self.assertNotIn("DISTINCT", count_queries[0])
         self.assertNotIn("EXISTS", count_queries[0])
 
+    def test_gallery_has_newer_version_uses_split_indexed_exists_and_ignores_empty_first_gid(self):
+        # 1) Matched only via first_gallery FK (first_gallery_gid left NULL).
+        root_fk = GalleryFactory.create(gid="10", provider="panda")
+        GalleryFactory.create(gid="20", provider="panda", first_gallery=root_fk, first_gallery_gid=None)
+        fk_archive = ArchiveFactory.create(gallery=root_fk, title="Root FK")
+
+        # 2) Matched only via first_gallery_gid (first_gallery FK left NULL).
+        root_gid = GalleryFactory.create(gid="30", provider="panda")
+        GalleryFactory.create(gid="40", provider="panda", first_gallery=None, first_gallery_gid="30")
+        gid_archive = ArchiveFactory.create(gallery=root_gid, title="Root GID")
+
+        # 3) Empty-string first_gallery_gid rows must never match each other.
+        empty_a = GalleryFactory.create(gid="50", provider="panda", first_gallery_gid="")
+        GalleryFactory.create(gid="60", provider="panda", first_gallery_gid="")
+        empty_archive = ArchiveFactory.create(gallery=empty_a, title="Empty first gid")
+
+        qs = filter_archives({"gallery-has-child": "1"})
+        sql = str(qs.query)
+        self.assertEqual(sql.count("EXISTS("), 3)
+        self.assertEqual(set(qs.values_list("pk", flat=True)), {fk_archive.pk, gid_archive.pk})
+        self.assertNotIn(empty_archive.pk, set(qs.values_list("pk", flat=True)))
+
 
 class DirBrowserTests(TestCase):
     def test_stays_inside_the_root(self):

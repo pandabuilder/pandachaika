@@ -42,21 +42,24 @@ class GeneralUtils:
 
         if not force_check and self.settings.update_metadata_mode:
             return discarded, reasons
-        if tag_list is not None and self.settings.banned_tags:
-            found_tags = set(self.settings.banned_tags).intersection(tag_list)
+
+        from viewer.services.ban_rules import active_ban_rules
+
+        rules = active_ban_rules()
+        if tag_list is not None and rules.tags:
+            found_tags = sorted(rules.tags.intersection(tag_list))
             if found_tags:
                 discarded = True
                 reasons.append("Banned tags: {}".format(", ".join(found_tags)))
-        if uploader is not None and uploader != "" and self.settings.banned_uploaders:
-            found_uploader = uploader in set(self.settings.banned_uploaders)
-            if found_uploader:
+        if uploader is not None and uploader != "" and rules.uploaders:
+            if uploader in rules.uploaders:
                 discarded = True
                 reasons.append("Banned uploader: {}".format(uploader))
 
-        if not discarded and gallery_data is not None and self.settings.banned_search_queries:
+        if not discarded and gallery_data is not None and rules.search_queries:
             index_uuid = add_gallery_data_to_match_index(gallery_data)
             if index_uuid:
-                for banned_query in self.settings.banned_search_queries:
+                for banned_query in rules.search_queries:
                     match_result = match_expression_to_wanted_index(banned_query, index_uuid)
                     if match_result:
                         discarded = True

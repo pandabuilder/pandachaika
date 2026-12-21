@@ -439,13 +439,22 @@
       <!-- Settings & global filters -->
       <div class="dm-card" data-dm-filter-section>
         <div class="dm-card-header"><i class="fas fa-cogs text-info me-1"></i>Settings &amp; global filters</div>
-        <div class="dm-tool" data-dm-filter-text="ban filters banned_tags banned_uploaders banned_search_queries dry run preview">
+        <div class="dm-tool" data-dm-filter-text="ban filters banned tags uploaders search queries dry run preview">
           <div class="dm-tool-info">
-            <div class="dm-tool-name"><i class="fas fa-shield-alt"></i>Dry-run global ban filters</div>
-            <div class="dm-tool-desc">Preview how <code>banned_tags</code>, <code>banned_uploaders</code>, and <code>banned_search_queries</code> match the existing gallery database before editing <code>settings.yaml</code>.</div>
+            <div class="dm-tool-name"><i class="fas fa-shield-alt"></i>Global ban filters</div>
+            <div class="dm-tool-desc">Banned tags, uploaders and search queries: dry-run changes against the gallery database, then save them.</div>
           </div>
           <div class="dm-tool-controls">
-            <a class="btn btn-sm btn-outline-info" href="{% url 'viewer:ban-filters-preview' %}"><i class="fas fa-vial me-1"></i>Open</a>
+            <a class="btn btn-sm btn-outline-info" href="{% url 'viewer:ban-filters' %}"><i class="fas fa-shield-alt me-1"></i>Open</a>
+          </div>
+        </div>
+        <div class="dm-tool" data-dm-filter-text="backlog search sources urls">
+          <div class="dm-tool-info">
+            <div class="dm-tool-name"><i class="fas fa-history"></i>Backlog sources</div>
+            <div class="dm-tool-desc">Search URLs offered by the backlog search of wanted galleries and release series.</div>
+          </div>
+          <div class="dm-tool-controls">
+            <a class="btn btn-sm btn-outline-info" href="{% url 'viewer:backlog-sources' %}"><i class="fas fa-history me-1"></i>Open</a>
           </div>
         </div>
         {% if user.is_superuser %}
@@ -460,13 +469,13 @@
           </div>
           <div class="dm-tool">
             <div class="dm-tool-info">
-              <div class="dm-tool-name"><i class="fas fa-sync-alt"></i>Reload settings file</div>
-              <div class="dm-tool-desc">Applies the settings file to this web process. Use <em>Restart Workers</em> for the workers.</div>
+              <div class="dm-tool-name"><i class="fas fa-sync-alt"></i>Apply settings file</div>
+              <div class="dm-tool-desc">Every process (web server and workers) reloads the settings file within seconds. Keys read only at startup still need a restart; the result says which.</div>
             </div>
             <div class="dm-tool-controls">
               <form action="{% url 'viewer:tools-id' 'reload_settings' %}" method="POST">
                 {% csrf_token %}
-                <button type="submit" class="btn btn-sm btn-outline-info"><i class="fas fa-sync-alt me-1"></i>Reload</button>
+                <button type="submit" class="btn btn-sm btn-outline-info"><i class="fas fa-sync-alt me-1"></i>Apply</button>
               </form>
             </div>
           </div>

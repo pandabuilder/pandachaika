@@ -5,13 +5,13 @@ from typing import cast
 from unittest.mock import MagicMock, patch
 
 import elasticsearch
-from django.conf import settings
 from django.contrib.auth.models import Permission, User
 from django.test import TestCase, override_settings
 from django.urls import reverse
 import django.utils.timezone as django_tz
 
 from viewer.models import (
+    BanRule,
     Category,
     FoundGallery,
     Gallery,
@@ -20,8 +20,8 @@ from viewer.models import (
     Tag,
     WantedGallery,
 )
+from viewer.services.ban_rules import active_ban_rules, clear_cache, replace_ban_rules
 from viewer.services.rule_preview import (
-    extract_ban_filters_from_yaml,
     preview_ban_filters,
     preview_wanted_gallery_rule,
 )
@@ -452,6 +452,7 @@ class GlobalBanFiltersDryRunPreviewTests(TestCase):
     g4: Gallery
     g_deleted: Gallery
     api_url: str
+    save_url: str
     page_url: str
 
     @classmethod
@@ -522,7 +523,12 @@ class GlobalBanFiltersDryRunPreviewTests(TestCase):
         cls.g_deleted.tags.add(cls.tag_cn)
 
         cls.api_url = reverse("viewer:api-ban-filters-preview")
-        cls.page_url = reverse("viewer:ban-filters-preview")
+        cls.save_url = reverse("viewer:api-ban-filters-save")
+        cls.page_url = reverse("viewer:ban-filters")
+
+    def setUp(self) -> None:
+        clear_cache()
+        self.addCleanup(clear_cache)
 
     def test_permissions_and_methods(self) -> None:
         resp = self.client.post(self.api_url, data=json.dumps({}), content_type="application/json")
@@ -545,7 +551,10 @@ class GlobalBanFiltersDryRunPreviewTests(TestCase):
 
         page_resp = self.client.get(self.page_url)
         self.assertEqual(page_resp.status_code, 200)
-        self.assertContains(page_resp, "Global Ban Filters Dry-Run")
+        self.assertContains(page_resp, "Global Ban Filters")
+        # Staff without the ban rule permissions can try changes but not save them.
+        self.assertNotContains(page_resp, 'id="bf-save-btn"')
+        self.assertRedirects(self.client.get(reverse("viewer:ban-filters-preview")), self.page_url)
 
     def test_combined_tags_and_uploaders_deduplication_and_reasons(self) -> None:
         res = preview_ban_filters(
@@ -578,58 +587,80 @@ class GlobalBanFiltersDryRunPreviewTests(TestCase):
         self.assertEqual(samples[self.g2.pk]["reasons"], ["Banned tags: female:guro"])
         self.assertEqual(samples[self.g3.pk]["reasons"], ["Banned uploader: spammer_1"])
 
-    def test_yaml_extraction_and_legacy_discard_tags_alias(self) -> None:
-        yaml_text = """
-general:
-  discard_tags:
-    - language:chinese
-  banned_uploaders:
-    - spammer_1
-  ignore_global_filters: true
-"""
-        extracted = extract_ban_filters_from_yaml(yaml_text)
-        self.assertEqual(extracted["banned_tags"], ["language:chinese"])
-        self.assertEqual(extracted["banned_uploaders"], ["spammer_1"])
-        self.assertTrue(extracted["ignore_global_filters"])
-
-        res = preview_ban_filters(yaml_data=yaml_text, compare_with_active=False)
+    def test_ignore_global_filters_warning(self) -> None:
+        res = preview_ban_filters(banned_uploaders=["spammer_1"], ignore_global_filters=True, compare_with_active=False)
         self.assertTrue(res["valid"])
         self.assertEqual(res["count"], 2)  # g1, g3
         self.assertTrue(res["ignore_global_filters"])
         self.assertTrue(any("ignore_global_filters" in w for w in res["warnings"]))
 
-        # Invalid YAML syntax & wrong type
-        bad_yaml = preview_ban_filters(yaml_data="general:\n  banned_tags: [unclosed")
-        self.assertFalse(bad_yaml["valid"])
-        bad_type = preview_ban_filters(yaml_data="general:\n  banned_tags: not-a-list\n")
-        self.assertFalse(bad_type["valid"])
+    def test_diff_against_saved_rules(self) -> None:
+        BanRule.objects.create(kind=BanRule.Kind.TAG, value="language:chinese")
 
-    def test_diff_against_active_crawler_settings(self) -> None:
-        orig_tags = list(settings.CRAWLER_SETTINGS.banned_tags)
-        orig_uploaders = list(settings.CRAWLER_SETTINGS.banned_uploaders)
-        orig_queries = list(settings.CRAWLER_SETTINGS.banned_search_queries)
-        try:
-            settings.CRAWLER_SETTINGS.banned_tags = ["language:chinese"]
-            settings.CRAWLER_SETTINGS.banned_uploaders = []
-            settings.CRAWLER_SETTINGS.banned_search_queries = []
+        res = preview_ban_filters(
+            banned_tags=["language:chinese", "female:guro"],
+            banned_uploaders=["spammer_1"],
+            compare_with_active=True,
+        )
+        self.assertTrue(res["valid"])
+        diff = res["diff"]
+        self.assertTrue(diff["has_changes"])
+        self.assertEqual(diff["added_tags"], ["female:guro"])
+        self.assertEqual(diff["removed_tags"], [])
+        self.assertEqual(diff["added_uploaders"], ["spammer_1"])
+        # g1 was already matched by language:chinese; g2 & g3 are newly matched!
+        self.assertEqual(diff["newly_matched_count"], 2)
 
-            res = preview_ban_filters(
-                banned_tags=["language:chinese", "female:guro"],
-                banned_uploaders=["spammer_1"],
-                compare_with_active=True,
-            )
-            self.assertTrue(res["valid"])
-            diff = res["diff"]
-            self.assertTrue(diff["has_changes"])
-            self.assertEqual(diff["added_tags"], ["female:guro"])
-            self.assertEqual(diff["removed_tags"], [])
-            self.assertEqual(diff["added_uploaders"], ["spammer_1"])
-            # g1 was already matched by language:chinese; g2 & g3 are newly matched!
-            self.assertEqual(diff["newly_matched_count"], 2)
-        finally:
-            settings.CRAWLER_SETTINGS.banned_tags = orig_tags
-            settings.CRAWLER_SETTINGS.banned_uploaders = orig_uploaders
-            settings.CRAWLER_SETTINGS.banned_search_queries = orig_queries
+    def test_save_api_replaces_rules(self) -> None:
+        BanRule.objects.create(kind=BanRule.Kind.TAG, value="language:chinese", notes="keep me")
+        BanRule.objects.create(kind=BanRule.Kind.UPLOADER, value="old_spammer")
+        payload = {
+            "banned_tags": ["language:chinese", " female:guro ", "female:guro", ""],
+            "banned_uploaders": [],
+            "banned_search_queries": ['title:"Clean"'],
+        }
+
+        self.client.force_login(self.staff)
+        resp = self.client.post(self.save_url, data=json.dumps(payload), content_type="application/json")
+        self.assertEqual(resp.status_code, 403)
+        self.staff.user_permissions.add(
+            *Permission.objects.filter(content_type__app_label="viewer", codename__in=["add_banrule", "delete_banrule"])
+        )
+        self.staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_login(self.staff)
+        self.assertContains(self.client.get(self.page_url), 'id="bf-save-btn"')
+
+        active_ban_rules()  # cached before the save: the save must clear it
+        resp = self.client.post(self.save_url, data=json.dumps(payload), content_type="application/json")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["success"])
+        self.assertEqual(data["added"], {"tag": ["female:guro"], "search_query": ['title:"Clean"']})
+        self.assertEqual(data["removed"], {"uploader": ["old_spammer"]})
+        self.assertEqual(
+            set(BanRule.objects.values_list("kind", "value")),
+            {("tag", "language:chinese"), ("tag", "female:guro"), ("search_query", 'title:"Clean"')},
+        )
+        self.assertEqual(BanRule.objects.get(value="language:chinese").notes, "keep me")
+        self.assertEqual(BanRule.objects.get(value="female:guro").user, self.staff)
+        rules = active_ban_rules()
+        self.assertEqual(rules.tags, frozenset({"language:chinese", "female:guro"}))
+        self.assertEqual(rules.uploaders, frozenset())
+
+        bad = self.client.post(self.save_url, data=json.dumps({"banned_tags": "x"}), content_type="application/json")
+        self.assertEqual(bad.status_code, 400)
+
+    def test_crawl_discard_uses_saved_rules(self) -> None:
+        from core.base.setup import Settings
+        from core.base.setup_utilities import GeneralUtils
+
+        utils = GeneralUtils(Settings(load_from_config={}))
+        self.assertEqual(utils.discard_by_gallery_data(["language:chinese"], uploader="spammer_1"), (False, []))
+
+        replace_ban_rules(tags=["language:chinese"], uploaders=["spammer_1"], search_queries=[])
+        discarded, reasons = utils.discard_by_gallery_data(["language:chinese", "other"], uploader="spammer_1")
+        self.assertTrue(discarded)
+        self.assertEqual(reasons, ["Banned tags: language:chinese", "Banned uploader: spammer_1"])
 
     @override_settings(ES_ENABLED=False, ES_MATCH_ENABLED=False, ES_CLIENT=None)
     def test_banned_search_queries_when_es_disabled(self) -> None:
@@ -676,15 +707,14 @@ general:
             samples = {s["id"]: s for s in res["sample"]}
             self.assertIn('Banned search query: title:"Clean"', samples[self.g4.pk]["reasons"])
 
-    def test_settings_and_tools_templates_expose_ban_filter_preview(self) -> None:
+    def test_tools_page_links_the_ban_filters(self) -> None:
         self.client.force_login(self.staff)
         tools_resp = self.client.get(reverse("viewer:tools"))
         self.assertEqual(tools_resp.status_code, 200)
         self.assertContains(tools_resp, self.page_url)
+        self.assertContains(tools_resp, reverse("viewer:backlog-sources"))
 
         self.client.force_login(self.superuser)
         settings_resp = self.client.get(reverse("viewer:tools-id", args=["modify_settings_editor"]))
         self.assertEqual(settings_resp.status_code, 200)
-        self.assertContains(settings_resp, "btn-preview-ban-filters")
-        self.assertContains(settings_resp, "banFiltersPreviewModal")
-        self.assertContains(settings_resp, self.api_url)
+        self.assertNotContains(settings_resp, "banFiltersPreviewModal")

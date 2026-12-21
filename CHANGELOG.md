@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Crawler configuration that staff change from the web UI moves from `settings.yaml` to the database, so a change applies to every process (web server workers and `run_workers`) without rewriting the file or restarting anything. Check these before upgrading:
+
+- **Migrations `0273`–`0274`**: `0273` adds `BanRule`, `BacklogSource` and `CrawlerDefaults`. `0274` imports `general.banned_tags` (or `discard_tags`), `banned_uploaders` and `banned_search_queries` as ban rules, and `backlog_search.urls` as backlog sources (the previous default list when the key isn't set). Those keys aren't read after that and can be removed from `settings.yaml`; new installs start without ban rules.
+- **"Keep these settings" no longer writes `settings.yaml`**: the crawler pages save the downloader and matcher priorities, `replace_metadata` and `non_current_links_as_deleted` as crawler defaults in the database, applied over the `settings.yaml` values (only the ones that differ are stored). Before, the file was rewritten without its comments, only the web server process that handled the request reloaded it, and the task queued with it ran with the worker's old values until a restart.
+- **Migration `workers.0014`**: adds `ConfigGeneration` and `WorkerProcess.config_generation`, for applying `settings.yaml` in every process (see Changed).
+
 ### Added
+
+- **Global ban filters page** (`/ban-filters/`, was the dry-run at `/ban-filters/preview/`): edit the banned tags, uploaders and search queries, dry-run the changes against the gallery database, then save them. Saving needs the `add_banrule` and `delete_banrule` permissions (superusers have them). The ban filters dry-run of the settings editor is removed.
+- **Backlog sources page** (`/backlog-sources/`): the search URLs of the backlog search of wanted galleries and release series, with an active flag and an order. Editing needs the add, change and delete backlog source permissions.
+- **Crawler defaults** shown on the web and folder crawler pages when they differ from `settings.yaml`, with a "Reset to settings.yaml" button.
 
 - **Mobile & API v1 reader parity**:
   - `GET /api/v1/?archive-images=` and `?archive-reader=` page objects now include `id`, `extracted`, `original_url`, and `thumbnail_url` (extracted thumbnail or `/live-image-thumbnail/`), and `image-view` / `archive-image-view` accept an optional `?max_width=<px>` parameter (100–4096) for on-the-fly JPEG downscaling with width-scoped `ETag` and `304 Not Modified` caching (`image_live_thumb` also adds `ETag` and `private` caching).
@@ -17,6 +27,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - New staff-only `POST /api/v1/?cold-storage-restore=<id>` command returning `task_id`/`status_url`.
   - `GET /api/v1/?me` now includes caller `permissions` and enabled instance `features`.
   - Bearer token (`read` scope) authentication parity on `/archive/<pk>/thumb/`, `/gallery/<pk>/thumb/`, `/archive/<pk>/ext-download/`, `/es-archive-json/`, `/es-gallery-json/`, and the JSON autocomplete views.
+- **`check_remote_connections` management command**: checks the connection configs of the `remote` download handler (every `ftp_configs` entry, including the names in `download_ftp_torrent` / `download_ftp_hath` that fall back to the `ftps` section; `--ftps` also checks the `ftps` section itself). Each config is connected and logged in over its `protocol` (FTPS or SFTP) and the remote torrent and H@H folders are listed (`--path` lists other folders, `-v 2` shows their contents), printing the same diagnostic hints as transfers (unknown host key, refused connection, bad credentials). Read-only; exits with an error when a config can't connect.
+
+### Changed
+
+- **Per-connection `remote_torrent_dir`**: an `ftp_configs` entry used for torrent transfers now uses its own `remote_torrent_dir`, falling back to the one in the `ftps` section when it doesn't set one. Before, the `ftps` section's folder was always used, whatever the entry.
+
+### Changed
+
+- **Applying `settings.yaml` reloads it in every process**: "Apply changes" in the settings editor and the "Apply settings file" tool (was "Reload settings file") validate the file, then bump a generation in the database. Every web server worker (on its next request) and worker runner (in its loop and before each task) reloads the file within 5 seconds. Before, only the web server worker that handled the request reloaded it, and the workers needed a restart. Keys read only when a process starts (database, Django and logging settings, static and media locations, the web server bind address, the schedulers' enable flags and intervals) still need a restart. The result names them and which process to restart, and the settings editor shows a "Restart web server" button when the web server needs it, and how many workers have loaded the new file. An invalid file isn't applied.
 
 ## [2.3.0] - 2026-12-15
 

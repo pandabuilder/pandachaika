@@ -1,0 +1,6 @@
+{% comment %}The form the "Reset to settings.yaml" button of crawler_defaults_note.html submits (outside the crawler form).{% endcomment %}
+{% if crawler_defaults %}
+  <form id="crawler-defaults-reset" method="post" action="{% url 'viewer:crawler-defaults-reset' %}" class="d-none">
+    {% csrf_token %}
+  </form>
+{% endif %}
