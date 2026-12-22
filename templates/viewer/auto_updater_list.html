@@ -76,7 +76,7 @@
     <div class="col-6 col-md-3">
       <div class="dm-stat">
         <div class="dm-lbl">Updates per day</div>
-        <div class="dm-val">~{{ updates_per_day|floatformat:0 }}</div>
+        <div class="dm-val" id="au-total">{% if active_count %}…{% else %}0{% endif %}</div>
         <div class="dm-stat-sub">galleries posted per day (last 30 days) &times; updates per gallery, active schedules</div>
       </div>
     </div>
@@ -112,9 +112,9 @@
                   <svg class="au-mini" data-ages="{{ row.ages_seconds|join:',' }}" role="img" aria-label="{{ row.summary }}"></svg>
                   <div class="small dm-muted">{{ row.summary }}</div>
                 </td>
-                <td class="small text-nowrap">
-                  {{ row.in_range }} in range now
-                  <div class="dm-dim">~{{ row.galleries_per_day|floatformat:1 }} posted/day, ~{{ row.updates_per_day|floatformat:0 }} updates/day</div>
+                <td class="small text-nowrap" data-au-stats="{% url 'viewer:auto-updater-stats' row.provider %}">
+                  <span data-k="in-range"><span class="dm-dim">counting…</span></span>
+                  <div class="dm-dim" data-k="per-day">&nbsp;</div>
                 </td>
                 <td class="small text-nowrap">
                   queued every {{ row.queue_every }}
@@ -190,6 +190,7 @@
         const ages = (svg.dataset.ages || '').split(',').filter(Boolean).map(Number);
         window.AutoUpdater.drawMini(svg, ages);
       });
+      window.AutoUpdater.loadListStats(document.querySelectorAll('[data-au-stats]'), document.getElementById('au-total'));
     })();
   </script>
 {% endblock %}

@@ -5,7 +5,9 @@ from unittest import mock
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.db import OperationalError, connection
 from django.test import SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -13,6 +15,7 @@ from core.workers.autoupdate import TimedAutoUpdater
 from viewer.forms import AutoUpdaterScheduleForm
 from viewer.models import AutoUpdaterSchedule, Gallery, GalleryChange
 from viewer.services import auto_updater as au
+from workers.client import enqueue_gallery_update
 from workers.models import TaskQueue
 
 User = get_user_model()
@@ -221,6 +224,120 @@ class StatsTests(TestCase):
         self.assertAlmostEqual(au.galleries_per_day("panda", days=30, now=now), 6 / 30)
 
 
+class GalleryTimelineTests(TestCase):
+    now: datetime.datetime
+    last_run: datetime.datetime
+    schedule: AutoUpdaterSchedule
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.now = timezone.now().replace(microsecond=0)
+        cls.last_run = cls.now - datetime.timedelta(minutes=20)
+        cls.schedule = AutoUpdaterSchedule.objects.create(
+            provider="panda",
+            rules=[{"at": "1d"}, {"at": "2d"}, {"at": "7d"}],
+            queue_every=H,
+            last_run_at=cls.last_run,
+            created_at=cls.now - 100 * D,
+        )
+
+    def setUp(self):
+        patcher = mock.patch.object(settings.CRAWLER_SETTINGS.autoupdater, "enable", True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def gallery(self, age: datetime.timedelta | None, added: datetime.timedelta = 50 * D, **kwargs) -> Gallery:
+        gallery = make_gallery("1", None if age is None else self.now - age, **kwargs)
+        gallery.create_date = self.now - added  # auto_now_add
+        return gallery
+
+    def timeline(self, gallery: Gallery) -> au.GalleryTimeline:
+        return au.gallery_timeline(gallery, now=self.now)
+
+    def statuses(self, timeline: au.GalleryTimeline) -> list[str]:
+        return [u.status for u in timeline.updates]
+
+    def test_past_due_and_upcoming(self):
+        # 2d was reached 10 minutes ago, after the last run.
+        timeline = self.timeline(self.gallery(2 * D + datetime.timedelta(minutes=10)))
+        self.assertEqual(timeline.blockers, [])
+        self.assertEqual(self.statuses(timeline), ["past", "due", "upcoming"])
+        past, due, upcoming = timeline.updates
+        self.assertIsNone(past.queue_at)
+        self.assertEqual(due.queue_at, self.last_run + H)
+        self.assertIs(timeline.next_update, due)
+        # The first run at or after the age is reached.
+        self.assertGreaterEqual(upcoming.queue_at, upcoming.reached_at)
+        self.assertLess(upcoming.queue_at - upcoming.reached_at, H)
+        self.assertEqual((upcoming.queue_at - self.last_run) % H, datetime.timedelta(0))
+
+    def test_estimated_run_on_the_exact_run_time(self):
+        next_run = self.last_run + H
+        self.assertEqual(au.estimated_run(self.schedule, next_run, self.now), next_run)
+        self.assertEqual(au.estimated_run(self.schedule, next_run + H, self.now), next_run + H)
+        self.assertEqual(
+            au.estimated_run(self.schedule, next_run + datetime.timedelta(seconds=1), self.now), next_run + H
+        )
+
+    def test_the_estimated_run_queues_the_gallery(self):
+        gallery = self.gallery(2 * D - 5 * H)
+        update = self.timeline(gallery).next_update
+        before = au.run_schedule(self.schedule, now=update.queue_at - H)
+        self.assertEqual(before.queued, 0)
+        self.assertEqual(au.run_schedule(self.schedule, now=update.queue_at).queued, 1)
+
+    def test_past_all_the_ages(self):
+        timeline = self.timeline(self.gallery(30 * D))
+        self.assertEqual(self.statuses(timeline), ["past"] * 3)
+        self.assertIsNone(timeline.next_update)
+        self.assertEqual(timeline.blockers, [])
+
+    def test_skipped_updates(self):
+        timeline = self.timeline(self.gallery(5 * D, added=3.5 * D))
+        self.assertEqual(self.statuses(timeline), ["not_added", "past", "upcoming"])
+        self.schedule.created_at = self.now - 3.5 * D
+        self.schedule.save()
+        gallery = Gallery.objects.get(gid="1")
+        gallery.create_date = self.now - 50 * D
+        self.assertEqual(self.statuses(self.timeline(gallery)), ["no_schedule", "past", "upcoming"])
+        # Stopped for 4 days: only the last one is caught up.
+        self.schedule.created_at = self.now - 100 * D
+        self.schedule.last_run_at = self.now - 4.5 * D
+        self.schedule.save()
+        timeline = self.timeline(gallery)
+        self.assertEqual(self.statuses(timeline), ["missed", "missed", "upcoming"])
+
+    def test_overdue_schedule_runs_now(self):
+        self.schedule.last_run_at = None
+        self.schedule.save()
+        timeline = self.timeline(self.gallery(D + datetime.timedelta(minutes=30)))
+        self.assertEqual(timeline.updates[0].status, "due")
+        self.assertEqual(timeline.updates[0].queue_at, self.now)
+
+    def test_blockers(self):
+        gallery = self.gallery(1.5 * D)
+        self.schedule.active = False
+        self.schedule.save()
+        timeline = self.timeline(gallery)
+        self.assertIn("inactive", timeline.blockers[0])
+        self.assertIsNone(timeline.next_update)
+        self.assertEqual(self.statuses(timeline), ["past", "upcoming", "upcoming"])
+        with mock.patch.object(settings.CRAWLER_SETTINGS.autoupdater, "enable", False):
+            self.assertEqual(len(self.timeline(gallery).blockers), 2)
+        self.schedule.delete()
+        timeline = self.timeline(gallery)
+        self.assertEqual(timeline.blockers, ["panda has no auto updater schedule."])
+        self.assertEqual(timeline.updates, [])
+
+    def test_gallery_blockers(self):
+        self.assertIn("posted date", self.timeline(self.gallery(None)).blockers[0])
+        deleted = make_gallery("2", self.now - 1.5 * D, status=Gallery.StatusChoices.DELETED)
+        timeline = self.timeline(deleted)
+        self.assertIn("Deleted", timeline.blockers[0])
+        self.assertIsNone(timeline.next_update)
+
+
 class LegacyTests(TestCase):
     def legacy_settings(self, **overrides):
         autoupdater = SimpleNamespace(
@@ -337,6 +454,65 @@ class ViewTests(TestCase):
         response = self.client.get(reverse("viewer:auto-updater-edit", args=("panda",)))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "au-editor-data")
+
+    def test_pages_load_without_counting_galleries(self):
+        AutoUpdaterSchedule.objects.create(provider="panda", rules=[{"from": "1d", "to": "30d", "every": "1d"}])
+        for url in (reverse("viewer:auto-updater"), reverse("viewer:auto-updater-edit", args=("panda",))):
+            with CaptureQueriesContext(connection) as queries:
+                self.assertEqual(self.client.get(url).status_code, 200)
+            slow = [q["sql"] for q in queries if '"viewer_gallery"' in q["sql"] or '"viewer_gallerychange"' in q["sql"]]
+            self.assertEqual(slow, [], url)
+
+    def test_stats_and_changes(self):
+        now = timezone.now()
+        gallery = make_gallery("1", now - 3 * D)
+        make_gallery("2", now - 40 * D)
+        GalleryChange.objects.create(gallery=gallery, changed_at=now - D, tags_added=["female:x"])
+        stats_url = reverse("viewer:auto-updater-stats", args=("panda",))
+        self.assertNotIn("in_range", self.client.get(stats_url).json())  # no schedule
+        AutoUpdaterSchedule.objects.create(provider="panda", rules=[{"at": "1d"}, {"at": "7d"}])
+        stats = self.client.get(stats_url).json()
+        self.assertEqual(stats["in_range"], 1)
+        self.assertEqual(stats["galleries_per_day"], round(1 / 30, 2))
+        self.assertEqual(stats["updates_per_day"], round(2 / 30, 2))
+        changes = self.client.get(reverse("viewer:auto-updater-changes", args=("panda",))).json()
+        self.assertEqual(changes["total"], 1)
+
+    def test_stats_timeout_is_a_json_error(self):
+        with mock.patch.object(au, "galleries_per_day", side_effect=OperationalError("canceling statement")):
+            response = self.client.get(reverse("viewer:auto-updater-stats", args=("panda",)))
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("error", response.json())
+
+    def test_gallery_update_timeline(self):
+        AutoUpdaterSchedule.objects.create(
+            provider="panda", rules=[{"at": "1d"}, {"at": "30d"}], last_run_at=timezone.now()
+        )
+        gallery = make_gallery("1", timezone.now() - 3 * D)
+        url = reverse("viewer:gallery-update-timeline", args=(gallery.pk,))
+        with mock.patch.object(settings.CRAWLER_SETTINGS.autoupdater, "enable", True):
+            data = self.client.get(url, {"format": "json"}).json()
+            self.assertEqual([u["age"] for u in data["updates"]], ["1d", "30d"])
+            self.assertEqual(data["next_update"]["age"], "30d")
+            self.assertEqual(data["age"], "3d")
+            self.assertIsNone(data["active_task"])
+            enqueue_gallery_update([gallery.get_link()])
+            self.assertEqual(self.client.get(url, {"format": "json"}).json()["active_task"]["status"], "pending")
+            page = self.client.get(url)
+            self.assertContains(page, "Back to Gallery")
+            self.assertContains(page, "queued now")
+            inline = self.client.get(url, {"inline": 1})
+        self.assertContains(inline, "modal-header")
+        self.assertNotContains(inline, "<html")
+        self.assertEqual(self.client.get(reverse("viewer:gallery-update-timeline", args=(0,))).status_code, 404)
+
+    def test_gallery_page_links_the_timeline_for_staff_only(self):
+        gallery = make_gallery("1", timezone.now() - 3 * D, public=True)
+        url = reverse("viewer:gallery-update-timeline", args=(gallery.pk,))
+        self.assertContains(self.client.get(gallery.get_absolute_url()), url)
+        self.client.force_login(User.objects.create_user("plain", password="pw"))
+        self.assertNotContains(self.client.get(gallery.get_absolute_url()), url)
+        self.assertEqual(self.client.get(url).status_code, 302)
 
     def test_create_run_and_delete(self):
         url = reverse("viewer:auto-updater-edit", args=("panda",))

@@ -120,12 +120,13 @@ class RecordProgressTests(ReadingHistoryTestData, TestCase):
         self.assertEqual(ArchiveReadSession.objects.count(), 2)
 
     def test_a_late_batch_moves_the_start_back_and_keeps_the_order(self):
-        self.send([view([4], 10_000, 3_000)])
-        self.send([view([3], 30_000, 3_000)])
+        # ago_ms counts from each request, so the time between both would move the pages.
+        with mock.patch("django.utils.timezone.now", return_value=timezone.now()):
+            self.send([view([4], 10_000, 3_000)])
+            self.send([view([3], 30_000, 3_000)])
         session = ArchiveReadSession.objects.get()
         self.assertEqual([entry[2] for entry in session.pages], [3, 4])
-        self.assertEqual(session.pages[0][0], 0)
-        self.assertAlmostEqual(session.pages[1][0], 20_000, delta=50)
+        self.assertEqual([entry[0] for entry in session.pages], [0, 20_000])
         # The resume position stays at the page read last.
         self.assertEqual(session.last_position, 4)
 

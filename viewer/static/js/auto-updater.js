@@ -108,6 +108,40 @@
     });
   }
 
+  // The answer of one of the JSON endpoints. Rejects with the server's message when it has one.
+  function getJSON(url) {
+    return fetch(url, { credentials: 'same-origin' }).then(r => r.json().catch(() => ({})).then(d => {
+      if (!r.ok || d.error) throw new Error(d.error || `The server answered ${r.status}.`);
+      return d;
+    }));
+  }
+
+  // --- List page: the gallery counts, a request per provider ---
+
+  // Counting is slow on big instances: two providers at a time, so one slow provider doesn't hold back the others.
+  function loadListStats(cells, total) {
+    const queue = Array.from(cells);
+    if (!queue.length) return;
+    let updates = 0, failed = 0;
+    const load = cell => getJSON(cell.dataset.auStats)
+      .then(d => {
+        const perDay = d.galleries_per_day || 0;
+        cell.querySelector('[data-k="in-range"]').textContent = `${(d.in_range || 0).toLocaleString()} in range now`;
+        cell.querySelector('[data-k="per-day"]').textContent = `~${perDay.toLocaleString(undefined, { maximumFractionDigits: 1 })} posted/day, ~${Math.round(d.updates_per_day || 0).toLocaleString()} updates/day`;
+        if (d.active) updates += d.updates_per_day || 0;
+      })
+      .catch(e => {
+        failed += 1;
+        cell.querySelector('[data-k="in-range"]').innerHTML = `<span class="text-warning" title="${esc(e.message)}">couldn't count</span>`;
+      });
+    const next = () => (queue.length ? load(queue.shift()).then(next) : Promise.resolve());
+    Promise.all([next(), next()]).then(() => {
+      if (!total) return;
+      total.textContent = failed ? `${updates ? '≥' + Math.round(updates).toLocaleString() : '?'}` : `~${Math.round(updates).toLocaleString()}`;
+      if (failed) total.title = `${failed} provider${failed === 1 ? '' : 's'} couldn't be counted`;
+    });
+  }
+
   // --- List page: a small timeline of the update ages ---
 
   function drawMini(svg, ages) {
@@ -147,9 +181,37 @@
     this.domain = null;
     this.drag = null;
     this.previewTimer = null;
+    // Requested after the page loads: null while they aren't here, with the reason when they failed.
+    this.perDay = this.changes = null;
+    this.perDayError = this.changesError = '';
     this.bind();
     this.render();
+    this.loadStats();
   }
+
+  Editor.prototype.loadStats = function () {
+    getJSON(this.data.stats_url)
+      .then(d => { this.perDay = d.galleries_per_day || 0; })
+      .catch(e => { this.perDayError = e.message; })
+      .then(() => this.renderSummary());
+    getJSON(this.data.changes_url)
+      .then(d => { this.changes = d; })
+      .catch(e => { this.changesError = e.message; })
+      .then(() => {
+        this.renderChanges();
+        this.drawChart();
+      });
+  };
+
+  Editor.prototype.renderChanges = function () {
+    const total = this.root.querySelector('[data-au-changes-total]');
+    const tbody = this.root.querySelector('[data-au-changes]');
+    if (total) total.textContent = this.changes ? this.changes.total.toLocaleString() : '?';
+    if (!tbody) return;
+    tbody.innerHTML = this.changes
+      ? this.changes.buckets.map(b => `<tr><td>${b.from}h – ${b.to === null ? '…' : b.to + 'h'}</td><td>${b.tags.toLocaleString()}</td><td>${b.other.toLocaleString()}</td></tr>`).join('')
+      : `<tr><td colspan="3" class="text-warning">${esc(this.changesError)}</td></tr>`;
+  };
 
   Editor.prototype.bind = function () {
     const self = this;
@@ -281,7 +343,7 @@
     const scale = this.scale = makeScale(this.currentDomain(), L.x0, L.x1);
 
     // Changes found, by gallery age.
-    const buckets = (this.data.changes && this.data.changes.buckets) || [];
+    const buckets = (this.changes && this.changes.buckets) || [];
     const maxCount = Math.max(1, ...buckets.map(b => b.tags + b.other));
     const base = L.top + L.histH;
     el('line', { x1: L.x0, x2: L.x1, y1: base, y2: base, stroke: COLORS.grid }, svg);
@@ -296,9 +358,10 @@
       if (hTags) el('rect', { x: xa, y: base - hTags, width, height: hTags, rx: 2, fill: COLORS.tags }, g);
       if (hOther) el('rect', { x: xa, y: base - hTags - hOther - (hTags ? 2 : 0), width, height: hOther, rx: 2, fill: COLORS.other }, g);
     });
-    if (!buckets.length || !(this.data.changes.total > 0)) {
+    if (!this.changes || !(this.changes.total > 0)) {
       const t = el('text', { x: (L.x0 + L.x1) / 2, y: L.top + L.histH / 2, fill: COLORS.dim, 'font-size': 11, 'text-anchor': 'middle' }, svg);
-      t.textContent = 'No changes recorded for this provider in the change log yet.';
+      t.textContent = this.changes ? 'No changes recorded for this provider in the change log yet.'
+        : this.changesError ? `The changes couldn't be loaded: ${this.changesError}` : 'Loading the changes…';
     }
 
     // Rules, a lane each.
@@ -425,15 +488,15 @@
 
   Editor.prototype.renderSummary = function () {
     const ages = allAges(this.rules);
-    const perDay = this.data.galleries_per_day || 0;
+    const perDay = this.perDay;
     const invalid = this.rules.some(r => !ruleAges(r));
     const s = this.summary;
     s.querySelector('[data-k="updates"]').textContent = ages.length;
     s.querySelector('[data-k="range"]').textContent = ages.length ? (ages.length === 1 ? formatAge(ages[0]) : `${formatAge(ages[0])} to ${formatAge(ages[ages.length - 1])}`) : '—';
     const fmt = d => d.toISOString().slice(0, 10);
     s.querySelector('[data-k="posted"]').textContent = ages.length ? `${fmt(new Date(Date.now() - ages[ages.length - 1] * 1000))} to ${fmt(new Date(Date.now() - ages[0] * 1000))}` : '—';
-    s.querySelector('[data-k="per-day"]').textContent = `~${Math.round(perDay * ages.length).toLocaleString()}`;
-    s.querySelector('[data-k="per-day-sub"]').textContent = `~${perDay.toLocaleString(undefined, { maximumFractionDigits: 1 })} galleries posted per day × ${ages.length}`;
+    s.querySelector('[data-k="per-day"]').textContent = perDay === null ? (this.perDayError ? '?' : '…') : `~${Math.round(perDay * ages.length).toLocaleString()}`;
+    s.querySelector('[data-k="per-day-sub"]').textContent = perDay === null ? this.perDayError : `~${perDay.toLocaleString(undefined, { maximumFractionDigits: 1 })} galleries posted per day × ${ages.length}`;
     const warn = s.querySelector('[data-k="warning"]');
     warn.hidden = !(invalid || ages.length > this.data.max_updates);
     warn.textContent = invalid ? 'Some rules are invalid: fix them before saving.' : `More than ${this.data.max_updates} updates per gallery: use a longer "every".`;
@@ -442,10 +505,8 @@
   Editor.prototype.fetchPreview = function (rules) {
     const s = this.summary;
     if (!this.data.preview_url) return;
-    fetch(`${this.data.preview_url}?rules=${encodeURIComponent(JSON.stringify(rules))}`, { credentials: 'same-origin' })
-      .then(r => r.json())
+    getJSON(`${this.data.preview_url}?rules=${encodeURIComponent(JSON.stringify(rules))}`)
       .then(d => {
-        if (d.error) return;
         s.querySelector('[data-k="in-range"]').textContent = (d.in_range || 0).toLocaleString();
         const next = s.querySelector('[data-k="next"]');
         if (next) next.textContent = d.next_run ? `${d.next_run.galleries.toLocaleString()} galleries` : '—';
@@ -453,5 +514,5 @@
       .catch(() => {});
   };
 
-  window.AutoUpdater = { parseAge, formatAge, ruleAges, allAges, snapAge, drawMini, Editor, EVERY_CHOICES, COLORS };
+  window.AutoUpdater = { parseAge, formatAge, ruleAges, allAges, snapAge, drawMini, loadListStats, Editor, EVERY_CHOICES, COLORS };
 })();

@@ -408,6 +408,8 @@
                 <a class="btn btn-sm dt-btn" href="{% url 'viewer:activity-event-log' %}?content_type=gallery&content_id={{ gallery.pk }}"><i class="fas fa-fw fa-stream"></i>Activity log</a>
               {% endif %}
               {% if user.is_staff %}
+                <a class="btn btn-sm dt-btn open-modal" role="button" title="When the auto updater refreshes its metadata" href="{% url 'viewer:gallery-update-timeline' gallery.pk %}"
+                   data-popup-url="{% url 'viewer:gallery-update-timeline' gallery.pk %}?inline=1"><i class="fas fa-fw fa-clock"></i>Updates</a>
                 <a class="btn btn-sm dt-btn" href="{% url 'admin:viewer_gallery_change' gallery.pk %}"><i class="fas fa-fw fa-cog"></i>Admin</a>
               {% endif %}
             </div>

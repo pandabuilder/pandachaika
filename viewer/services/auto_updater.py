@@ -437,12 +437,14 @@ def change_stats(provider: str, days: int = CHANGE_STATS_DAYS, now: datetime.dat
     """The changes recorded in the gallery change log over the last ``days``, by gallery age when they were found.
 
     Changes are found by updates, so these follow the schedule they ran with: an age without updates finds nothing.
+    Only the galleries that can be updated (normal status) count, as in the rest of the auto updater.
     """
     now = now or django_tz.now()
     edges = [datetime.timedelta(hours=h) for h in CHANGE_BUCKETS_HOURS]
     rows = (
         GalleryChange.objects.filter(
             changed_at__gte=now - datetime.timedelta(days=days),
+            gallery__status=Gallery.StatusChoices.NORMAL,
             gallery__provider=provider,
             gallery__posted__isnull=False,
         )
@@ -471,6 +473,154 @@ def change_stats(provider: str, days: int = CHANGE_STATS_DAYS, now: datetime.dat
         )
         total += buckets[-1]["tags"] + buckets[-1]["other"]
     return {"days": days, "buckets": buckets, "total": total}
+
+
+# --- Timeline of a gallery ---
+
+
+class UpdateStatus:
+    """What happened, or will happen, with one of the updates of a gallery."""
+
+    PAST = "past"  # In the window of a previous run.
+    NOT_ADDED = "not_added"  # The gallery was added after it.
+    NO_SCHEDULE = "no_schedule"  # The schedule was created after it.
+    MISSED = "missed"  # The scheduler was stopped for longer than MAX_CATCH_UP.
+    DUE = "due"  # Reached, the next run queues it.
+    UPCOMING = "upcoming"
+
+
+@dataclasses.dataclass
+class TimelineUpdate:
+    age: datetime.timedelta
+    reached_at: datetime.datetime
+    status: str
+    # Estimated run that queues it, None for the past ones and when nothing will queue it.
+    queue_at: datetime.datetime | None = None
+
+    @property
+    def age_text(self) -> str:
+        return format_age(self.age)
+
+
+@dataclasses.dataclass
+class GalleryTimeline:
+    gallery: Gallery
+    schedule: AutoUpdaterSchedule | None
+    now: datetime.datetime
+    updates: list[TimelineUpdate] = dataclasses.field(default_factory=list)
+    # Why the gallery won't be updated automatically, empty when it will.
+    blockers: list[str] = dataclasses.field(default_factory=list)
+
+    @property
+    def next_update(self) -> TimelineUpdate | None:
+        return next((u for u in self.updates if u.queue_at is not None), None)
+
+    @property
+    def age_text(self) -> str:
+        if self.gallery.posted is None:
+            return ""
+        # Without seconds: it's only informative.
+        return format_age(datetime.timedelta(minutes=(self.now - self.gallery.posted) // datetime.timedelta(minutes=1)))
+
+
+def estimated_run(
+    schedule: AutoUpdaterSchedule, reached_at: datetime.datetime, now: datetime.datetime
+) -> datetime.datetime:
+    """The first run at or after ``reached_at``, if the next ones are exactly ``queue_every`` apart."""
+    next_run = max(schedule.next_run_at() or now, now)
+    if reached_at <= next_run:
+        return next_run
+    # Rounding up.
+    periods = -((next_run - reached_at) // schedule.queue_every)
+    return next_run + periods * schedule.queue_every
+
+
+def _update_status(
+    schedule: AutoUpdaterSchedule, gallery: Gallery, reached_at: datetime.datetime, now: datetime.datetime
+) -> str:
+    if reached_at > now:
+        return UpdateStatus.UPCOMING
+    if reached_at > window_start(schedule, now):
+        return UpdateStatus.DUE
+    # A run takes the ages reached up to queue_every before it, so these are only certain past that margin.
+    if reached_at + schedule.queue_every <= gallery.create_date:
+        return UpdateStatus.NOT_ADDED
+    if reached_at + schedule.queue_every <= schedule.created_at:
+        return UpdateStatus.NO_SCHEDULE
+    if schedule.last_run_at is None or reached_at > schedule.last_run_at:
+        return UpdateStatus.MISSED
+    return UpdateStatus.PAST
+
+
+def gallery_timeline(
+    gallery: Gallery, settings: "Settings | None" = None, now: datetime.datetime | None = None
+) -> GalleryTimeline:
+    """When the current schedule of the gallery's provider updates it: a single query, for the schedule.
+
+    The past updates are the ones the current rules would have made: runs aren't recorded per gallery, and the rules
+    may have been different then.
+    """
+    settings = settings or _settings()
+    now = now or django_tz.now()
+    schedule = AutoUpdaterSchedule.objects.filter(provider=gallery.provider).first()
+    timeline = GalleryTimeline(gallery=gallery, schedule=schedule, now=now)
+    blockers = timeline.blockers
+
+    if gallery.posted is None:
+        blockers.append("The gallery has no posted date, so it has no age to update it at.")
+    if not gallery.is_normal():
+        blockers.append(f"Only galleries with normal status are updated, this one is: {gallery.get_status_display()}.")
+    if schedule is None:
+        blockers.append(f"{gallery.provider} has no auto updater schedule.")
+        return timeline
+    ages = schedule_ages(schedule)
+    if not ages:
+        blockers.append(f"The {gallery.provider} schedule has no update ages.")
+    if not schedule.active:
+        blockers.append(f"The {gallery.provider} schedule is inactive.")
+    if gallery.provider not in settings.providers:
+        blockers.append(f"{gallery.provider} isn't a provider of this instance, so the scheduler skips its schedule.")
+    if not settings.autoupdater.enable:
+        blockers.append('The scheduler is off (autoupdater.enable): schedules only run with "Run now".')
+    if gallery.posted is None:
+        return timeline
+
+    for age in ages:
+        reached_at = gallery.posted + age
+        update = TimelineUpdate(age, reached_at, _update_status(schedule, gallery, reached_at, now))
+        if not blockers and update.status in (UpdateStatus.DUE, UpdateStatus.UPCOMING):
+            update.queue_at = estimated_run(schedule, reached_at, now)
+        timeline.updates.append(update)
+    return timeline
+
+
+def timeline_to_dict(timeline: GalleryTimeline) -> dict[str, Any]:
+    def as_dict(update: TimelineUpdate) -> dict[str, Any]:
+        return {
+            "age": update.age_text,
+            "reached_at": update.reached_at.isoformat(),
+            "status": update.status,
+            "queue_at": update.queue_at.isoformat() if update.queue_at else None,
+        }
+
+    gallery, schedule = timeline.gallery, timeline.schedule
+    return {
+        "gallery": gallery.pk,
+        "provider": gallery.provider,
+        "posted": gallery.posted.isoformat() if gallery.posted else None,
+        "age": timeline.age_text or None,
+        "create_date": gallery.create_date.isoformat(),
+        "last_modified": gallery.last_modified.isoformat() if gallery.last_modified else None,
+        "schedule": {
+            **schedule_to_dict(schedule),
+            "last_run_at": schedule.last_run_at.isoformat() if schedule.last_run_at else None,
+        }
+        if schedule is not None
+        else None,
+        "blockers": timeline.blockers,
+        "next_update": as_dict(timeline.next_update) if timeline.next_update else None,
+        "updates": [as_dict(u) for u in timeline.updates],
+    }
 
 
 # --- Presets and the old settings ---

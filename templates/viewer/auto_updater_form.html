@@ -96,8 +96,8 @@
           <div class="au-tooltip" data-au-tooltip hidden></div>
         </div>
         <p class="small dm-muted mt-2 mb-0">
-          The bars are the changes the gallery change log recorded for {{ provider }} galleries in the last {{ editor.changes.days }} days, by how old the
-          gallery was when an update found them ({{ editor.changes.total }} in total): where tags still change. Updates find them, so ages the
+          The bars are the changes the gallery change log recorded for {{ provider }} galleries in the last {{ change_stats_days }} days, by how old the
+          gallery was when an update found them (<span data-au-changes-total>…</span> in total): where tags still change. Updates find them, so ages the
           previous schedule didn't update show nothing. Drag a rule's ends or body to change it; double-click the timeline to add a single update.
           The axis is logarithmic.
         </p>
@@ -105,11 +105,7 @@
           <summary class="dm-muted">Changes as a table</summary>
           <table class="table table-sm table-dm mb-0 mt-1 w-auto">
             <thead><tr><th>Gallery age</th><th>Tag changes</th><th>Other changes</th></tr></thead>
-            <tbody>
-              {% for b in editor.changes.buckets %}
-                <tr><td>{{ b.from }}h – {% if b.to %}{{ b.to }}h{% else %}…{% endif %}</td><td>{{ b.tags }}</td><td>{{ b.other }}</td></tr>
-              {% endfor %}
-            </tbody>
+            <tbody data-au-changes></tbody>
           </table>
         </details>
       </div>

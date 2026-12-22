@@ -1,15 +1,18 @@
 """Auto updater schedules: when each provider's galleries get their metadata refreshed."""
 
 import datetime
+import functools
 import json
 import logging
 import typing
+from collections.abc import Callable
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
+from django.db.utils import OperationalError
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
-from django.shortcuts import render
+from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 
 import django.utils.timezone as django_tz
@@ -19,6 +22,7 @@ from viewer.forms import AutoUpdaterScheduleForm
 from viewer.models import AutoUpdaterSchedule, Gallery
 from viewer.services import auto_updater as au
 from viewer.utils.actions import event_log
+from workers import client
 
 crawler_settings = settings.CRAWLER_SETTINGS
 logger = logging.getLogger(__name__)
@@ -28,6 +32,20 @@ def _json_download(data: typing.Any, filename: str) -> HttpResponse:
     response = HttpResponse(json.dumps(data, indent=2, ensure_ascii=False), content_type="application/json")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response
+
+
+def _json_db_errors(view: Callable[..., JsonResponse]) -> Callable[..., JsonResponse]:
+    """Answer with a JSON error when a query fails, usually canceled by the statement timeout on a big instance."""
+
+    @functools.wraps(view)
+    def wrapper(request: HttpRequest, *args: typing.Any, **kwargs: typing.Any) -> JsonResponse:
+        try:
+            return view(request, *args, **kwargs)
+        except OperationalError as e:
+            logger.warning("Auto updater: %s failed: %s", request.path, e)
+            return JsonResponse({"error": "The database took too long to answer, or isn't available."}, status=503)
+
+    return wrapper
 
 
 def _scheduler_info() -> dict[str, typing.Any]:
@@ -86,20 +104,17 @@ def _report_run(request: HttpRequest, result: au.RunResult) -> None:
 
 
 def _row(provider: str, schedule: AutoUpdaterSchedule | None, now: datetime.datetime) -> dict[str, typing.Any]:
+    """A provider on the list. Its gallery counts are requested by the page afterwards (``auto_updater_stats``)."""
     row: dict[str, typing.Any] = {"provider": provider, "schedule": schedule}
     if schedule is None:
         return row
     ages = au.schedule_ages(schedule)
-    per_day = au.galleries_per_day(provider, now=now)
     row.update(
         {
             "ages": [au.format_age(a) for a in ages],
             "ages_seconds": [int(a.total_seconds()) for a in ages],
             "queue_every": au.format_age(schedule.queue_every),
             "summary": au.summarize(ages),
-            "galleries_per_day": per_day,
-            "updates_per_day": per_day * len(ages),
-            "in_range": au.galleries_in_range(schedule, now).count() if ages else 0,
             "next_run": schedule.next_run_at(),
             "is_due": schedule.active and au.is_due(schedule, now),
             "known": provider in crawler_settings.providers,
@@ -148,7 +163,6 @@ def auto_updater_list(request: HttpRequest) -> HttpResponse:
         "rows": rows,
         "active_count": sum(1 for s in schedules.values() if s.active),
         "schedule_count": len(schedules),
-        "updates_per_day": sum(r.get("updates_per_day", 0) for r in rows if r["schedule"] and r["schedule"].active),
         "scheduler": _scheduler_info(),
         "legacy_pending": au.legacy_pending(),
         "providers_setting": crawler_settings.autoupdater.providers,
@@ -204,7 +218,6 @@ LEGACY_PRESET = {
 
 
 def _editor_data(provider: str, form_rules: typing.Any) -> dict[str, typing.Any]:
-    now = django_tz.now()
     try:
         legacy = au.legacy_rules(crawler_settings, provider)
     except Exception:
@@ -213,11 +226,11 @@ def _editor_data(provider: str, form_rules: typing.Any) -> dict[str, typing.Any]
         "provider": provider,
         "rules": form_rules,
         "presets": au.PRESETS + ([{**LEGACY_PRESET, "rules": legacy}] if legacy else []),
-        "galleries_per_day": round(au.galleries_per_day(provider, now=now), 2),
-        "changes": au.change_stats(provider, now=now),
         "min_every": au.format_age(au.MIN_EVERY),
         "max_updates": au.MAX_UPDATES,
         "preview_url": reverse("viewer:auto-updater-preview", args=(provider,)),
+        "stats_url": reverse("viewer:auto-updater-stats", args=(provider,)),
+        "changes_url": reverse("viewer:auto-updater-changes", args=(provider,)),
     }
 
 
@@ -274,6 +287,7 @@ def auto_updater_edit(request: HttpRequest, provider: str) -> HttpResponse:
         "schedule": schedule,
         "form": form,
         "editor": _editor_data(provider, rules),
+        "change_stats_days": au.CHANGE_STATS_DAYS,
         "scheduler": _scheduler_info(),
         "known": provider in crawler_settings.providers,
     }
@@ -284,6 +298,29 @@ def auto_updater_edit(request: HttpRequest, provider: str) -> HttpResponse:
 
 
 @staff_member_required(login_url="viewer:login")
+@_json_db_errors
+def auto_updater_stats(request: HttpRequest, provider: str) -> JsonResponse:
+    """The gallery counts of a provider: posted per day and, with a schedule, the ones between its first and last age."""
+    now = django_tz.now()
+    per_day = au.galleries_per_day(provider, now=now)
+    d: dict[str, typing.Any] = {"provider": provider, "galleries_per_day": round(per_day, 2)}
+    schedule = AutoUpdaterSchedule.objects.filter(provider=provider).first()
+    if schedule is not None:
+        d["active"] = schedule.active
+        d["updates_per_day"] = round(per_day * len(au.schedule_ages(schedule)), 2)
+        d["in_range"] = au.galleries_in_range(schedule, now).count()
+    return JsonResponse(d)
+
+
+@staff_member_required(login_url="viewer:login")
+@_json_db_errors
+def auto_updater_changes(request: HttpRequest, provider: str) -> JsonResponse:
+    """The changes recorded for the provider's galleries, by gallery age."""
+    return JsonResponse(au.change_stats(provider))
+
+
+@staff_member_required(login_url="viewer:login")
+@_json_db_errors
 def auto_updater_preview(request: HttpRequest, provider: str) -> JsonResponse:
     """How many galleries the rules being edited cover now, and would queue on a run now."""
     try:
@@ -307,3 +344,23 @@ def auto_updater_preview(request: HttpRequest, provider: str) -> JsonResponse:
                 "galleries": au.galleries_reaching(provider, ages, start, now).count(),
             }
     return JsonResponse(d)
+
+
+# --- Timeline of a gallery ---
+
+
+@staff_member_required(login_url="viewer:login")
+def gallery_update_timeline(request: HttpRequest, pk: int) -> HttpResponse:
+    """When the auto updater updates a gallery: a page, a modal of the gallery page (``inline``) or JSON."""
+    gallery = get_object_or_404(Gallery, pk=pk)
+    timeline = au.gallery_timeline(gallery)
+    # An update already queued, by a run or by hand ("Recall API").
+    task = client.get_active_gallery_tasks(gallery.pk, gallery.get_link()).get("recall_api")
+    if request.GET.get("format") == "json":
+        return JsonResponse(
+            {**au.timeline_to_dict(timeline), "active_task": {"id": task.pk, "status": task.status} if task else None}
+        )
+    d = {"gallery": gallery, "timeline": timeline, "task": task, "next_update": timeline.next_update}
+    if request.GET.get("inline"):
+        return render(request, "viewer/include/modals/gallery_update_timeline.html", d)
+    return render(request, "viewer/gallery_update_timeline.html", d)

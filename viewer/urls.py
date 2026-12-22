@@ -173,6 +173,7 @@ urlpatterns = [
     path("archive-tool-reason/<int:pk>/<str:tool>/", archive.archive_enter_reason, name="archive-tool-reason"),
     path("gallery/<int:pk>/thumb/", head.gallery_thumb, name="gallery-thumb"),
     path("gallery/<int:pk>/change-log/", gallery.change_log, name="gallery-change-log"),
+    path("gallery/<int:pk>/update-timeline/", auto_updater.gallery_update_timeline, name="gallery-update-timeline"),
     path("gallery-tool-reason/<int:pk>/<str:tool>/", head.gallery_enter_reason, name="gallery-tool-reason"),
     path("gallery/<int:pk>/<str:tool>/", head.gallery_details, name="gallery-tool"),
     path("gallery/<int:pk>/", head.gallery_details, name="gallery"),
@@ -270,6 +271,8 @@ urlpatterns += [
     path("auto-updater/", auto_updater.auto_updater_list, name="auto-updater"),
     path("auto-updater/<str:provider>/", auto_updater.auto_updater_edit, name="auto-updater-edit"),
     path("auto-updater/<str:provider>/preview/", auto_updater.auto_updater_preview, name="auto-updater-preview"),
+    path("auto-updater/<str:provider>/stats/", auto_updater.auto_updater_stats, name="auto-updater-stats"),
+    path("auto-updater/<str:provider>/changes/", auto_updater.auto_updater_changes, name="auto-updater-changes"),
     path("release-series/", release_series.release_series_list, name="release-series"),
     path("release-series/create/", release_series.release_series_create, name="release-series-create"),
     path(

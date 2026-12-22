@@ -1,0 +1,11 @@
+<div class="modal-header">
+  <h5 class="modal-title"><i class="fas fa-clock text-info me-2"></i>Update timeline</h5>
+  <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+</div>
+<div class="modal-body">
+  {% include "viewer/include/gallery_update_timeline.html" %}
+</div>
+<div class="modal-footer">
+  <a href="{% url 'viewer:gallery-update-timeline' gallery.pk %}?format=json" class="btn btn-outline-secondary btn-sm"><i class="fas fa-code me-1"></i>JSON</a>
+  <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+</div>

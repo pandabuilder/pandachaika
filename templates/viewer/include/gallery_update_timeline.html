@@ -1,0 +1,66 @@
+{% comment %}When the auto updater updates a gallery: "timeline" (viewer.services.auto_updater.GalleryTimeline), "next_update" and "task".{% endcomment %}
+{% if task %}
+  <div class="alert alert-info small py-2">
+    An update of this gallery is {% if task.status == "processing" %}running now{% else %}queued now{% endif %} (task #{{ task.pk }}).
+  </div>
+{% endif %}
+{% if timeline.blockers %}
+  <div class="alert alert-warning small py-2">
+    <strong>It won't be updated automatically.</strong>
+    {% for blocker in timeline.blockers %}<div>{{ blocker }}</div>{% endfor %}
+  </div>
+{% endif %}
+<ul class="dm-kv mb-3">
+  <li>
+    <span class="dm-kv-key">Next update</span>
+    <span class="dm-kv-val">
+      {% if next_update %}~{{ next_update.queue_at|date:"Y-m-d H:i" }}<small>{% if next_update.queue_at <= timeline.now %}at the next check{% else %}in {{ next_update.queue_at|timeuntil:timeline.now }}{% endif %}, at {{ next_update.age_text }} old</small>
+      {% elif timeline.blockers %}<span class="dm-dim">None</span>
+      {% else %}<span class="dm-dim">None, it's past the last update age</span>{% endif %}
+    </span>
+  </li>
+  <li><span class="dm-kv-key">Posted</span><span class="dm-kv-val">{% if gallery.posted %}{{ gallery.posted|date:"Y-m-d H:i" }}<small>{{ timeline.age_text }} old</small>{% else %}-{% endif %}</span></li>
+  <li><span class="dm-kv-key">Added to backup</span><span class="dm-kv-val">{{ gallery.create_date|date:"Y-m-d H:i" }}</span></li>
+  <li><span class="dm-kv-key">Last modified</span><span class="dm-kv-val">{{ gallery.last_modified|date:"Y-m-d H:i"|default:"-" }}</span></li>
+</ul>
+{% if timeline.updates %}
+  <div class="table-responsive" style="max-height: 50vh;">
+    <table class="table table-dm table-sm mb-0">
+      <thead>
+        <tr><th>Gallery age</th><th>Reached</th><th>Update</th></tr>
+      </thead>
+      <tbody>
+        {% for update in timeline.updates %}
+          <tr{% if update == next_update %} class="dm-selected"{% endif %}>
+            <td class="font-monospace">{{ update.age_text }}</td>
+            <td class="text-nowrap">{{ update.reached_at|date:"Y-m-d H:i" }}</td>
+            <td>
+              {% if update.queue_at %}
+                {% if update.status == "due" %}<span class="badge dm-badge-outline text-warning">Due</span>{% else %}<span class="badge dm-badge-outline text-info">Upcoming</span>{% endif %}
+                queued ~{{ update.queue_at|date:"Y-m-d H:i" }}
+              {% elif update.status == "due" or update.status == "upcoming" %}
+                <span class="badge dm-badge-outline text-secondary">Won't run</span>
+              {% elif update.status == "past" %}
+                <span class="badge dm-badge-outline text-success">Past</span>
+              {% elif update.status == "not_added" %}
+                <span class="badge dm-badge-outline text-secondary">Skipped</span> <span class="dm-muted">the gallery wasn't added yet</span>
+              {% elif update.status == "no_schedule" %}
+                <span class="badge dm-badge-outline text-secondary">Skipped</span> <span class="dm-muted">there was no schedule yet</span>
+              {% else %}
+                <span class="badge dm-badge-outline text-danger">Missed</span> <span class="dm-muted">the scheduler was stopped</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}
+<p class="small dm-muted mt-2 mb-0">
+  {% if timeline.updates %}
+    Times are when the update is queued: it runs when the update queue gets to it. The ages are the current rules applied
+    to the posted date, so past updates may have been different if the rules changed. The
+    <a href="{% url 'viewer:gallery-change-log' gallery.pk %}">change log</a> has what the updates found.
+  {% endif %}
+  <a href="{% url 'viewer:auto-updater-edit' gallery.provider %}">{{ gallery.provider }} schedule</a>
+</p>

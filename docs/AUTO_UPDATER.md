@@ -32,6 +32,9 @@ Below it: the updates per gallery, the posted dates covered right now and how ma
 day (the galleries posted per day over the last 30 days × the updates per gallery) and how many galleries a run now
 would queue.
 
+The page loads first, and requests the counts and the changes afterwards (`/auto-updater/<provider>/stats/` and
+`/changes/`, JSON), since they can take a while with millions of galleries. The list does the same for each provider.
+
 **Presets**: "Close to release" (every 6h the first day, every 12h until day 3, daily until a week, then 10, 14 and 30
 days), "Light" (1, 3, 7 and 30 days), "First week, daily", and "Old settings" (the `autoupdater` settings' equivalent).
 
@@ -48,6 +51,23 @@ days), "Light" (1, 3, 7 and 30 days), "First week, daily", and "Old settings" (t
 - **Run now** (provider page) and **Run selected now** (list) run like the scheduler. **Update whole range now** queues
   every gallery between the first and last age once, without moving the window.
 - Each run saves on the schedule when it ran, whether it went fine, how many galleries it queued and the task.
+
+## When a gallery is updated
+
+`/gallery/<id>/update-timeline/` (staff only, "Updates" in the tools of the gallery page) applies the current schedule of
+the gallery's provider to its posted date. For each update age it shows when the gallery reaches it and:
+
+| Status | Meaning |
+|---|---|
+| Upcoming | not reached yet, with the estimated run that queues it |
+| Due | reached since the last run: the next one queues it |
+| Past | in the window of an earlier run |
+| Skipped | the gallery, or the schedule, was added after it |
+| Missed | the scheduler was stopped for more than a day |
+
+It also shows whether an update is queued now, and why the gallery won't be updated when that's the case. Runs aren't
+recorded per gallery: the past updates are the ones the current rules would have made. The times are when the update is
+queued, not when the provider request is made. `?format=json` gives the same as JSON.
 
 ## Export and import
 

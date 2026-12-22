@@ -9,7 +9,9 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.db import connection
 from django.test import Client, SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone as django_tz
 
@@ -194,6 +196,13 @@ class ConfigReloadMiddlewareTests(GlobalSettingsUntouchedMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         check.assert_called_once_with(settings.CRAWLER_SETTINGS)
         refresh.assert_called_once_with(settings.CRAWLER_SETTINGS)
+
+    def test_the_checks_do_not_add_queries_to_the_tests(self) -> None:
+        # conftest.py turns them off: they'd break the tests that count queries, depending on when they run.
+        with CaptureQueriesContext(connection) as queries:
+            Client().get(reverse("viewer:main-page"))
+        tables = (ConfigGeneration._meta.db_table, CrawlerDefaults._meta.db_table)
+        self.assertEqual([q["sql"] for q in queries if any(table in q["sql"] for table in tables)], [])
 
     def test_a_failed_check_does_not_break_the_request(self) -> None:
         with (

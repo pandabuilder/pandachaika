@@ -734,6 +734,14 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             ),
             # Size matching (LocalSizeMatcher, gallery match groups).
             models.Index(fields=["filesize"], name="gallery_filesize_idx"),
+            # Auto updater: galleries of a provider by posted date. It includes the id so the counts and the join with
+            # the change log only read the index, not the (much bigger) table.
+            models.Index(
+                fields=["provider", "posted"],
+                include=["id"],
+                condition=Q(status=1),
+                name="gallery_provider_posted_idx",
+            ),
         ]
 
     def get_chain_first_gid(self) -> str:
