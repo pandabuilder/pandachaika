@@ -20,6 +20,9 @@
     .cs-hit { display: flex; flex-direction: column; background: var(--pg-bg-inset); border: 1px solid var(--pg-border-subtle); border-radius: 6px; overflow: hidden; }
     .cs-page { position: relative; display: block; background: var(--pg-bg-darkest); cursor: zoom-in; border: 0; padding: 0; width: 100%; }
     .cs-page img { display: block; width: 100%; height: auto; min-height: 120px; }
+    .cs-page-wrap { position: relative; }
+    .cs-page-placeholder { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 120px; aspect-ratio: 2 / 3; font-size: 2rem; color: var(--pg-text-dim); }
+    .cs-load-thumb { position: absolute; left: 50%; bottom: .75rem; transform: translateX(-50%); white-space: nowrap; }
     .cs-box { position: absolute; border: 1px solid rgba(125, 211, 252, .45); border-radius: 3px; pointer-events: none; }
     .cs-box.is-match { border: 2px solid #facc15; background: rgba(250, 204, 21, .22); box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
     .cs-page-badge { position: absolute; top: .35rem; left: .35rem; background: rgba(0,0,0,.75); color: #fff; font-size: .75rem; padding: .05rem .4rem; border-radius: 3px; }
@@ -476,6 +479,25 @@
           img.src = current.dataset.viewUrl;
           render();
           bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        });
+      });
+      // Live thumbnails are read from the archive file on each request: only load the ones asked for.
+      document.querySelectorAll('[data-cs-load-thumb]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const placeholder = btn.closest('.cs-hit').querySelector('[data-cs-placeholder]');
+          const thumb = document.createElement('img');
+          btn.disabled = true;
+          btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Loading…';
+          thumb.alt = btn.dataset.alt;
+          thumb.addEventListener('load', function () {
+            placeholder.replaceWith(thumb);
+            btn.remove();
+          });
+          thumb.addEventListener('error', function () {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-exclamation-triangle me-1"></i>Failed, retry';
+          });
+          thumb.src = btn.dataset.csLoadThumb;
         });
       });
       showAll.addEventListener('change', render);

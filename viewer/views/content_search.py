@@ -62,7 +62,12 @@ def _page_links(hit: PageHit) -> None:
 
 
 def _attach_models(result: ContentSearchResult) -> None:
-    """Archives and page thumbnails for the results (pages whose image no longer exists use the live thumbnail)."""
+    """
+    Archives and page thumbnails for the results.
+
+    Pages without a stored thumbnail (not extracted, or whose image no longer exists) use the live one. It's read from
+    the archive file on each request, so the template only requests it when the user asks for it (``thumb_live``).
+    """
     archive_ids = {group.archive_id for group in result.groups}
     hits = result.page_hits or [hit for group in result.groups for hit in group.hits]
     archive_ids.update(hit.archive_id for hit in hits)
@@ -74,9 +79,12 @@ def _attach_models(result: ContentSearchResult) -> None:
         image = images.get(hit.image_id) if hit.image_id else None
         if image and image.archive_id == hit.archive_id and image.extracted and image.thumbnail:
             thumb_url = image.thumbnail.url
+            thumb_live = False
         else:
             thumb_url = reverse("viewer:archive-live-image", args=[hit.archive_id, hit.position])
+            thumb_live = True
         setattr(hit, "thumb_url", thumb_url)
+        setattr(hit, "thumb_live", thumb_live)
         setattr(hit, "archive", archives.get(hit.archive_id))
         _page_links(hit)
 

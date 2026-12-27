@@ -1,10 +1,19 @@
 {% load l10n %}
 <div class="cs-hit" data-title="{{ hit.archive.best_title|default:hit.archive_id }} — page {{ hit.position }}" data-view-url="{{ hit.view_url }}" data-data-url="{{ hit.data_url }}" data-bubbles="{{ hit.bubbles_json }}">
-  <button type="button" class="cs-page" data-cs-open title="Show the page with its speech bubbles">
-    <img src="{{ hit.thumb_url }}" alt="Page {{ hit.position }}" loading="lazy">
-    {% for bubble in hit.bubbles %}{% if bubble.matched and bubble.left is not None %}<span class="cs-box is-match" style="left: {{ bubble.left|unlocalize }}%; top: {{ bubble.top|unlocalize }}%; width: {{ bubble.width|unlocalize }}%; height: {{ bubble.height|unlocalize }}%;"></span>{% endif %}{% endfor %}
-    <span class="cs-page-badge">p. {{ hit.position }}{% if hit.matched_bubbles %} · {{ hit.matched_bubbles }} bubble{{ hit.matched_bubbles|pluralize }}{% endif %}</span>
-  </button>
+  <div class="cs-page-wrap">
+    <button type="button" class="cs-page" data-cs-open title="Show the page with its speech bubbles">
+      {% if hit.thumb_live %}
+        <span class="cs-page-placeholder" data-cs-placeholder{% if hit.source.width and hit.source.height %} style="aspect-ratio: {{ hit.source.width|unlocalize }} / {{ hit.source.height|unlocalize }};"{% endif %}><i class="far fa-image" aria-hidden="true"></i></span>
+      {% else %}
+        <img src="{{ hit.thumb_url }}" alt="Page {{ hit.position }}" loading="lazy">
+      {% endif %}
+      {% for bubble in hit.bubbles %}{% if bubble.matched and bubble.left is not None %}<span class="cs-box is-match" style="left: {{ bubble.left|unlocalize }}%; top: {{ bubble.top|unlocalize }}%; width: {{ bubble.width|unlocalize }}%; height: {{ bubble.height|unlocalize }}%;"></span>{% endif %}{% endfor %}
+      <span class="cs-page-badge">p. {{ hit.position }}{% if hit.matched_bubbles %} · {{ hit.matched_bubbles }} bubble{{ hit.matched_bubbles|pluralize }}{% endif %}</span>
+    </button>
+    {% if hit.thumb_live %}
+      <button type="button" class="btn btn-secondary btn-sm cs-load-thumb" data-cs-load-thumb="{{ hit.thumb_url }}" data-alt="Page {{ hit.position }}" title="This page isn't extracted: its thumbnail is read from the archive file" aria-label="Load thumbnail of page {{ hit.position }}">Load thumbnail</button>
+    {% endif %}
+  </div>
   <div class="cs-hit-body">
     {% if hit.snippet %}
       <div class="cs-snippet">

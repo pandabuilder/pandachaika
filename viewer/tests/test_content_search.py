@@ -30,8 +30,11 @@ from viewer.services.content_index import (
     parse_jlpt_levels,
 )
 from viewer.services.content_search import (
+    ArchiveGroup,
     ContentQuery,
+    ContentSearchResult,
     ContentSearchService,
+    PageHit,
     find_spans,
     highlight,
     snippet_lines,
@@ -337,6 +340,42 @@ class ExtractionIndexingTests(TestCase):
         with patch.object(ContentIndexService, "index_archives", side_effect=RuntimeError("down")):
             with self.assertLogs("viewer.services.content_index", level="ERROR"):
                 self.assertEqual(ContentIndexService.index_archive(1), 0)
+
+
+@override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False)
+class ContentSearchThumbnailTests(TestCase):
+    def test_live_thumbnails_are_only_requested_on_demand(self):
+        archive = make_extracted_archive()
+        stored, live = archive.image_set.order_by("position")
+        Image.objects.filter(pk=stored.pk).update(extracted=True, thumbnail="images/thumbs/stored.jpg")
+        hits = [
+            PageHit(archive.pk, image.pk, image.position, None, {"width": 1000, "height": 1500})
+            for image in (stored, live)
+        ]
+        live_urls = [reverse("viewer:archive-live-image", args=[archive.pk, n]) for n in (1, 2)]
+        self.client.force_login(User.objects.create_user("reader", password="password"))
+
+        for params, result_fields in (
+            ({"q": "x"}, {"groups": [ArchiveGroup(archive.pk, {}, 2, hits)]}),
+            ({"q": "x", "archive": archive.pk}, {"page_hits": hits}),
+        ):
+            with (
+                self.subTest(params=params),
+                patch.object(ContentIndexService, "is_enabled", return_value=True),
+                patch.object(
+                    ContentSearchService,
+                    "search",
+                    side_effect=lambda query, fields=result_fields: ContentSearchResult(
+                        query=query, total_pages=2, **fields
+                    ),
+                ),
+            ):
+                response = self.client.get(reverse("viewer:content-search"), params)
+                self.assertContains(response, 'images/thumbs/stored.jpg" alt="Page 1"')
+                self.assertNotContains(response, live_urls[0])
+                self.assertNotContains(response, f'src="{live_urls[1]}"')
+                self.assertContains(response, f'data-cs-load-thumb="{live_urls[1]}"', count=1)
+                self.assertContains(response, "aspect-ratio: 1000 / 1500;", count=1)
 
 
 def es_content_available() -> bool:
