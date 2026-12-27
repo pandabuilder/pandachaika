@@ -1,0 +1,13 @@
+{% comment %}
+The important fields of an archive or gallery at a glance, below its titles.
+Params: public, gallery (the archive's, may be None), recycled (archives), deleted (galleries).
+{% endcomment %}
+<div class="dt-badges">
+  {% if gallery.category %}<a class="badge dt-badge-info" href="{% url 'viewer:archive-search' %}?category={{ gallery.category|urlencode }}" title="Category">{{ gallery.category }}</a>{% endif %}
+  {% if user.is_authenticated %}
+    {% if public %}<span class="badge dt-badge-success"><i class="fas fa-eye me-1" aria-hidden="true"></i>Public</span>{% else %}<span class="badge dt-badge-muted"><i class="fas fa-eye-slash me-1" aria-hidden="true"></i>Private</span>{% endif %}
+    {% if recycled %}<span class="badge dt-badge-danger" title="In the recycle bin"><i class="fas fa-trash me-1" aria-hidden="true"></i>Recycled</span>{% endif %}
+    {% if deleted %}<span class="badge dt-badge-danger" title="Marked as deleted"><i class="fas fa-trash-alt me-1" aria-hidden="true"></i>Deleted</span>{% endif %}
+  {% endif %}
+  {% if gallery.expunged %}<span class="badge dt-badge-danger" title="The gallery is expunged at its source"><i class="fas fa-ban me-1" aria-hidden="true"></i>Expunged</span>{% endif %}
+</div>

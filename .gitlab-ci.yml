@@ -107,18 +107,29 @@ deploy-prod:
   stage: deploy
   image: alpine:3
   dependencies: []
+  resource_group: production
   environment:
     name: production
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH
       when: manual
       allow_failure: true
   before_script:
+    - |
+      for var in PROD_DEPLOY_SSH_KEY PROD_DEPLOY_KNOWN_HOSTS PROD_DEPLOY_TARGET; do
+        eval "val=\${$var:-}"
+        if [ -z "$val" ]; then
+          echo "ERROR: $var is empty. If it is marked Protected in GitLab CI/CD settings, unprotect it (or protect this branch) to deploy non-default branches." >&2
+          exit 1
+        fi
+      done
     - apk add --no-cache openssh-client
     - mkdir -p ~/.ssh && chmod 700 ~/.ssh
     - install -m 600 "$PROD_DEPLOY_SSH_KEY" ~/.ssh/deploy_key
     - install -m 644 "$PROD_DEPLOY_KNOWN_HOSTS" ~/.ssh/known_hosts
   script:
+    - target_branch="${DEPLOY_BRANCH:-$CI_COMMIT_BRANCH}"
+    - echo "Deploying branch '${target_branch}' (${CI_COMMIT_SHORT_SHA}) to production..."
     - >-
       ssh -T
       -i ~/.ssh/deploy_key
@@ -127,6 +138,7 @@ deploy-prod:
       -o StrictHostKeyChecking=yes
       -o UserKnownHostsFile=~/.ssh/known_hosts
       "$PROD_DEPLOY_TARGET"
+      "$target_branch"
   tags:
     - django
     - panda
@@ -180,7 +192,7 @@ build-image:
   image:
     # Upstream gcr.io/kaniko-project was archived in June 2025; this is the maintained community fork.
     # Pinned so runners can reuse the cached image instead of re-pulling a moving tag.
-    name: ghcr.io/osscontainertools/kaniko:v1.29.3-debug
+    name: ghcr.io/osscontainertools/kaniko:v1.29.4-debug
     entrypoint: [""]
   script:
     - mkdir -p /kaniko/.docker

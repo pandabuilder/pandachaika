@@ -1,0 +1,663 @@
+{% extends "viewer/base.html" %}
+{% load static compress %}
+{% block title %}Wanted Gallery Builder | {{ block.super }}{% endblock %}
+{% block sidebar %}{% endblock %}
+
+{% block extra_head %}
+  {% compress css %}
+    <link rel="stylesheet" type="text/css" href="{% static 'css/wanted-builder.css' %}">
+  {% endcompress %}
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3" id="wb-root"
+     data-explore-url="{% url 'viewer:api-wanted-builder-explore' %}"
+     data-facet-url="{% url 'viewer:api-wanted-builder-facet' %}"
+     data-gaps-url="{% url 'viewer:api-wanted-builder-gaps' %}"
+     data-suggest-url="{% url 'viewer:api-wanted-builder-suggest' %}"
+     data-seed-url="{% url 'viewer:api-wanted-builder-seed' %}"
+     data-create-url="{% url 'viewer:api-wanted-builder-create' %}"
+     data-ban-uploader-url="{% url 'viewer:api-wanted-builder-ban-uploader' %}"
+     data-standard-form-url="{% url 'viewer:col-create-wanted-gallery' %}"
+     data-ban-filters-url="{% url 'viewer:ban-filters' %}">
+  {% include "viewer/include/dm_messages.html" %}
+
+  <!-- Page Header -->
+  <div class="dm-page-header">
+    <div>
+      <h2 class="h3 mb-1">
+        <i class="fas fa-magic text-info me-2"></i>Wanted Gallery Builder
+        <span id="wb-loading-indicator" class="ms-2 d-none" title="Updating preview...">
+          <span class="wb-loading-dot"></span>
+        </span>
+      </h2>
+      <p class="mb-0 small">
+        Explore your collection and catalog to drill down what you like and what to avoid, check overlap with existing wanted rules, and create ready-to-watch Wanted Galleries.
+      </p>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <button type="button" class="btn btn-outline-info btn-sm" data-bs-toggle="modal" data-bs-target="#wb-seed-modal">
+        <i class="fas fa-seedling me-1"></i>Start from...
+      </button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="wb-reset-btn" title="Clear all selected tastes and options">
+        <i class="fas fa-undo me-1"></i>Reset
+      </button>
+      <a href="{% url 'viewer:wanted-galleries' %}" class="btn btn-outline-secondary btn-sm">
+        <i class="fas fa-binoculars me-1"></i>Wanted Galleries
+      </a>
+      {% if can_create %}
+        <a href="{% url 'viewer:col-create-wanted-gallery' %}" class="btn btn-outline-secondary btn-sm">
+          <i class="fas fa-sliders-h me-1"></i>Standard Form
+        </a>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Editing / Seed Context Banner -->
+  <div id="wb-context-banner" class="alert alert-info py-2 px-3 small d-none mb-3">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <div id="wb-context-banner-text"></div>
+      <button type="button" class="btn btn-outline-light btn-sm py-0" id="wb-exit-edit-btn">Clear seed</button>
+    </div>
+    <div id="wb-seed-extra-tags" class="d-none mt-2 pt-2 border-top" style="border-color: rgba(255,255,255,0.18) !important;"></div>
+  </div>
+
+  <!-- Top Interactive Taste Bar -->
+  <div class="wb-taste-bar">
+    <div class="row g-2 align-items-center">
+      <div class="col-lg-6">
+        <div class="wb-omnibox-wrap">
+          <div class="input-group input-group-sm">
+            <span class="input-group-text" style="background: var(--pg-bg-inset); border-color: var(--pg-border); color: var(--pg-accent-blue);">
+              <i class="fas fa-search"></i>
+            </span>
+            <input type="search" id="wb-omnibox" class="form-control form-control-sm"
+                   placeholder="Add any tag (artist:..., language:..., female:...), uploader, provider, or category...  (press /)"
+                   autocomplete="off" data-dm-hotkey="/">
+            <button type="button" class="btn btn-outline-success btn-sm" id="wb-quick-add-like" title="Add typed text as a Wanted Tag">
+              <i class="fas fa-plus me-1"></i>Like tag
+            </button>
+            <button type="button" class="btn btn-outline-danger btn-sm" id="wb-quick-add-avoid" title="Add typed text as an Avoided Tag">
+              <i class="fas fa-minus me-1"></i>Avoid tag
+            </button>
+          </div>
+          <div id="wb-suggest-menu" class="wb-suggest-menu d-none"></div>
+        </div>
+      </div>
+      <div class="col-lg-6 d-flex flex-wrap align-items-center justify-content-lg-end gap-2 small">
+        <span class="dm-dim">Click <span class="text-success fw-semibold">+</span> to like, <span class="text-danger fw-semibold">&minus;</span> to avoid, or click a pill's swap icon to flip it.</span>
+      </div>
+    </div>
+
+    <div class="wb-tray-grid">
+      <div class="wb-tray wb-tray-like">
+        <div class="d-flex align-items-center justify-content-between">
+          <span class="dm-lbl text-success"><i class="fas fa-heart me-1"></i>What I Like <span id="wb-like-count" class="dm-dim ms-1">(0)</span></span>
+        </div>
+        <div class="wb-pills" id="wb-like-pills">
+          <span class="small dm-dim">Pick artists, tags, languages, providers, or categories below to start drilling down.</span>
+        </div>
+      </div>
+      <div class="wb-tray wb-tray-avoid">
+        <div class="d-flex align-items-center justify-content-between">
+          <span class="dm-lbl text-danger"><i class="fas fa-ban me-1"></i>What To Avoid <span id="wb-avoid-count" class="dm-dim ms-1">(0)</span></span>
+        </div>
+        <div class="wb-pills" id="wb-avoid-pills">
+          <span class="small dm-dim">Avoid unwanted tags, languages, providers, categories, or uploaders.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main 2-Column Interactive Workbench -->
+  <div class="row g-3">
+    <!-- LEFT COLUMN: Collection & Catalog Explorer -->
+    <div class="col-xl-7 col-lg-7">
+      <!-- Explorer Toolbar -->
+      <div class="dm-card mb-3">
+        <div class="p-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <ul class="nav nav-pills wb-nav-pills gap-1" id="wb-explorer-tabs" role="tablist">
+            <li class="nav-item" role="presentation">
+              <button class="nav-link active" type="button" data-wb-tab="facets">
+                <i class="fas fa-compass me-1"></i>Explore Facets
+              </button>
+            </li>
+            <li class="nav-item" role="presentation">
+              <button class="nav-link" type="button" data-wb-tab="gaps">
+                <i class="fas fa-lightbulb me-1"></i>Taste Gaps
+              </button>
+            </li>
+            <li class="nav-item" role="presentation">
+              <button class="nav-link" type="button" data-wb-tab="samples">
+                <i class="fas fa-th-large me-1"></i>Matching Galleries <span class="badge bg-secondary ms-1" id="wb-tab-samples-badge">0</span>
+              </button>
+            </li>
+          </ul>
+
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <div class="btn-group btn-group-sm" role="group" aria-label="Exploration corpus">
+              <input type="radio" class="btn-check" name="wb-scope" id="wb-scope-archives" value="archives" checked>
+              <label class="btn btn-outline-info" for="wb-scope-archives" title="Explore tastes from Archives you already own">
+                <i class="fas fa-archive me-1"></i>My Archives
+              </label>
+              <input type="radio" class="btn-check" name="wb-scope" id="wb-scope-galleries" value="galleries">
+              <label class="btn btn-outline-info" for="wb-scope-galleries" title="Explore all eligible Galleries in the database">
+                <i class="fas fa-images me-1"></i>All Galleries
+              </label>
+              <input type="radio" class="btn-check" name="wb-scope" id="wb-scope-missing" value="missing">
+              <label class="btn btn-outline-info" for="wb-scope-missing" title="Explore eligible Galleries you do NOT own yet">
+                <i class="fas fa-search-plus me-1"></i>Missing Only
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- Secondary Corpus Controls (Archive Group / Min Rating / Favorites / Facet Search) -->
+        <div class="px-3 pb-2 pt-2 border-top d-flex flex-wrap align-items-center gap-2" style="border-color: var(--pg-border-subtle) !important;">
+          <div id="wb-archive-scope-controls" class="d-flex flex-wrap align-items-center gap-2">
+            <select id="wb-archive-group-filter" class="form-select form-select-sm" style="width: auto; max-width: 13rem;" aria-label="Filter archives by group">
+              <option value="">All Archive Groups</option>
+              {% for grp in archive_groups %}
+                <option value="{{ grp.id }}">{{ grp.title }}{% if grp.group_type == 'dynamic' %} (Dynamic){% endif %}</option>
+              {% endfor %}
+            </select>
+            <select id="wb-min-rating-filter" class="form-select form-select-sm" style="width: auto;" aria-label="Minimum gallery rating">
+              <option value="">Any rating</option>
+              <option value="3.5">Rating &ge; 3.5</option>
+              <option value="4.0">Rating &ge; 4.0</option>
+              <option value="4.5">Rating &ge; 4.5</option>
+            </select>
+            <div class="form-check form-switch mb-0">
+              <input class="form-check-input" type="checkbox" id="wb-only-favorites">
+              <label class="form-check-label small" for="wb-only-favorites">Favorites only</label>
+            </div>
+          </div>
+
+          <div class="ms-auto d-flex align-items-center gap-2">
+            <input type="search" id="wb-facet-search" class="form-control form-control-sm" style="width: 12.5rem;"
+                   placeholder="Filter facet lists..." aria-label="Filter facet lists">
+            <span class="small dm-muted text-nowrap" id="wb-corpus-summary">Loading...</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 1: FACETS EXPLORER -->
+      <div id="wb-pane-facets">
+        <div class="wb-facet-grid">
+          <!-- Artists -->
+          <div class="wb-facet-card">
+            <div class="wb-facet-head">
+              <span class="dm-lbl"><i class="fas fa-paint-brush text-info me-1"></i>Top Artists</span>
+              <div class="form-check form-switch mb-0 wb-head-switch" title="Hide artists already watched by an active Wanted Gallery">
+                <input class="form-check-input" type="checkbox" id="wb-hide-watched-artists">
+                <label class="form-check-label" for="wb-hide-watched-artists">Hide watched</label>
+              </div>
+            </div>
+            <div class="wb-facet-body" id="wb-facet-artists">
+              <div class="small dm-muted p-2">Loading...</div>
+            </div>
+            <div class="wb-facet-foot d-none" id="wb-facet-foot-artists"></div>
+          </div>
+
+          <!-- Groups / Circles -->
+          <div class="wb-facet-card">
+            <div class="wb-facet-head">
+              <span class="dm-lbl"><i class="fas fa-users text-info me-1"></i>Top Groups / Circles</span>
+              <div class="form-check form-switch mb-0 wb-head-switch" title="Hide groups already watched by an active Wanted Gallery">
+                <input class="form-check-input" type="checkbox" id="wb-hide-watched-groups">
+                <label class="form-check-label" for="wb-hide-watched-groups">Hide watched</label>
+              </div>
+            </div>
+            <div class="wb-facet-body" id="wb-facet-groups">
+              <div class="small dm-muted p-2">Loading...</div>
+            </div>
+            <div class="wb-facet-foot d-none" id="wb-facet-foot-groups"></div>
+          </div>
+
+          <!-- Languages -->
+          <div class="wb-facet-card">
+            <div class="wb-facet-head">
+              <span class="dm-lbl"><i class="fas fa-language text-info me-1"></i>Languages</span>
+            </div>
+            <div class="wb-facet-body" id="wb-facet-languages">
+              <div class="small dm-muted p-2">Loading...</div>
+            </div>
+          </div>
+
+          <!-- Providers & Categories side-by-side -->
+          <div class="wb-facet-card">
+            <div class="wb-facet-head">
+              <span class="dm-lbl"><i class="fas fa-server text-info me-1"></i>Providers &amp; Categories</span>
+            </div>
+            <div class="wb-facet-body" id="wb-facet-prov-cat">
+              <div class="small dm-muted p-2">Loading...</div>
+            </div>
+          </div>
+
+          <!-- Co-occurring Tags (full width with scope pills) -->
+          <div class="wb-facet-card wb-facet-card-wide">
+            <div class="wb-facet-head">
+              <span class="dm-lbl"><i class="fas fa-tags text-info me-1"></i>Co-occurring Tags</span>
+              <div class="wb-scope-strip" id="wb-tag-scope-strip">
+                <button type="button" class="wb-scope-chip active" data-scope="">All content</button>
+                <button type="button" class="wb-scope-chip" data-scope="female">female</button>
+                <button type="button" class="wb-scope-chip" data-scope="male">male</button>
+                <button type="button" class="wb-scope-chip" data-scope="parody">parody</button>
+                <button type="button" class="wb-scope-chip" data-scope="character">character</button>
+                <button type="button" class="wb-scope-chip" data-scope="mixed">mixed</button>
+                <button type="button" class="wb-scope-chip" data-scope="other">other</button>
+              </div>
+            </div>
+            <div class="wb-facet-body" id="wb-facet-tags">
+              <div class="small dm-muted p-2">Loading...</div>
+            </div>
+            <div class="wb-facet-foot d-none" id="wb-facet-foot-tags"></div>
+          </div>
+
+          <!-- Uploaders -->
+          <div class="wb-facet-card wb-facet-card-wide">
+            <div class="wb-facet-head">
+              <span class="dm-lbl"><i class="fas fa-user-tag text-info me-1"></i>Uploaders in This Slice</span>
+              <span class="small dm-dim">
+                {% if es_match_enabled %}
+                  <span class="badge bg-success">ES match active</span>
+                {% else %}
+                  <span class="badge bg-secondary" title="Uploader rules compile to match_expression (needs ES match) or can be added to Global Ban Filters">ES match off</span>
+                {% endif %}
+              </span>
+            </div>
+            <div class="wb-facet-body" id="wb-facet-uploaders">
+              <div class="small dm-muted p-2">Loading...</div>
+            </div>
+            <div class="wb-facet-foot d-none" id="wb-facet-foot-uploaders"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: TASTE GAPS & UNWATCHED FAVORITES -->
+      <div id="wb-pane-gaps" class="d-none">
+        <div class="dm-card mb-3">
+          <div class="dm-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <span><i class="fas fa-lightbulb text-warning me-1"></i>Collection Coverage &amp; Taste Gaps</span>
+            <button type="button" class="btn btn-outline-info btn-sm py-0" id="wb-refresh-gaps-btn">
+              <i class="fas fa-sync-alt me-1"></i>Refresh
+            </button>
+          </div>
+          <div class="p-3">
+            <div id="wb-gaps-summary" class="small dm-muted mb-3">Analyzing your archives against existing Wanted Galleries...</div>
+
+            <div class="wb-facet-grid">
+              <div class="wb-facet-card">
+                <div class="wb-facet-head">
+                  <span class="dm-lbl"><i class="fas fa-paint-brush text-warning me-1"></i>Unwatched Favorite Artists</span>
+                  <span class="small dm-dim">0 active wanted rules</span>
+                </div>
+                <div class="wb-facet-body" id="wb-gaps-artists"></div>
+                <div class="wb-facet-foot d-none" id="wb-gaps-foot-artists"></div>
+              </div>
+
+              <div class="wb-facet-card">
+                <div class="wb-facet-head">
+                  <span class="dm-lbl"><i class="fas fa-users text-warning me-1"></i>Unwatched Favorite Groups</span>
+                  <span class="small dm-dim">0 active wanted rules</span>
+                </div>
+                <div class="wb-facet-body" id="wb-gaps-groups"></div>
+                <div class="wb-facet-foot d-none" id="wb-gaps-foot-groups"></div>
+              </div>
+
+              <div class="wb-facet-card">
+                <div class="wb-facet-head">
+                  <span class="dm-lbl"><i class="fas fa-ban text-danger me-1"></i>Tags You Usually Skip</span>
+                  <span class="small dm-dim">frequent in unarchived works</span>
+                </div>
+                <div class="wb-facet-body" id="wb-gaps-avoid-tags"></div>
+              </div>
+
+              <div class="wb-facet-card">
+                <div class="wb-facet-head">
+                  <span class="dm-lbl"><i class="fas fa-user-slash text-danger me-1"></i>Uploaders You Usually Skip</span>
+                  <span class="small dm-dim">frequent in unarchived works</span>
+                </div>
+                <div class="wb-facet-body" id="wb-gaps-avoid-uploaders"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: MATCHING GALLERIES DRILL-DOWN -->
+      <div id="wb-pane-samples" class="d-none">
+        <div class="dm-card">
+          <div class="dm-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <span><i class="fas fa-th-large text-info me-1"></i>Sample Matching Galleries</span>
+            <div class="btn-group btn-group-sm" role="group" aria-label="Sample ownership filter">
+              <input type="radio" class="btn-check" name="wb-sample-filter" id="wb-sf-all" value="all" checked>
+              <label class="btn btn-outline-secondary" for="wb-sf-all">All</label>
+              <input type="radio" class="btn-check" name="wb-sample-filter" id="wb-sf-owned" value="owned">
+              <label class="btn btn-outline-success" for="wb-sf-owned">In Collection</label>
+              <input type="radio" class="btn-check" name="wb-sample-filter" id="wb-sf-missing" value="missing">
+              <label class="btn btn-outline-warning" for="wb-sf-missing">Missing</label>
+            </div>
+          </div>
+          <div class="p-3">
+            <div class="small dm-muted mb-2">
+              Click <span class="text-success fw-semibold">+</span> or <span class="text-danger fw-semibold">&minus;</span> on any tag or uploader directly on a card to refine your rule live.
+            </div>
+            <div id="wb-sample-grid" class="wb-sample-grid">
+              <div class="small dm-muted">Loading...</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT COLUMN: Sticky Live Wanted Rule Workbench -->
+    <div class="col-xl-5 col-lg-5">
+      <div class="wb-workbench">
+        <!-- Live Impact KPIs -->
+        <div class="wb-kpi-grid">
+          <div class="dm-stat">
+            <div class="dm-lbl">Matching Galleries</div>
+            <div class="dm-val text-info" id="wb-kpi-matching">-</div>
+            <div class="dm-stat-sub" id="wb-kpi-matching-sub">of eligible catalog</div>
+          </div>
+          <div class="dm-stat">
+            <div class="dm-lbl">Already in Archives</div>
+            <div class="dm-val text-success" id="wb-kpi-owned">-</div>
+            <div class="dm-stat-sub" id="wb-kpi-owned-sub">collection validation</div>
+          </div>
+          <div class="dm-stat">
+            <div class="dm-lbl">Missing / Unarchived</div>
+            <div class="dm-val text-warning" id="wb-kpi-missing">-</div>
+            <div class="dm-stat-sub" id="wb-kpi-missing-sub">not yet archived</div>
+          </div>
+          <div class="dm-stat">
+            <div class="dm-lbl">Existing Wanted Overlap</div>
+            <div class="dm-val text-info" id="wb-kpi-overlap">0</div>
+            <div class="dm-stat-sub" id="wb-kpi-overlap-sub">duplicate check</div>
+          </div>
+        </div>
+
+        <!-- Warnings & Suggestions -->
+        <div id="wb-error-box" class="alert alert-danger py-2 px-3 small d-none mb-2"></div>
+        <div id="wb-warnings-box" class="mb-2 d-none"></div>
+        <div id="wb-ban-overlap-box" class="alert alert-secondary py-2 px-3 small d-none mb-2"></div>
+        <div id="wb-suggestions-box" class="mb-2 d-none"></div>
+
+        <!-- Existing Wanted Gallery Overlaps -->
+        <div id="wb-overlaps-card" class="dm-card mb-3 d-none">
+          <div class="dm-card-header d-flex justify-content-between align-items-center">
+            <span><i class="fas fa-clone text-warning me-1"></i>Existing Overlapping Wanted Galleries</span>
+            <span class="badge bg-secondary" id="wb-overlaps-count">0</span>
+          </div>
+          <div class="p-2" id="wb-overlaps-list"></div>
+        </div>
+
+        <!-- Rule Definition & Save Card -->
+        <div class="dm-card mb-3">
+          <div class="dm-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <span><i class="fas fa-sliders-h text-info me-1"></i>Wanted Gallery Rule</span>
+            <span class="small dm-dim" id="wb-page-stats-hint"></span>
+          </div>
+          <div class="p-3">
+            <!-- Strategy Selector (shown when >= 2 artists or >= 2 groups selected) -->
+            <div id="wb-strategy-wrap" class="mb-3 d-none">
+              <label class="form-label dm-lbl mb-1">Multi-Selection Strategy</label>
+              <div class="btn-group btn-group-sm w-100" role="group" aria-label="Rule generation strategy">
+                <input type="radio" class="btn-check" name="wb-strategy" id="wb-strat-single" value="single" checked>
+                <label class="btn btn-outline-secondary" for="wb-strat-single">Single (AND)</label>
+                <input type="radio" class="btn-check" name="wb-strategy" id="wb-strat-artist" value="split_by_artist">
+                <label class="btn btn-outline-info" for="wb-strat-artist">1 per Artist</label>
+                <input type="radio" class="btn-check" name="wb-strategy" id="wb-strat-group" value="split_by_group">
+                <label class="btn btn-outline-info" for="wb-strat-group">1 per Group</label>
+                <input type="radio" class="btn-check" name="wb-strategy" id="wb-strat-or" value="or_expression"{% if not es_match_enabled %} disabled{% endif %}>
+                <label class="btn btn-outline-info" for="wb-strat-or" title="{% if es_match_enabled %}Combine with Elasticsearch OR expression{% else %}Requires elasticsearch.enable_match{% endif %}">Single OR (ES)</label>
+              </div>
+            </div>
+
+            <!-- Title -->
+            <div class="mb-2">
+              <label class="form-label dm-lbl d-flex justify-content-between" for="wb-title">
+                <span>Rule Title <span class="dm-dim fw-normal">(auto-generated if blank)</span></span>
+                <button type="button" class="btn btn-link btn-sm p-0 text-info text-decoration-none small" id="wb-auto-title-btn">Auto</button>
+              </label>
+              <input type="text" id="wb-title" class="form-control form-control-sm" placeholder="Auto-generated from likes...">
+            </div>
+
+            <!-- Title Include / Exclude -->
+            <div class="row g-2 mb-2">
+              <div class="col-sm-6">
+                <label class="form-label dm-lbl" for="wb-search-title">Title contains</label>
+                <input type="text" id="wb-search-title" class="form-control form-control-sm" placeholder="Optional title filter">
+                <div class="d-flex gap-2 mt-1">
+                  <div class="form-check form-check-inline mb-0 small">
+                    <input class="form-check-input" type="checkbox" id="wb-regexp-search">
+                    <label class="form-check-label dm-muted" for="wb-regexp-search">Regex</label>
+                  </div>
+                  <div class="form-check form-check-inline mb-0 small">
+                    <input class="form-check-input" type="checkbox" id="wb-regexp-search-icase">
+                    <label class="form-check-label dm-muted" for="wb-regexp-search-icase">iCase</label>
+                  </div>
+                </div>
+              </div>
+              <div class="col-sm-6">
+                <label class="form-label dm-lbl" for="wb-unwanted-title">Exclude title</label>
+                <input type="text" id="wb-unwanted-title" class="form-control form-control-sm" placeholder="e.g. sample, preview">
+                <div class="d-flex gap-2 mt-1">
+                  <div class="form-check form-check-inline mb-0 small">
+                    <input class="form-check-input" type="checkbox" id="wb-regexp-unwanted">
+                    <label class="form-check-label dm-muted" for="wb-regexp-unwanted">Regex</label>
+                  </div>
+                  <div class="form-check form-check-inline mb-0 small">
+                    <input class="form-check-input" type="checkbox" id="wb-regexp-unwanted-icase">
+                    <label class="form-check-label dm-muted" for="wb-regexp-unwanted-icase">iCase</label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pages & Wait for time -->
+            <div class="row g-2 mb-2">
+              <div class="col-4">
+                <label class="form-label dm-lbl" for="wb-pages-lower">Min pages</label>
+                <input type="number" min="0" id="wb-pages-lower" class="form-control form-control-sm" placeholder="0">
+              </div>
+              <div class="col-4">
+                <label class="form-label dm-lbl" for="wb-pages-upper">Max pages</label>
+                <input type="number" min="0" id="wb-pages-upper" class="form-control form-control-sm" placeholder="∞">
+              </div>
+              <div class="col-4">
+                <label class="form-label dm-lbl" for="wb-wait-time">Wait time</label>
+                <input type="text" id="wb-wait-time" class="form-control form-control-sm" placeholder="e.g. 12h, 1d">
+              </div>
+            </div>
+            <div class="wb-wait-presets mb-3">
+              <span class="small dm-dim me-1">Wait presets:</span>
+              <button type="button" class="wb-wait-btn active" data-wait="">None</button>
+              <button type="button" class="wb-wait-btn" data-wait="6h">6h</button>
+              <button type="button" class="wb-wait-btn" data-wait="12h">12h</button>
+              <button type="button" class="wb-wait-btn" data-wait="1d">1d</button>
+              <button type="button" class="wb-wait-btn" data-wait="3d">3d</button>
+              <button type="button" class="wb-wait-btn" data-wait="7d">7d</button>
+            </div>
+
+            <!-- Watch Behavior Toggles -->
+            <div class="mb-3">
+              <span class="dm-lbl d-block mb-1">Watch Behavior</span>
+              <div class="dm-toggles">
+                <input id="wb-should-search" class="btn-check" type="checkbox" checked>
+                <label class="btn btn-outline-secondary" for="wb-should-search">Should search</label>
+                <input id="wb-keep-searching" class="btn-check" type="checkbox" checked>
+                <label class="btn btn-outline-secondary" for="wb-keep-searching">Keep searching</label>
+                <input id="wb-notify" class="btn-check" type="checkbox" checked>
+                <label class="btn btn-outline-secondary" for="wb-notify">Notify</label>
+                <input id="wb-public" class="btn-check" type="checkbox">
+                <label class="btn btn-outline-secondary" for="wb-public">Public</label>
+                <input id="wb-restricted-links" class="btn-check" type="checkbox">
+                <label class="btn btn-outline-secondary" for="wb-restricted-links">Restricted to links</label>
+              </div>
+            </div>
+
+            <!-- Advanced Options Collapse -->
+            <div class="mb-3">
+              <button class="btn btn-outline-secondary btn-sm w-100 text-start d-flex justify-content-between align-items-center"
+                      type="button" data-bs-toggle="collapse" data-bs-target="#wb-advanced-options" aria-expanded="false">
+                <span><i class="fas fa-cog me-1"></i>Advanced Rule Options (scope rules, group, metadata, ES expression)</span>
+                <i class="fas fa-chevron-down"></i>
+              </button>
+              <div class="collapse mt-2 pt-2 border-top" id="wb-advanced-options" style="border-color: var(--pg-border-subtle) !important;">
+                <div class="row g-2">
+                  <div class="col-sm-6">
+                    <div class="form-check form-switch mb-1">
+                      <input class="form-check-input" type="checkbox" id="wb-exclusive-scope">
+                      <label class="form-check-label small" for="wb-exclusive-scope">Exclusive wanted scope</label>
+                    </div>
+                    <input type="text" id="wb-exclusive-scope-name" class="form-control form-control-sm" placeholder="Scope name (e.g. artist)">
+                  </div>
+                  <div class="col-sm-6">
+                    <label class="form-label dm-lbl" for="wb-accept-none-scope">Accept if none in scope</label>
+                    <input type="text" id="wb-accept-none-scope" class="form-control form-control-sm" placeholder="e.g. language">
+                  </div>
+                  <div class="col-sm-6">
+                    <label class="form-label dm-lbl" for="wb-add-group">Add found to Archive Group</label>
+                    <select id="wb-add-group" class="form-select form-select-sm">
+                      <option value="">None</option>
+                      {% for grp in static_archive_groups %}
+                        <option value="{{ grp.id }}">{{ grp.title }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  <div class="col-sm-6">
+                    <label class="form-label dm-lbl" for="wb-reason">Reason</label>
+                    <input type="text" id="wb-reason" class="form-control form-control-sm" value="taste-builder">
+                  </div>
+                  <div class="col-sm-4">
+                    <label class="form-label dm-lbl" for="wb-book-type">Book type</label>
+                    <input type="text" id="wb-book-type" class="form-control form-control-sm">
+                  </div>
+                  <div class="col-sm-4">
+                    <label class="form-label dm-lbl" for="wb-publisher">Publisher</label>
+                    <input type="text" id="wb-publisher" class="form-control form-control-sm">
+                  </div>
+                  <div class="col-sm-4">
+                    <label class="form-label dm-lbl" for="wb-release-date">Release date</label>
+                    <input type="date" id="wb-release-date" class="form-control form-control-sm">
+                  </div>
+                  <div class="col-12">
+                    <label class="form-label dm-lbl" for="wb-backlog-query">Backlog URL query</label>
+                    <input type="text" id="wb-backlog-query" class="form-control form-control-sm" placeholder="Optional override for backlog search">
+                  </div>
+                  <div class="col-12">
+                    <label class="form-label dm-lbl" for="wb-custom-es">Extra Elasticsearch match_expression</label>
+                    <textarea id="wb-custom-es" rows="2" class="form-control form-control-sm font-monospace"
+                              placeholder='e.g. rating:>=4 AND NOT expunged:true'></textarea>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Compiled Rule Summary -->
+            <div class="mb-3">
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <span class="dm-lbl">Compiled Rule Preview</span>
+                <span class="small dm-dim" id="wb-compiled-count-lbl">1 rule</span>
+              </div>
+              <div class="wb-rule-preview-box" id="wb-compiled-preview">
+                <span class="dm-dim">Select likes or avoids to preview the compiled Wanted Gallery rule.</span>
+              </div>
+            </div>
+
+            <!-- Uploader Global Ban Helper (shown when avoided uploaders exist and ES match is disabled) -->
+            <div id="wb-ban-uploader-helper" class="alert alert-warning py-2 px-3 small d-none mb-3">
+              <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <span>
+                  <i class="fas fa-shield-alt me-1"></i>
+                  ES match is disabled, so avoided uploaders won't run per-rule.
+                </span>
+                {% if can_add_ban_rule %}
+                  <button type="button" class="btn btn-warning btn-sm py-0" id="wb-ban-uploaders-now-btn">
+                    Add to Global Ban Filters
+                  </button>
+                {% else %}
+                  <a href="{% url 'viewer:ban-filters' %}" class="btn btn-outline-warning btn-sm py-0">Global Ban Filters</a>
+                {% endif %}
+              </div>
+            </div>
+
+            <!-- Creation Options & Action Buttons -->
+            <div class="d-flex flex-wrap align-items-center gap-3 mb-2 small">
+              <div class="form-check mb-0 d-none" id="wb-skip-watched-wrap">
+                <input class="form-check-input" type="checkbox" id="wb-skip-watched" checked>
+                <label class="form-check-label" for="wb-skip-watched">Skip already watched</label>
+              </div>
+              {% if user.is_staff %}
+                <div class="form-check mb-0">
+                  <input class="form-check-input" type="checkbox" id="wb-run-local-match">
+                  <label class="form-check-label" for="wb-run-local-match">Run local rule match after saving</label>
+                </div>
+              {% endif %}
+            </div>
+
+            <div class="d-flex flex-wrap gap-2">
+              {% if can_create %}
+                <button type="button" class="btn btn-success btn-sm flex-grow-1" id="wb-create-btn">
+                  <i class="fas fa-plus-circle me-1"></i><span id="wb-create-btn-label">Create Wanted Gallery</span>
+                </button>
+              {% endif %}
+              {% if can_change %}
+                <button type="button" class="btn btn-info btn-sm flex-grow-1 d-none" id="wb-update-btn">
+                  <i class="fas fa-save me-1"></i>Update #<span id="wb-update-btn-id"></span>
+                </button>
+              {% endif %}
+            </div>
+
+            <!-- Result Box -->
+            <div id="wb-result-box" class="mt-3 d-none"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Start From (Seed) Modal -->
+<div class="modal fade" id="wb-seed-modal" tabindex="-1" aria-labelledby="wb-seed-modal-label" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content dm-modal">
+      <div class="modal-header">
+        <h5 class="modal-title h6" id="wb-seed-modal-label">
+          <i class="fas fa-seedling text-info me-2"></i>Start From an Archive, Gallery, or Existing Wanted Gallery
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="row g-2 mb-3">
+          <div class="col-sm-4">
+            <select id="wb-seed-kind" class="form-select form-select-sm">
+              <option value="wanted">Existing Wanted Gallery</option>
+              <option value="archives">Archive in Collection</option>
+              <option value="galleries">Gallery in Catalog</option>
+            </select>
+          </div>
+          <div class="col-sm-8">
+            <input type="search" id="wb-seed-search" class="form-control form-control-sm"
+                   placeholder="Search by title, Japanese title, GID, or ID...">
+          </div>
+        </div>
+        <div id="wb-seed-results" class="wb-seed-list dm-card mb-0">
+          <div class="p-3 small dm-muted">Type to search or browse recent Wanted Galleries.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{{ bootstrap_data|json_script:"wb-bootstrap" }}
+{% endblock %}
+
+{% block afterJQ %}
+  {% compress js %}
+    <script src="{% static 'js/dm-pages.js' %}"></script>
+    <script src="{% static 'js/wanted-builder.js' %}"></script>
+  {% endcompress %}
+{% endblock %}

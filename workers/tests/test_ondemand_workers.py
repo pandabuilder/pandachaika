@@ -218,11 +218,12 @@ class OnDemandWorkerTests(TestCase):
             return True
 
         with (
+            patch.object(Archive, "has_zipped_file", return_value=True),
             patch.object(Archive, "test_zip_file") as mock_test_zip,
             patch.object(Archive, "set_public", side_effect=fake_set_public) as mock_set_public,
         ):
             self.runner.execute_job(claimed)
-            mock_test_zip.assert_called_once()
+            mock_test_zip.assert_not_called()
             mock_set_public.assert_called_once_with(reason="publish test")
 
         claimed.refresh_from_db()
@@ -236,6 +237,55 @@ class OnDemandWorkerTests(TestCase):
                 result="published",
             ).exists()
         )
+
+    def test_publish_archives_metadata_only_and_cold_storage(self):
+        from unittest.mock import patch, PropertyMock
+        from core.workers.archive_work import ArchiveWorker
+        from viewer.models import Gallery
+
+        gallery = Gallery.objects.create(gid="cold-pub-1", provider="panda", public=False)
+        cold_archive = Archive.objects.create(
+            title="Cold Archive",
+            zipped="cold/test.zip",
+            crc32="12345678",
+            public=False,
+            gallery=gallery,
+            user=self.user,
+        )
+        missing_file_archive = Archive.objects.create(
+            title="Missing File Archive",
+            zipped="",
+            crc32="87654321",
+            public=False,
+            user=self.user,
+        )
+        aw = ArchiveWorker(self.settings)
+
+        with (
+            patch.object(Archive, "is_cold_stored", new_callable=PropertyMock, return_value=True),
+            patch.object(Archive, "test_zip_file") as mock_test_zip,
+            patch.object(Archive, "generate_thumbnails") as mock_thumbs,
+            patch.object(Archive, "calculate_sha1_and_data_for_images") as mock_sha1,
+        ):
+            result = aw.publish_archives(
+                archives=[cold_archive, missing_file_archive],
+                reason="cold publish",
+                user=self.user,
+                force_local=True,
+            )
+            mock_test_zip.assert_not_called()
+            mock_thumbs.assert_not_called()
+            mock_sha1.assert_not_called()
+
+        self.assertEqual(result, {"published": 1, "already_public": 0, "skipped": 0, "failed": 1})
+        cold_archive.refresh_from_db()
+        gallery.refresh_from_db()
+        missing_file_archive.refresh_from_db()
+        self.assertTrue(cold_archive.public)
+        self.assertIsNotNone(cold_archive.public_date)
+        self.assertEqual(cold_archive.reason, "cold publish")
+        self.assertTrue(gallery.public)
+        self.assertFalse(missing_file_archive.public)
 
     def test_matching_targets_enqueue_and_execution(self):
         from unittest.mock import patch

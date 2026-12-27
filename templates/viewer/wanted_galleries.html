@@ -59,6 +59,9 @@
         </a>
       {% endif %}
       {% if can_add %}
+        <a class="btn btn-info btn-sm" href="{% url 'viewer:wanted-builder' %}">
+          <i class="fas fa-magic me-1"></i>Wanted Builder
+        </a>
         <button class="btn btn-primary btn-sm" id="add-wanted" data-bs-toggle="collapse"
                 data-bs-target="#add-wanted-card" name="add-wanted" type="button"
                 aria-expanded="{% if edit_form and edit_form.errors %}true{% else %}false{% endif %}" aria-controls="add-wanted-card">

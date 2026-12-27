@@ -35,8 +35,8 @@ body:has(.offcanvas-backdrop) { padding-right: 0 !important; }
   display: flex;
   flex-direction: column;
   justify-content: center;
-  /* The title's lines and the Japanese title's */
-  height: calc(var(--dt-title-lines) * 1.65rem + 1.5rem);
+  /* The title's lines, the Japanese title's and the badges' */
+  height: calc(var(--dt-title-lines) * 1.65rem + 1.5rem + 1.75rem);
 }
 .dt-title {
   display: -webkit-box;
@@ -59,6 +59,21 @@ body:has(.offcanvas-backdrop) { padding-right: 0 !important; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A single line: which badges are there depends on the archive or gallery, the height of the header can't */
+.dt-badges {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-end;
+  gap: 0.3rem;
+  height: 1.75rem;
+  overflow: hidden;
+}
+.dt-badges > .badge { font-weight: 600; text-decoration: none; }
+.dt-badges > a.badge:hover { text-decoration: underline; }
+.dt-badges > .dt-badge-info { background: var(--pg-badge-info-bg); color: var(--pg-badge-info-color); border: 1px solid var(--pg-badge-info-border); }
+.dt-badges > .dt-badge-success { background: var(--pg-badge-success-bg); color: var(--pg-badge-success-color); border: 1px solid var(--pg-badge-success-border); }
+.dt-badges > .dt-badge-muted { background: var(--pg-badge-muted-bg); color: var(--pg-badge-muted-color); border: 1px solid var(--pg-badge-muted-border); }
+.dt-badges > .dt-badge-danger { background: var(--pg-badge-danger-bg); color: var(--pg-badge-danger-color); border: 1px solid var(--pg-badge-danger-border); }
 .dt-download { flex-shrink: 0; }
 
 /* --- Layout --- */
@@ -72,10 +87,10 @@ body:has(.offcanvas-backdrop) { padding-right: 0 !important; }
 }
 /* Windows where all the tools may not fit. It can't depend on whether they do, because the task tray is sometimes
    there: the scrollbar would change the size of the tools. */
-@media (min-width: 992px) and (max-height: 820px) {
+@media (min-width: 992px) and (max-height: 850px) {
   .dt-tools {
     /* Without what's above it when the page isn't scrolled, so that it's always in view */
-    max-height: calc(100vh - 11.5rem);
+    max-height: calc(100vh - 13.25rem);
     overflow-y: auto;
     scrollbar-gutter: stable;
     scrollbar-width: thin;
@@ -580,7 +595,14 @@ html.hide-regular-viewer #regular-viewer-container { display: none; }
 
 /* --- Small screens --- */
 @media (max-width: 767.98px) {
-  .dt-titles { --dt-title-lines: 3; flex-basis: 100%; }
+  /* It can grow: all the badges may not fit in a line, and the tools aren't below the header here */
+  .dt-titles {
+    --dt-title-lines: 3;
+    flex-basis: 100%;
+    height: auto;
+    min-height: calc(var(--dt-title-lines) * 1.65rem + 1.5rem + 1.75rem);
+  }
+  .dt-badges { flex-wrap: wrap; height: auto; min-height: 1.75rem; padding-top: 0.3rem; }
   .dt-header { flex-wrap: wrap; }
   .dt-header-icon { display: none; }
   .dt-download { width: 100%; }

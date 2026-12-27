@@ -15,6 +15,7 @@
     <div class="dt-titles">
       <h2 class="dt-title" title="{{ gallery.best_title }}">{{ gallery.best_title }}</h2>
       {% if gallery.title_jpn %}<div class="dt-subtitle" title="{{ gallery.title_jpn }}">{{ gallery.title_jpn }}</div>{% endif %}
+      {% include "viewer/include/detail_badges.html" with public=gallery.public deleted=gallery.is_deleted %}
     </div>
   </div>
 

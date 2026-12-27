@@ -1178,9 +1178,8 @@ class ArchiveWorker:
         user: typing.Any = None,
         force_local: bool = False,
     ) -> typing.Any:
-        """Enqueue or run archive publishing (zip test, image set, thumbnails, SHA1, public state) for one or more archives."""
+        """Enqueue or run archive publishing (public state for archives and their galleries) for one or more archives."""
         if force_local:
-            import zipfile
             from viewer.utils.actions import event_log
 
             if archives is None:
@@ -1211,21 +1210,15 @@ class ArchiveWorker:
                         totals["skipped"] += 1
                         logger.info("Not publishing Archive in the Recycle Bin: %s", archive.get_absolute_url())
                         continue
-                    if activity_cb:
-                        setattr(archive, "_activity_callback", activity_cb)
-                    try:
-                        archive.test_zip_file()
-                    except (FileNotFoundError, zipfile.BadZipFile) as e:
+                    if not archive.has_zipped_file():
                         totals["failed"] += 1
-                        logger.error("For Archive: %s, %s", archive.get_absolute_url(), str(e))
+                        logger.error("For Archive: %s, zipped file not found.", archive.get_absolute_url())
                         continue
-                    if activity_cb:
-                        activity_cb()
                     if not archive.crc32:
                         archive.recalc_fileinfo()
                     res = archive.set_public(reason=effective_reason)
-                    logger.info("Setting public status to public for Archive: %s", archive.get_absolute_url())
                     if res or archive.public:
+                        logger.info("Setting public status to public for Archive: %s", archive.get_absolute_url())
                         totals["published"] += 1
                     else:
                         totals["failed"] += 1

@@ -112,6 +112,9 @@
                 {% if perms.viewer.view_wantedgallery %}
                 <a class="dropdown-item" href="{% url 'viewer:wanted-galleries' %}">Wanted galleries</a>
                 {% endif %}
+                {% if perms.viewer.add_wantedgallery or perms.viewer.view_wantedgallery %}
+                <a class="dropdown-item" href="{% url 'viewer:wanted-builder' %}">Wanted gallery builder</a>
+                {% endif %}
                 {% if perms.viewer.manage_missing_archives %}
                 <a class="dropdown-item" href="{% url 'viewer:col-missing-archives' %}?provider=panda">Manage missing
                   archives</a>
@@ -156,6 +159,7 @@
                 <li><a class="dropdown-item" href="{% url 'viewer:match-archives' %}">Match archives</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:col-missing-archives' %}?provider=panda">Manage missing archives</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:wanted-galleries' %}">Wanted galleries</a></li>
+                <li><a class="dropdown-item" href="{% url 'viewer:wanted-builder' %}">Wanted gallery builder</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:auto-wanted' %}">Auto wanted sources</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:auto-updater' %}">Auto updater schedules</a></li>
                 <li><a class="dropdown-item" href="{% url 'viewer:backlog-sources' %}">Backlog sources</a></li>

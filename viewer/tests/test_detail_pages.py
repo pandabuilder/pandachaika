@@ -34,6 +34,10 @@ def select(soup: Element, selector: str) -> Element:
     return element
 
 
+def badges(response: Any) -> list[str]:
+    return [badge.get_text(strip=True) for badge in parse(response).select(".dt-titles > .dt-badges > .badge")]
+
+
 def label(button: Element) -> str:
     for hidden in button.select(".dt-count, .visually-hidden"):
         hidden.extract()
@@ -147,7 +151,7 @@ class ArchiveDetailPageTests(DetailPagesTestCase):
         self.downloading = self.create_archive(crc32="", public=False, filecount=0, filesize=0)
         self.busy = self.create_archive(gallery=gallery, public=False)
         for task_type in (
-            "extract_worker", "publish_worker", "contextual_extractor_worker", "fileinfo_worker",
+            "extract_worker", "contextual_extractor_worker", "fileinfo_worker",
             "calculate_sha1_worker", "mark_similar_worker", "convert_archive_worker",
         ):
             TaskQueue.objects.create(task_type=task_type, args=[self.busy.pk], user=self.admin)
@@ -201,7 +205,7 @@ class ArchiveDetailPageTests(DetailPagesTestCase):
 
     def test_active_tasks_replace_their_buttons_and_the_tray_is_last(self):
         card = select(parse(self.get("viewer:archive", self.busy.pk, self.admin)), ".dt-tools")
-        self.assertEqual(len(card.select(".dt-cell > .task-status")), 6)
+        self.assertEqual(len(card.select(".dt-cell > .task-status")), 5)
         self.assertIsNone(card.select_one("#btn-extract-archive"))
         tray = card.find_all(recursive=False)[-1]
         self.assertEqual(tray.get("id"), "tools-task-tray")
@@ -262,6 +266,22 @@ class ArchiveDetailPageTests(DetailPagesTestCase):
                 [diff.get_text(" ", strip=True) for diff in soup.select(".dt-kv-diff")], ["gallery: 12"]
             )
         self.assertNotContains(self.get("viewer:archive", self.plain.pk, None), "dt-kv-diff")
+
+    def test_badges(self):
+        expunged = Gallery.objects.create(
+            gid="3", provider="panda", title="Expunged", public=True, expunged=True, category="Doujinshi"
+        )
+        archive = self.create_archive(gallery=expunged)
+        recycled = self.create_archive(gallery=expunged, public=False, binned=True)
+        for pk, user, expected in (
+            (self.plain.pk, None, []),
+            (self.plain.pk, self.user, ["Public"]),
+            (archive.pk, None, ["Doujinshi", "Expunged"]),
+            (archive.pk, self.user, ["Doujinshi", "Public", "Expunged"]),
+            (recycled.pk, self.user, ["Doujinshi", "Private", "Recycled", "Expunged"]),
+        ):
+            with self.subTest(pk=pk, user=user):
+                self.assertEqual(badges(self.get("viewer:archive", pk, user)), expected)
 
     def test_delete_archive_modal_chaika_style(self):
         self.client.force_login(self.admin)
@@ -335,6 +355,18 @@ class GalleryDetailPageTests(DetailPagesTestCase):
         for pk, status in ((plain.pk, "Normal"), (deleted.pk, "Deleted"), (private.pk, "Denied")):
             card = select(parse(self.get("viewer:gallery", pk, self.admin)), ".dt-tools")
             self.assertEqual([b.get_text(strip=True) for b in card.select(".dt-current")], [status])
+
+    def test_badges(self):
+        plain = Gallery.objects.create(gid="1", provider="panda", title="Plain", public=False)
+        deleted = Gallery.objects.create(
+            gid="2", provider="panda", title="Deleted", public=True, expunged=True, category="Manga",
+            status=Gallery.StatusChoices.DELETED,
+        )
+        self.assertEqual(badges(self.get("viewer:gallery", plain.pk, self.user)), ["Private"])
+        self.assertEqual(
+            badges(self.get("viewer:gallery", deleted.pk, self.user)), ["Manga", "Public", "Deleted", "Expunged"]
+        )
+        self.assertEqual(badges(self.get("viewer:gallery", deleted.pk, None)), ["Manga", "Expunged"])
 
     def test_only_staff_can_force_a_downloader(self):
         gallery = Gallery.objects.create(gid="1", provider="panda", title="Plain", public=True)

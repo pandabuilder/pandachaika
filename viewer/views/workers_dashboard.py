@@ -49,7 +49,7 @@ KNOWN_TASK_TYPES: list[tuple[str, str, str]] = [
     (
         "publish_worker",
         "Archive Publishing",
-        "Verifies zip integrity, generates thumbnails/SHA1s, and publishes archives",
+        "Publishes archives and their associated galleries",
     ),
     (
         "contextual_extractor_worker",

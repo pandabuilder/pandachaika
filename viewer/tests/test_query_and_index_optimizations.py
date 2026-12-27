@@ -4,6 +4,7 @@ from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
 from django.core.management import call_command
 from django.db import connection
+from django.db.models import F
 from django.test import TestCase, RequestFactory
 from django.test.utils import CaptureQueriesContext
 
@@ -351,3 +352,31 @@ class QueryOptimizationsTest(TestCase):
         # Only SavedFilterPreset.slug (unique SlugField) and ArchiveGroup.title_slug (unique SlugField) should remain
         for idx_name in like_indexes:
             self.assertIn("slug", idx_name)
+
+
+class GallerySearchIndexTests(TestCase):
+    """The queries can use their index: checked with the other plans disabled, since the test tables are tiny."""
+
+    def plan(self, queryset, *disabled: str) -> str:
+        with connection.cursor() as cursor:
+            for setting in ("enable_seqscan", *disabled):
+                cursor.execute(f"SET LOCAL {setting} = off")
+        return queryset.explain()
+
+    def test_galleries_by_posted_date(self) -> None:
+        public = Gallery.objects.eligible_for_use(public=True)
+        cases = [
+            (Gallery.objects.order_by(F("posted").desc(nulls_last=True)), "gallery_posted_idx"),
+            (public.order_by("posted"), "gallery_pub_norm_posted_idx"),
+            (public.order_by("-posted"), "gallery_pub_norm_posted_idx"),
+        ]
+        for galleries, index in cases:
+            with self.subTest(order=str(galleries.query.order_by)):
+                self.assertIn(index, self.plan(galleries[:50], "enable_sort"))
+
+    def test_galleries_by_uploader(self) -> None:
+        # The condition of the archive searches (gallery__uploader__icontains). Only a bitmap scan can use the index.
+        plan = self.plan(
+            Gallery.objects.filter(uploader__icontains="someone"), "enable_indexscan", "enable_indexonlyscan"
+        )
+        self.assertIn("gallery_uploader_trgm_gin", plan)

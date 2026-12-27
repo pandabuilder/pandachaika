@@ -1,6 +1,6 @@
 {
   "src/app/CompareDialog/CompareDialog.tsx": {
-    "file": "assets/CompareDialog-CKOMduoh.js",
+    "file": "assets/CompareDialog-Drr4TKSU.js",
     "name": "CompareDialog",
     "src": "src/app/CompareDialog/CompareDialog.tsx",
     "isDynamicEntry": true,
@@ -12,7 +12,7 @@
     ]
   },
   "src/main.tsx": {
-    "file": "assets/main-BrT9lCMj.js",
+    "file": "assets/main-DQNX9gGE.js",
     "name": "main",
     "src": "src/main.tsx",
     "isEntry": true,
@@ -20,7 +20,7 @@
       "src/app/CompareDialog/CompareDialog.tsx"
     ],
     "css": [
-      "assets/main-FBSKr-RB.css"
+      "assets/main-BDzofsiP.css"
     ]
   }
 }

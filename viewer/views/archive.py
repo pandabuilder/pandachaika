@@ -64,7 +64,6 @@ VALID_ARCHIVE_VIEW_MODES = ("cover", "thumbnails", "full", "single")
 ARCHIVE_PAGE_TASK_TYPES = {
     "extract": "extract_worker",
     "reduce": "reduce_worker",
-    "publish": "publish_worker",
     "extract_context": "contextual_extractor_worker",
     "recalc_info": "fileinfo_worker",
     "calc_sha1": "calculate_sha1_worker",
@@ -216,8 +215,6 @@ def archive_details(request: HttpRequest, pk: int, mode: str = "view") -> HttpRe
             active_tasks.pop("extract", None)
         else:
             active_tasks.pop("reduce", None)
-        if archive.public:
-            active_tasks.pop("publish", None)
 
         d.update(
             {
@@ -227,7 +224,6 @@ def archive_details(request: HttpRequest, pk: int, mode: str = "view") -> HttpRe
                 "active_tasks": active_tasks,
                 "is_extracting": "extract" in active_tasks,
                 "is_reducing": "reduce" in active_tasks,
-                "is_publishing": "publish" in active_tasks,
                 "is_extracting_context": "extract_context" in active_tasks,
                 "manga_extractor_enabled": me_enabled,
                 "manga_extractor_profiles": me_profiles,
@@ -1301,7 +1297,7 @@ def split(request: HttpRequest, pk: int) -> HttpResponse:
 @login_required
 @require_POST
 def public(request: HttpRequest, pk: int) -> HttpResponse:
-    """Public archive (idempotent, queued to background worker)."""
+    """Public archive."""
 
     if not request.user.has_perm("viewer.publish_archive"):
         return render_error(request, "You don't have the permission to public an Archive.")
@@ -1309,29 +1305,22 @@ def public(request: HttpRequest, pk: int) -> HttpResponse:
     try:
         with transaction.atomic():
             archive = Archive.objects.select_for_update().get(pk=pk)
-            target_url = get_safe_referer(request, archive.get_absolute_url())
             if archive.public:
                 return render_error(request, "Archive is already public.")
             if archive.binned:
                 return render_error(request, "Archive is in the Recycle Bin, restore it before publishing it.")
-
-            active_task = client.get_active_archive_task(archive.pk, "publish_worker")
-            if active_task:
-                logger.info("Archive %s publishing is already queued or in progress.", archive.pk)
-                return task_action_response(
-                    request, active_task, target_url, "Archive publishing is already queued or in progress.", messages.INFO
-                )
-
-            logger.info("Queueing public status for Archive: {}".format(archive.get_absolute_url()))
-            task = client.enqueue(
-                args=[archive.pk],
-                task_type="publish_worker",
-                user=request.user,
-                event_action="PUBLISH_ARCHIVE",
-            )
-            return task_action_response(request, task, target_url, "Queued archive publishing.")
+            if not archive.has_zipped_file():
+                return render_error(request, "Archive has no file, cannot publish it.")
+            if not archive.crc32:
+                return render_error(request, "Archive file info has not been calculated yet.")
+            if not archive.set_public():
+                return render_error(request, "Could not publish Archive.")
+            logger.info("Setting public status to public for Archive: {}".format(archive.get_absolute_url()))
+            event_log(request.user, "PUBLISH_ARCHIVE", content_object=archive, result="published")
     except Archive.DoesNotExist:
         raise Http404("Archive does not exist")
+
+    return safe_redirect_back(request, reverse("viewer:archive", args=[pk]))
 
 
 @login_required

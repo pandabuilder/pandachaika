@@ -13,12 +13,12 @@ from PIL import ImageFile
 import requests
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericRelation
-from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.core.exceptions import ValidationError
 from django.core.files import File
 from django.db import models, transaction
 from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet
-from django.db.models.functions import Length
+from django.db.models.functions import Length, Upper
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 from django.templatetags.static import static
@@ -734,6 +734,20 @@ class Gallery(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
             ),
             # Size matching (LocalSizeMatcher, gallery match groups).
             models.Index(fields=["filesize"], name="gallery_filesize_idx"),
+            # The default order of the gallery lists, for every status and visibility.
+            models.Index(F("posted").desc(nulls_last=True), name="gallery_posted_idx"),
+            # Public galleries by posted date without a nulls order (API gallery searches), or oldest first (gallery
+            # lists): the descending indexes, with the nulls last, can't return those already sorted.
+            models.Index(
+                fields=["posted"],
+                condition=Q(public=True, status=1),
+                name="gallery_pub_norm_posted_idx",
+            ),
+            # Archive searches by uploader (gallery__uploader__icontains, UPPER(...) LIKE).
+            GinIndex(
+                OpClass(Upper("uploader"), name="gin_trgm_ops"),
+                name="gallery_uploader_trgm_gin",
+            ),
             # Auto updater: galleries of a provider by posted date. It includes the id so the counts and the join with
             # the change log only read the index, not the (much bigger) table.
             models.Index(

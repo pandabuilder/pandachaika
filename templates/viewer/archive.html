@@ -14,6 +14,7 @@
     <div class="dt-titles">
       <h2 class="dt-title {{ archive|archive_title_class }}" title="{{ archive.best_title }}">{{ archive.best_title }}</h2>
       {% if archive.title_jpn %}<div class="dt-subtitle" title="{{ archive.title_jpn }}">{{ archive.title_jpn }}</div>{% endif %}
+      {% include "viewer/include/detail_badges.html" with gallery=archive.gallery public=archive.public recycled=archive.is_recycled %}
     </div>
     {# The main action for everyone, so it's here and not with the other tools #}
     <div class="btn-group dt-download">
@@ -467,8 +468,10 @@
                     <button type="submit" class="btn btn-sm dt-btn dt-warning"><i class="fas fa-fw fa-lock"></i>Set private</button>
                   </form>
                 {% else %}
-                  {% url 'viewer:archive-public' archive.pk as public_url %}
-                  {% include "viewer/include/detail_tool.html" with task=active_tasks.publish url=public_url label="Set public" icon="fa-lock-open" %}
+                  <form method="POST" action="{% url 'viewer:archive-public' archive.pk %}">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-sm dt-btn"><i class="fas fa-fw fa-lock-open"></i>Set public</button>
+                  </form>
                 {% endif %}
               {% endif %}
               {% if user.is_staff %}

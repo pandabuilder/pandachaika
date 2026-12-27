@@ -140,11 +140,11 @@ class BinnedArchivesCantBePublishedTests(TestCase):
         from core.base.setup import Settings
         from core.workers.archive_work import ArchiveWorker
 
-        with patch.object(Archive, "test_zip_file") as test_zip_file:
+        with patch.object(Archive, "set_public") as mock_set_public:
             ArchiveWorker(Settings(load_from_disk=False), 4).publish_archives(
                 archives=[self.archive.pk], force_local=True
             )
 
-        test_zip_file.assert_not_called()
+        mock_set_public.assert_not_called()
         self.archive.refresh_from_db()
         self.assertFalse(self.archive.public)

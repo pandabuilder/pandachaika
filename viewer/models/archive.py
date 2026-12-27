@@ -526,19 +526,8 @@ class Archive(ElasticsearchIndexMixin, TrackedChangesMixin, models.Model):
         """Publish the archive and its galleries. Archives in the Recycle Bin, or without a file, can't be."""
         if self.binned or not self.has_zipped_file() or not self.crc32:
             return False
-        activity_cb = getattr(self, "_activity_callback", None)
-        if callable(activity_cb):
-            activity_cb()
         self.public = True
         self.public_date = django_tz.now()
-        self.generate_thumbnails(skip_zip_check=True)
-        if callable(activity_cb):
-            activity_cb()
-        # Only calculate if all images are sha1 null, (no calc in process)
-        if self.image_set.filter(sha1__isnull=False).count() == 0:
-            self.calculate_sha1_and_data_for_images(skip_zip_check=True)
-        if callable(activity_cb):
-            activity_cb()
         if reason:
             self.reason = reason
         self.simple_save()

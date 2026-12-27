@@ -52,6 +52,11 @@
           <i class="fas fa-clone me-1"></i>Use as template
         </a>
       {% endif %}
+      {% if can_change or can_add %}
+        <a class="btn btn-outline-info btn-sm" href="{% url 'viewer:wanted-builder' %}?from_wanted={{ wanted_gallery.id }}&mode={% if can_change %}edit{% else %}clone{% endif %}" role="button">
+          <i class="fas fa-magic me-1"></i>Open in Builder
+        </a>
+      {% endif %}
       {% if can_change %}
         <button class="btn btn-outline-info btn-sm collapse-icon" id="edit-wanted" data-bs-toggle="collapse"
                 data-bs-target="#add-change-wanted-form" name="edit-wanted" type="button" aria-label="toggle edit wanted">

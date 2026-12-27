@@ -259,10 +259,9 @@ class ExpApiTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(TaskQueue.objects.filter(task_type="reduce_worker").count(), 0)
 
-    @patch.object(Archive, "set_public")
-    def test_view_public_idempotent(self, mock_set_public):
+    def test_view_public_synchronous_and_idempotent(self):
+        from viewer.models import EventLog
         from workers.models import TaskQueue
-        from workers import client
 
         perm_publish = Permission.objects.get(codename="publish_archive")
         self.admin_user.user_permissions.add(perm_publish)
@@ -271,34 +270,52 @@ class ExpApiTests(TestCase):
         get_resp = self.admin_client.get(f"/archive/{self.archive.pk}/public/", HTTP_REFERER="/archive/")
         self.assertEqual(get_resp.status_code, 405)
 
+        # Without a zipped file, publish is refused synchronously without queueing
         response = self.admin_client.post(f"/archive/{self.archive.pk}/public/", HTTP_REFERER="/archive/")
         self.assertEqual(response.status_code, 302)
-        mock_set_public.assert_not_called()
-
-        tasks = TaskQueue.objects.filter(task_type="publish_worker")
-        self.assertEqual(tasks.count(), 1)
-        task = tasks.first()
-        self.assertEqual(task.args, [self.archive.pk])
-        self.assertTrue(client.is_archive_publishing(self.archive.pk))
-
-        # Calling again while task is pending does not enqueue a duplicate task
-        response = self.admin_client.post(f"/archive/{self.archive.pk}/public/", HTTP_REFERER="/archive/")
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(TaskQueue.objects.filter(task_type="publish_worker").count(), 1)
-
-        # Archive details page shows Publishing state while queued
-        self.archive.crc32 = "AABBCCDD"
-        self.archive.save()
-        detail_resp = self.admin_client.get(f"/archive/{self.archive.pk}/")
-        self.assertEqual(detail_resp.status_code, 200)
-        self.assertContains(detail_resp, f'data-task-id="{task.pk}"')
-        self.assertContains(detail_resp, "Publishing: queued")
-
-        # Once already public, calling /public/ does not enqueue new tasks
-        TaskQueue.objects.all().delete()
-        self.archive.public = True
-        self.archive.save()
-        response = self.admin_client.post(f"/archive/{self.archive.pk}/public/", HTTP_REFERER="/archive/")
+        self.archive.refresh_from_db()
+        self.assertFalse(self.archive.public)
         self.assertEqual(TaskQueue.objects.filter(task_type="publish_worker").count(), 0)
-        mock_set_public.assert_not_called()
+
+        # With a file but no CRC32, publish is still refused
+        with patch.object(Archive, "has_zipped_file", return_value=True):
+            response = self.admin_client.post(f"/archive/{self.archive.pk}/public/", HTTP_REFERER="/archive/")
+            self.assertEqual(response.status_code, 302)
+            self.archive.refresh_from_db()
+            self.assertFalse(self.archive.public)
+
+            # With file and CRC32, publishes synchronously without touching the zip or queueing a worker task
+            self.archive.crc32 = "AABBCCDD"
+            self.archive.save()
+            with (
+                patch.object(Archive, "test_zip_file") as mock_test_zip,
+                patch.object(Archive, "generate_thumbnails") as mock_thumbs,
+                patch.object(Archive, "calculate_sha1_and_data_for_images") as mock_sha1,
+            ):
+                response = self.admin_client.post(f"/archive/{self.archive.pk}/public/", HTTP_REFERER="/archive/")
+                self.assertEqual(response.status_code, 302)
+                mock_test_zip.assert_not_called()
+                mock_thumbs.assert_not_called()
+                mock_sha1.assert_not_called()
+
+        self.archive.refresh_from_db()
+        self.assertTrue(self.archive.public)
+        self.assertIsNotNone(self.archive.public_date)
+        self.assertEqual(TaskQueue.objects.filter(task_type="publish_worker").count(), 0)
+        self.assertEqual(
+            EventLog.objects.filter(
+                user=self.admin_user,
+                action="PUBLISH_ARCHIVE",
+                object_id=self.archive.pk,
+                result="published",
+            ).count(),
+            1,
+        )
+
+        # Once already public, calling /public/ again does not re-publish or enqueue tasks
+        with patch.object(Archive, "set_public") as mock_set_public:
+            response = self.admin_client.post(f"/archive/{self.archive.pk}/public/", HTTP_REFERER="/archive/")
+            self.assertEqual(response.status_code, 302)
+            mock_set_public.assert_not_called()
+        self.assertEqual(TaskQueue.objects.filter(task_type="publish_worker").count(), 0)
 
