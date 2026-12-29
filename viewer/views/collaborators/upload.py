@@ -284,15 +284,9 @@ def submit_queue(request: HttpRequest) -> HttpResponse:
 
     # Gallery fields only filter when "filter_galleries" is set, or when one of them has a value.
     if "filter_galleries" in get or any(get.get(k) for k in SUBMIT_QUEUE_GALLERY_FILTERS):
-        params: dict[str, str] = {}
-
-        for k, v in get.items():
-            if isinstance(v, str):
-                params[k] = v
-
-        for k in gallery_filter_keys:
-            if k not in params:
-                params[k] = ""
+        # Only forward gallery filter keys so submit-queue params like status=submitted
+        # don't collide with Gallery.status (an integer field) in filter_galleries_simple.
+        params: dict[str, str] = {k: str(get.get(k, "")) for k in gallery_filter_keys}
 
         try:
             submit_entries = submit_entries.filter(gallery__in=filter_galleries_simple(params))

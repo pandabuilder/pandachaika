@@ -289,7 +289,7 @@ def inspect_submitted_urls(
                     "status": "unsupported",
                     "can_submit": False,
                     "needs_submit": False,
-                    "message": "Unsupported site or not a direct gallery URL.",
+                    "message": "Unsupported site or not a direct gallery URL (kept as extra text if submitted with valid URLs).",
                     "gallery": None,
                     "archives": [],
                     "duplicate_of": "",

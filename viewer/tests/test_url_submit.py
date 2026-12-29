@@ -500,3 +500,37 @@ class PublicUrlSubmitTests(TestCase):
         self.assertContains(resp, reverse("viewer:archive", args=[pub_arc.pk]))
         self.assertNotContains(resp, "Hidden Classic Check Gallery")
         self.assertNotContains(resp, "being reviewed")
+
+    def test_submit_preserves_external_unsupported_urls_as_extra_text(self):
+        self._subscribe_admin()
+        mega_url = "https://mega.nz/file/example#key123"
+        bunkr_url = "https://bunkr.si/a/example"
+        note = "password: secret"
+
+        check_resp = self._post_check(["https://e-hentai.org/g/90001/abc111/", mega_url, bunkr_url, note])
+        self.assertEqual(check_resp.status_code, 200)
+        check_items = check_resp.json()["items"]
+        self.assertEqual([i["status"] for i in check_items], ["ready", "unsupported", "unsupported", "note"])
+        self.assertIn("kept as extra text", check_items[1]["message"])
+
+        resp = self.client.post(
+            self.submit_url,
+            {
+                "submit": "1",
+                "urls": "\n".join(["https://e-hentai.org/g/90001/abc111/", mega_url, bunkr_url, note]),
+                "reason": "mirror links",
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+
+        entry = GallerySubmitEntry.objects.get(submit_url="https://e-hentai.org/g/90001/abc111/")
+        self.assertEqual(entry.submit_extra, f"{mega_url}\n{bunkr_url}\n{note}")
+
+        delivery = NotificationDelivery.objects.get(event_type=SUBMISSION_NEW)
+        submission = delivery.context["submissions"][0]
+        self.assertEqual(submission["extra"], [mega_url, bunkr_url, note])
+
+        from viewer.notifications.payloads import build_message
+
+        message = build_message(delivery, settings.CRAWLER_SETTINGS)
+        self.assertIn(f"Extra text: {mega_url} / {bunkr_url} / {note}", message.message.splitlines())

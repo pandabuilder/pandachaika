@@ -119,8 +119,29 @@ class PagesTest(TestCase):
         other = GallerySubmitEntry.objects.create(submit_url="b")
         other.gallery = self.other_gallery
         other.save()
+        denied = GallerySubmitEntry.objects.create(
+            submit_url="c", resolved_status=GallerySubmitEntry.RESOLVED_DENIED
+        )
+        denied.gallery = self.gallery
+        denied.save()
+
         response = self.client.get(reverse("viewer:submit-queue") + "?title=One")
         self.assertEqual([e.pk for e in response.context["results"]], [entry.pk])
+
+        # The search form submits status=submitted (a string) alongside gallery filters;
+        # it must not collide with Gallery.status (an integer) in filter_galleries_simple.
+        response = self.client.get(reverse("viewer:submit-queue") + "?title=One&status=submitted&apply=")
+        self.assertEqual([e.pk for e in response.context["results"]], [entry.pk])
+        self.assertNotContains(response, "Invalid gallery filter value.")
+
+        response = self.client.get(reverse("viewer:submit-queue") + "?title=One&status=denied")
+        self.assertEqual([e.pk for e in response.context["results"]], [denied.pk])
+        self.assertNotContains(response, "Invalid gallery filter value.")
+
+        # Truly invalid gallery filter values still produce the error message.
+        response = self.client.get(reverse("viewer:submit-queue") + "?filecount_from=abc&status=submitted")
+        self.assertEqual(list(response.context["results"]), [])
+        self.assertContains(response, "Invalid gallery filter value.")
 
     def test_submit_queue_action_redirects(self):
         entry = GallerySubmitEntry.objects.create(submit_url="https://example.invalid/x")

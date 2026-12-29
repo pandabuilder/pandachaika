@@ -390,7 +390,7 @@
         pruneAvailableBtn.classList.toggle('d-none', counts.already_available === 0);
       }
       const prunableAttentionCount = currentItems.filter(function (it) {
-        return it.status === 'duplicate' || it.status === 'unsupported' || it.status === 'invalid';
+        return it.status === 'duplicate' || it.status === 'invalid';
       }).length;
       if (pruneAttentionBtn) {
         pruneAttentionCount.textContent = String(prunableAttentionCount);
@@ -859,7 +859,7 @@
       pruneAttentionBtn.addEventListener('click', function () {
         const kept = currentItems
           .filter(function (it) {
-            return it.status !== 'duplicate' && it.status !== 'unsupported' && it.status !== 'invalid';
+            return it.status !== 'duplicate' && it.status !== 'invalid';
           })
           .map(function (it) { return it.input; });
         if (activeFilter === 'attention') activeFilter = 'all';
@@ -912,7 +912,7 @@
       setTextareaLines(nextLines, true);
     });
 
-    // Form submit: only send selected submittable URLs + any non-URL note lines when live check completed.
+    // Form submit: send selected submittable URLs plus kept notes and unsupported URLs (extra text).
     form.addEventListener('submit', function (e) {
       const submitter = e.submitter;
       if (submitter && submitter.name === 'check') return;
@@ -924,7 +924,7 @@
         return;
       }
 
-      // If current textarea matches our checked state, submit only selected submittable URLs + kept notes.
+      // If current textarea matches our checked state, submit selected submittable URLs + notes/unsupported URLs.
       if (!isChecking && lines.join('\n') === lastCheckedSignature && currentItems.length) {
         const finalLines = [];
         let selectedUrlCount = 0;
@@ -932,7 +932,7 @@
           if (item.can_submit && isItemSelected(item)) {
             finalLines.push(item.input);
             selectedUrlCount += 1;
-          } else if (item.status === 'note') {
+          } else if (item.status === 'note' || item.status === 'unsupported') {
             finalLines.push(item.input);
           }
         });
